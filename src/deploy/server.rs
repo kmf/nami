@@ -706,19 +706,32 @@ fn config_places(root: &Path) -> [(PathBuf, &'static str); 2] {
 const ROOM: libc::off_t = 16 << 20;
 
 fn keep_room(dir: &Path) -> Result<()> {
-    use std::os::fd::AsRawFd;
     let at = dir.join("room");
     let f = std::fs::File::create(&at)?;
+    set_aside(f).map_err(|e| {
+        let _ = std::fs::remove_file(&at);
+        e.into()
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn set_aside(f: std::fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
     // SAFETY: an open file of our own.
     match unsafe { libc::posix_fallocate(f.as_raw_fd(), 0, ROOM) } {
         0 => Ok(()),
         // (A file system that can't set any aside.)
         libc::EINVAL | libc::EOPNOTSUPP => Ok(()),
-        e => {
-            let _ = std::fs::remove_file(&at);
-            Err(std::io::Error::from_raw_os_error(e).into())
-        }
+        e => Err(std::io::Error::from_raw_os_error(e)),
     }
+}
+
+/// macOS has no posix_fallocate: the file is written.
+#[cfg(not(target_os = "linux"))]
+fn set_aside(mut f: std::fs::File) -> std::io::Result<()> {
+    use std::io::Read;
+    std::io::copy(&mut std::io::repeat(0).take(ROOM as u64), &mut f)?;
+    f.sync_all()
 }
 
 /// Copies of what the deploy changes, in its job's folder.
