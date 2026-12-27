@@ -318,6 +318,18 @@ fn bundle(cx: &Cx, spec: &Spec, tag: &str, commit: &str) -> Result<Option<(File,
     Ok(None)
 }
 
+/// Whether this computer compiles Swift packages. (On a Mac SwiftPM doesn't find nixpkgs' SDK in
+/// the build sandbox yet: `xcrun --find swiftc`, "unable to find sdk: 'macosx'".)
+fn compiles_here(name: &str, tag: &str, why: Option<&str>) -> Result<()> {
+    ensure!(
+        !crate::index::MAC,
+        "nami does not compile Swift packages on macOS, and release {tag} of {name} has no artifact bundle (*{BUNDLE}) with a program for {}{}",
+        System::here().said(),
+        why.map(|w| format!(" ({w})")).unwrap_or_default()
+    );
+    Ok(())
+}
+
 fn source_file(repo: &str, commit: &str, place: &str) -> File {
     File { url: format!("{}#{place}", archive_url(repo, commit)), name: format!("{}-{}.tar.gz", repo.rsplit('/').next().unwrap_or(repo), &commit[..12]), sha256: None, check: Check::None }
 }
@@ -338,6 +350,8 @@ pub fn resolve(cx: &Cx, spec: &Spec) -> Result<Resolved> {
         Ok(None) => {}
         Err(e) => notes.push(format!("couldn't look for an artifact bundle in release {tag} ({e:#}): it's built from source")),
     }
+    // (Said before a source or the compiler is downloaded.)
+    compiles_here(&spec.name, &tag.to_string(), notes.first().map(String::as_str))?;
     let mut local = BTreeMap::new();
     let mut fetch = |f: &File, commit: &str| -> Result<PathBuf> {
         let at = cached(cx, &format!("{commit}-{}", f.name), crate::prefetch::plain_url(&f.url), None)?;
@@ -488,6 +502,7 @@ pub fn build(cx: &Cx, spec: &Spec, r: &Resolved) -> Result<String> {
         ensure!(f.url.starts_with(&format!("https://{host}/")), "{what}: {} isn't from {host}", f.url);
         return prebuilt(cx, spec, r);
     }
+    compiles_here(&spec.name, &r.version, None)?;
     let (mut packages, mut binaries) = (Vec::new(), Vec::new());
     let locations: BTreeMap<&str, &str> = r.files.iter().filter_map(|f| fragment(&f.url)).filter(|f| !f.starts_with("artifact/")).filter_map(|f| f.split_once('=')).collect();
     let mut rels: BTreeMap<String, String> = BTreeMap::new();

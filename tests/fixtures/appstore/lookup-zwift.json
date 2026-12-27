@@ -1,0 +1,23 @@
+{
+ "resultCount": 1,
+ "results": [
+  {
+   "wrapperType": "software",
+   "kind": "software",
+   "trackId": 1134655040,
+   "trackName": "Zwift: Indoor Cycling Fitness",
+   "bundleId": "com.zwift.ZwiftGame",
+   "version": "1.127.0",
+   "price": 0.0,
+   "formattedPrice": "Free",
+   "sellerName": "Zwift, Inc",
+   "minimumOsVersion": "15.0",
+   "trackViewUrl": "https://apps.apple.com/us/app/zwift-indoor-cycling-fitness/id1134655040?uo=4",
+   "primaryGenreName": "Health & Fitness",
+   "supportedDevices": [
+    "iPhone5s-iPhone5s",
+    "iPadAir-iPadAir"
+   ]
+  }
+ ]
+}

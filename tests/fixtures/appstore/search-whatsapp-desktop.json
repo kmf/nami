@@ -1,0 +1,106 @@
+{
+ "resultCount": 6,
+ "results": [
+  {
+   "wrapperType": "software",
+   "kind": "software",
+   "trackId": 310633997,
+   "trackName": "WhatsApp",
+   "bundleId": "net.whatsapp.WhatsApp",
+   "version": "26.49.75",
+   "price": 0.0,
+   "formattedPrice": "Free",
+   "sellerName": "WhatsApp Inc.",
+   "minimumOsVersion": "12.1",
+   "trackViewUrl": "https://apps.apple.com/us/app/whatsapp/id310633997?uo=4",
+   "primaryGenreName": "Social Networking",
+   "supportedDevices": [
+    "MacDesktop-MacDesktop",
+    "MacDesktop-MacDesktop",
+    "Watch4-Watch4"
+   ]
+  },
+  {
+   "wrapperType": "software",
+   "kind": "mac-software",
+   "trackId": 747648890,
+   "trackName": "Telegram",
+   "bundleId": "ru.keepcoder.Telegram",
+   "version": "13.3.0",
+   "price": 0.0,
+   "formattedPrice": "Free",
+   "sellerName": "TELEGRAM MESSENGER LLP",
+   "minimumOsVersion": "10.13",
+   "trackViewUrl": "https://apps.apple.com/us/app/telegram/id747648890?mt=12&uo=4",
+   "primaryGenreName": "Social Networking"
+  },
+  {
+   "wrapperType": "software",
+   "kind": "software",
+   "trackId": 897446215,
+   "trackName": "Canva: AI Video & Photo Editor",
+   "bundleId": "com.canva.canvaeditor",
+   "version": "1.130.1",
+   "price": 0.0,
+   "formattedPrice": "Free",
+   "sellerName": "Canva Pty Ltd",
+   "minimumOsVersion": "13.0",
+   "trackViewUrl": "https://apps.apple.com/us/app/canva-ai-video-photo-editor/id897446215?uo=4",
+   "primaryGenreName": "Photo & Video",
+   "supportedDevices": [
+    "MacDesktop-MacDesktop",
+    "MacDesktop-MacDesktop"
+   ]
+  },
+  {
+   "wrapperType": "software",
+   "kind": "software",
+   "trackId": 545519333,
+   "trackName": "Amazon Prime Video",
+   "bundleId": "com.amazon.aiv.AIVApp",
+   "version": "10.162",
+   "price": 0.0,
+   "formattedPrice": "Free",
+   "sellerName": "AMZN Mobile LLC",
+   "minimumOsVersion": "14.0",
+   "trackViewUrl": "https://apps.apple.com/us/app/amazon-prime-video/id545519333?uo=4",
+   "primaryGenreName": "Entertainment",
+   "supportedDevices": [
+    "MacDesktop-MacDesktop",
+    "MacDesktop-MacDesktop"
+   ]
+  },
+  {
+   "wrapperType": "software",
+   "kind": "software",
+   "trackId": 1500855883,
+   "trackName": "CapCut: Video & Photo Editor",
+   "bundleId": "com.lemon.lvoverseas",
+   "version": "10.0.0",
+   "price": 0.0,
+   "formattedPrice": "Free",
+   "sellerName": "BYTEDANCE PTE. LTD.",
+   "minimumOsVersion": "10.14",
+   "trackViewUrl": "https://apps.apple.com/us/app/capcut-video-photo-editor/id1500855883?uo=4",
+   "primaryGenreName": "Photo & Video",
+   "supportedDevices": [
+    "MacDesktop-MacDesktop",
+    "MacDesktop-MacDesktop"
+   ]
+  },
+  {
+   "wrapperType": "software",
+   "kind": "mac-software",
+   "trackId": 462054704,
+   "trackName": "Microsoft Word",
+   "bundleId": "com.microsoft.Word",
+   "version": "16.118.1",
+   "price": 0.0,
+   "formattedPrice": "Free",
+   "sellerName": "Microsoft Corporation",
+   "minimumOsVersion": "15.0",
+   "trackViewUrl": "https://apps.apple.com/us/app/microsoft-word/id462054704?mt=12&uo=4",
+   "primaryGenreName": "Productivity"
+  }
+ ]
+}

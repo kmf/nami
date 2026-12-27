@@ -113,7 +113,7 @@ Swift has no registry of tools, so a package is its repository on GitHub or GitL
 
 **Artifact bundle.** If the release of the tag contains an artifact bundle (`*.artifactbundle.zip`) with a program for this system, nami installs that program without a build. On Linux it is patched to nixpkgs' libraries, as [programs from releases](releases.md#libraries) are. The SHA-256 is GitHub's, or that of the first download. SwiftFormat and SwiftLint publish such bundles.
 
-**Build from source.** Otherwise nami builds every executable product of the package with nixpkgs' Swift:
+**Build from source.** Otherwise, on Linux, nami builds every executable product of the package with nixpkgs' Swift:
 
 - The commit of the tag comes from the repository. The dependencies come from the package's `Package.resolved`, each at its pinned commit. Binary targets are checked against the checksum in the manifest.
 - nami downloads each source archive before the build and records its SHA-256 in `nami.lock`. The archives are not signed.
@@ -126,9 +126,11 @@ A package is not built if:
 
 - it has dependencies and no `Package.resolved`, or `Package.resolved` does not pin one of them;
 - it depends on a package outside GitHub and GitLab, or from a Swift package registry;
-- it requires a newer Swift than nixpkgs provides. For Intel Macs, nixpkgs provides Swift 5.10;
+- it requires a newer Swift than nixpkgs provides;
 - it requires git submodules, which source archives do not contain, or a program outside the sandbox, such as `/usr/bin/env`;
-- it requires Xcode. nami builds with nixpkgs' Swift on macOS too, not with Xcode or the Command Line Tools.
+- it requires Xcode.
+
+On macOS, nami installs only artifact bundles. For another package it prints an error before downloading anything.
 
 ## Confirmation
 

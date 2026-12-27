@@ -18,7 +18,7 @@
 //! version installed (`appstore:<id>-<version>`); `apply --locked` installs the current one and says so.
 //! `nami upgrade` runs `mas upgrade` for the apps the file lists. Removing one moves it to the
 //! Trash (`mas uninstall`), but only an app nami installed: one that was there before is left.
-//! Names are found with Apple's iTunes Search API (`entity=macSoftware`), in this Mac's store.
+//! Names are found with Apple's iTunes Search API (`entity=desktopSoftware`), in this Mac's store.
 //! On Linux, appstore: entries are left out, so one user.nami does for both.
 
 use std::collections::BTreeMap;
@@ -119,6 +119,12 @@ pub fn resolve_in(slug: &str, apps: &[App]) -> Resolved {
     let mut found = named(false);
     if found.is_empty() {
         found = named(true);
+    }
+    // One of exactly that name, before those that have it with a tagline: `motion` is Motion, not
+    // Motion: Animate Effects.
+    let whole = |a: &App| slugify(&a.name) == slug;
+    if found.iter().filter(|a| whole(a)).count() == 1 {
+        found.retain(whole);
     }
     match found.len() {
         1 => Resolved::One(found.remove(0)),
@@ -240,7 +246,7 @@ pub struct App {
     pub page: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
-    /// An iPhone and iPad app (`kind: software`), which mas can't install.
+    /// An iPhone and iPad app with no Mac version, which mas can't install.
     #[serde(default)]
     pub ios: bool,
 }
@@ -262,7 +268,9 @@ pub fn parse_results(v: &Value, all: bool) -> Vec<App> {
         if r.get("wrapperType").and_then(Value::as_str) != Some("software") {
             return None;
         }
-        let ios = r.get("kind").and_then(Value::as_str) != Some("mac-software");
+        // An app sold once for the Mac, iPhone and iPad is `software` too: its devices have the Mac.
+        let devices = r.get("supportedDevices").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        let ios = r.get("kind").and_then(Value::as_str) != Some("mac-software") && !devices.into_iter().any(|d| d.starts_with("MacDesktop"));
         if ios && !all {
             return None;
         }
@@ -367,8 +375,14 @@ fn cached(key: &str, url: &str) -> Result<Value> {
 pub fn lookup(id: &str) -> Result<Option<App>> {
     ensure!(valid_id(id), "{id:?} isn't an App Store app's id");
     let cc = country();
-    let v = cached(&format!("lookup-{id}-{cc}"), &format!("{}/lookup?id={id}&country={cc}", api()))?;
-    Ok(parse_results(&v, true).into_iter().find(|a| a.id.to_string() == id))
+    let url = format!("{}/lookup?id={id}&country={cc}", api());
+    let of = |v: &Value| parse_results(v, true).into_iter().find(|a| a.id.to_string() == id);
+    // Of an app for the Mac and the iPhone, the plain answer has the iPhone's version of iOS and
+    // size: the Mac's first. One it hasn't is no Mac app, or isn't there.
+    if let Some(a) = of(&cached(&format!("lookup-mac-{id}-{cc}"), &format!("{url}&entity=desktopSoftware"))?) {
+        return Ok(Some(a));
+    }
+    Ok(of(&cached(&format!("lookup-{id}-{cc}"), &url)?))
 }
 
 /// Mac apps whose name matches `term`, in this Mac's store.
@@ -385,7 +399,7 @@ fn search_all(term: &str, limit: usize, all: bool) -> Result<Vec<App>> {
     let cc = country();
     let key: String = term.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(60).collect();
     let q: String = term.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
-    let v = cached(&format!("search-{key}-{}-{}-{cc}", crate::catalog::sha256_hex(term.as_bytes()).get(..8).unwrap_or_default(), limit.clamp(1, 50)), &format!("{}/search?term={q}&entity=macSoftware&limit={}&country={cc}", api(), limit.clamp(1, 50)))?;
+    let v = cached(&format!("search-mac-{key}-{}-{}-{cc}", crate::catalog::sha256_hex(term.as_bytes()).get(..8).unwrap_or_default(), limit.clamp(1, 50)), &format!("{}/search?term={q}&entity=desktopSoftware&limit={}&country={cc}", api(), limit.clamp(1, 50)))?;
     let mut found = parse_results(&v, all);
     // Apple's search leaves out some of Apple's own apps (Xcode for "xcode"): those whose name
     // the term starts, looked up by id, first.
@@ -838,7 +852,7 @@ fn get(mas: &Mas, w: &Wanted, app: Option<&App>) -> std::result::Result<(), Fail
     let name = app.map_or(w.id.as_str(), |a| a.name.as_str());
     if let Some(a) = app {
         if a.ios {
-            return Err(Failure::Other(format!("{name} is an iPhone and iPad app; mas installs Mac apps only")));
+            return Err(Failure::Other(format!("{name} has no Mac version in the App Store, only one for iPhone and iPad")));
         }
         if let Some(min) = a.minimum_macos.as_deref().and_then(crate::casks::parse_macos) {
             let here = crate::casks::Platform::here().macos;
@@ -1035,7 +1049,7 @@ pub fn item(a: &App, installed: Option<&str>) -> crate::query::Item {
         popularity: None,
         desktop: Vec::new(),
         source: Some(SOURCE.to_string()),
-        unavailable: a.ios.then(|| "an iPhone and iPad app; mas installs Mac apps only".to_string()),
+        unavailable: a.ios.then(|| "no Mac version, only one for iPhone and iPad".to_string()),
         community: None,
         effects: Vec::new(),
         effect_tags: if a.paid() { vec![format!("paid: {}", a.shown_price())] } else { Vec::new() },
@@ -1217,23 +1231,37 @@ mod tests {
         assert!(x.icon.as_deref().is_some_and(|i| i.ends_with("512x512bb.png")));
     }
 
-    /// A search with entity=macSoftware gives iPhone and iPad apps too: only Mac apps are kept.
+    /// An app sold once for the Mac, iPhone and iPad is a Mac app, with the Mac's version of macOS.
+    #[test]
+    fn an_app_for_the_mac_and_the_iphone_is_a_mac_app() {
+        let one = |f: &str| parse_results(&fixture(f), true).remove(0);
+        let mac = one("lookup-mywhoosh-desktop.json");
+        assert_eq!((mac.id, mac.ios, mac.minimum_macos.as_deref()), (1498889644, false, Some("10.14.6")));
+        // The plain answer: the Mac's too, but with the iPhone's system.
+        let plain = one("lookup-mywhoosh.json");
+        assert_eq!((plain.ios, plain.minimum_macos.as_deref()), (false, Some("15.0")));
+        assert!(one("lookup-zwift.json").ios, "no Mac version");
+        let found = parse_results(&fixture("search-whatsapp-desktop.json"), false);
+        assert!(found.iter().any(|a| a.id == 310633997) && found.iter().all(|a| !a.ios), "{found:?}");
+    }
+
+    /// A search gives iPhone and iPad apps too: only Mac apps are kept.
     #[test]
     fn a_search_keeps_mac_apps_and_their_prices() {
         let v = fixture("search-things.json");
         let apps = parse_results(&v, false);
-        assert_eq!(apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Things 3", "Todoist: To-Do List & Calendar", "TickTick:To-Do List, Calendar"]);
+        assert_eq!(apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Things 3", "Todoist: To-Do List & Calendar", "TickTick:To-Do List, Calendar", "OmniFocus 4", "Checklist: Daily Routine Lists"]);
         let things = &apps[0];
         assert!(things.paid());
         assert_eq!(things.shown_price(), "$49.99");
-        let all = parse_results(&v, true);
-        assert_eq!(all.len(), 5);
-        assert!(all.iter().filter(|a| a.ios).count() == 2);
+        let zwift = fixture("lookup-zwift.json");
+        assert!(parse_results(&zwift, false).is_empty());
+        let phone = parse_results(&zwift, true).remove(0);
         let it = item(things, None);
         assert_eq!((it.attr.as_str(), it.source.as_deref(), it.title.as_deref()), ("appstore:904280696", Some(SOURCE), Some("Things 3")));
         assert_eq!(it.effect_tags, ["paid: $49.99"]);
         assert!(it.about.unwrap().starts_with("$49.99 in the App Store: buy it there first."));
-        assert!(item(&all[3], None).unavailable.is_some());
+        assert!(item(&phone, None).unavailable.is_some());
     }
 
     #[test]
@@ -1379,7 +1407,7 @@ mod tests {
         assert_eq!((a.id, a.name.as_str()), (361309726, "Pages: Create Documents"));
         let Resolved::One(a) = resolve_in("pages-create-documents", &found("search-pages.json")) else { panic!() };
         assert_eq!(a.id, 361309726);
-        // A Mac app's name comes before an iPad app's with the same start ("Final Cut Pro: Create Video").
+        // The whole name comes before one with a tagline ("Final Cut Pro: Create Video").
         let Resolved::One(a) = resolve_in("final-cut-pro", &found("search-final-cut-pro.json")) else { panic!() };
         assert_eq!(a.id, 424389933);
         let Resolved::One(a) = resolve_in("things-3", &found("search-things.json")) else { panic!() };
@@ -1405,9 +1433,9 @@ mod tests {
     #[test]
     fn no_app_of_that_name_says_the_closest() {
         let r = resolve_in("microsoft", &found("search-pages.json"));
-        assert_eq!(r, Resolved::None(vec!["Microsoft Word".into(), "Microsoft Excel".into(), "Microsoft PowerPoint".into(), "iMovie".into()]));
+        assert_eq!(r, Resolved::None(vec!["Microsoft Word".into(), "Microsoft Excel".into(), "Microsoft PowerPoint".into(), "Pages: Create Documents".into(), "Numbers: Make Spreadsheets".into()]));
         let said = unresolved("microsoft", &r);
-        assert!(said.contains("has no Mac app named microsoft. Closest: Microsoft Word, Microsoft Excel, Microsoft PowerPoint, iMovie"), "{said}");
+        assert!(said.contains("has no Mac app named microsoft. Closest: Microsoft Word, Microsoft Excel, Microsoft PowerPoint, Pages: Create Documents, Numbers: Make Spreadsheets"), "{said}");
         assert!(unresolved("zzz", &Resolved::None(Vec::new())).ends_with("has no Mac app named zzz"));
         assert!(matches!(resolve_in("pag", &found("search-pages.json")), Resolved::None(_)), "only whole names");
     }

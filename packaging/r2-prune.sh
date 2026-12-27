@@ -1,6 +1,7 @@
 #!/bin/sh
 # What's kept in the R2 bucket, so frequent publishing can't outgrow its free
-# storage. releases: the latest, the newest with namiOS's ISO (gigabytes,
+# storage. releases: the newest six without an ISO (a nami of a few versions ago still
+# downloads its nami-gui, and a Homebrew not updated yet its nami), the newest with namiOS's ISO (gigabytes,
 # and not in every release), the ones releases/latest-iso and latest-iso-aarch64 name, and the one
 # releases/latest-image names (the image older namiOS Installers write:
 # kept until they're let go). catalogs: the newest two (a project's
@@ -37,7 +38,12 @@ case ${1:?releases or catalogs} in
     # And the image older Installers write, named by releases/latest-image (nothing
     # writes it now): kept as it is, until those Installers are let go.
     old=$(rclone cat "r2:$BUCKET/releases/latest-image" 2>/dev/null | tr -d '[:space:]') || old=
-    rclone lsf "r2:$BUCKET/releases" --dirs-only | tr -d / | while read -r v; do
+    # A release's files without an ISO are some 200 MB: KEEP of them.
+    with_iso=$(rclone lsf "r2:$BUCKET/releases" -R --files-only --include '*.iso' | cut -d/ -f1 | sort -u)
+    all=$(rclone lsf "r2:$BUCKET/releases" --dirs-only | tr -d /)
+    recent=$(for v in $all; do echo "$with_iso" | grep -qxF "$v" || echo "$v"; done | sort -V | tail -"${KEEP:-6}")
+    for v in $all; do
+      ! echo "$recent" | grep -qxF "$v" || continue
       [ "$v" = "$latest" ] || [ "$v" = "$iso" ] || [ "$v" = "$named" ] || [ "$v" = "$arm" ] || [ "$v" = "$old" ] || purge "releases/$v"
     done ;;
   catalogs)

@@ -3,6 +3,10 @@
 What's new in each release of nami, newest first. Each version links to its
 full notes, the ones the nami app shows in Updates.
 
+## [0.46.0](docs/releases/0.46.0.md) · 2026-12-27
+
+Lines for one system, processor or computer in a nami file, and packages from conda-forge and Swift repositories.
+
 ## [0.45.0](docs/releases/0.45.0.md) · 2026-12-27
 
 Programs from GitHub, GitLab and Forgejo releases, import of mise projects, and tasks that run only when their inputs change.

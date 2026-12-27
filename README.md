@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="docs/readme/hero.png" width="100%" alt="nami: the declarative package manager for Linux and macOS. Packages, dotfiles, environment, services. One file, atomic rollback. The file imports ripgrep from nixpkgs, prettier from npm and rectangle from cask, and lists them in packages.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/readme/logo-light.png">
+    <img src="docs/readme/logo-any.png" width="64" height="64" alt="nami">
+  </picture>
 </p>
 
 <p align="center">
@@ -14,9 +18,7 @@
   <a href="CHANGELOG.md">What's new</a>
 </p>
 
-**nami is a declarative package manager for Linux and macOS.** A file lists what the computer has:
-
-`~/.config/nami/user.nami`:
+**nami is a declarative package manager for Linux and macOS.** `~/.config/nami/user.nami` declares the packages, dotfiles, environment and services of an account:
 
 ```hcl
 from nixpkgs import {
@@ -40,7 +42,7 @@ user ada {
 }
 ```
 
-Packages, dotfiles, environment and services are declared in `user.nami`, written in the [nami language](docs/guide/language.md). `nami apply` resolves the file against the package sources, installs into an isolated store and switches to the new generation atomically. Any generation can be restored.
+`nami apply` resolves the file against the package sources, installs into an isolated store and switches to the new generation atomically. Any generation can be restored. The format is the [nami language](docs/guide/language.md): typed, statically checked, with no evaluation step.
 
 - **Platforms:** Ubuntu, Fedora, Debian, Mint, Arch and other distributions, alongside apt or dnf. macOS 14 and later.
 - **Sources:** nixpkgs (150,000 packages, with version constraints), Flathub, the AUR, PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks, Swift packages, conda-forge, GitHub, GitLab and Forgejo releases, and local files. On macOS, also Homebrew casks and formulae, and the App Store.

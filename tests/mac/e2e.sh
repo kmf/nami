@@ -332,15 +332,16 @@ for p in ffprobe ogrinfo; do gone "$p" "removed"; done
 step "nami install swift:github.com/nicklockwood/SwiftFormat swift:github.com/yonaskolb/Mint"
 nami install swift:github.com/nicklockwood/SwiftFormat 2>&1 | tee "$work/swift.log"
 grep -q 'artifact bundle of release' "$work/swift.log" || fail "SwiftFormat isn't from its artifact bundle"
-approve swift:github.com/yonaskolb/Mint
+# Without a bundle it would be compiled: refused, before anything is downloaded.
+! nami install swift:github.com/yonaskolb/Mint --yes > "$work/mint.log" 2>&1 || { cat "$work/mint.log"; fail "swift:github.com/yonaskolb/Mint was installed"; }
+grep -q "does not compile Swift packages on macOS" "$work/mint.log" || { cat "$work/mint.log"; fail "nami didn't say why Mint isn't installed"; }
 hash -r
-for p in swiftformat mint; do ours "$p"; done
+ours swiftformat
 swiftformat --version || fail "swiftformat doesn't run"
-mint version || fail "mint doesn't run"
 ! ls -d /nix/b???? 2>/dev/null || fail "a build folder was left in /nix"
-nami remove swift:github.com/nicklockwood/SwiftFormat swift:github.com/yonaskolb/Mint
+nami remove swift:github.com/nicklockwood/SwiftFormat
 hash -r
-for p in swiftformat mint; do gone "$p" "removed"; done
+gone swiftformat "removed"
 
 # Compiled on this Mac, in its build sandbox, with nixpkgs' clang and SDK (tests/mac/packages/greet:
 # a library and a program that links it, a hard link, tests with ps, /tmp, a Unix socket and a
