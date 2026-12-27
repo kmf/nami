@@ -12,6 +12,9 @@
 # cache.nixos.org), signed with a test key. Then what someone does:
 #   curl -fsSL <site>/install | sh          /nix, the daemon, the shells, the catalog
 #   nami install ripgrep jq                 as themselves, through the daemon
+#   nami build, install, extends            packages compiled here: one of one's own
+#                                           (tests/mac/packages), nixpkgs' jq with a patch, and a
+#                                           free one no cache has
 #   nami install alacritty itsycal          apps with a window, copied into ~/Applications/nami Apps
 #                                           (sudo ... --system: /Applications/nami Apps), signed as
 #                                           in the store, known to Launch Services, opened, removed,
@@ -63,6 +66,18 @@ work=$(mktemp -d /tmp/nami-e2e.XXXXXX)
 site=$work/site port=8765 base=http://127.0.0.1:8765
 step() { printf '\n=== %s\n' "$*"; }
 fail() { printf '\nFAIL: %s\n' "$*"; exit 1; }
+# A build that didn't come out: the whole of its log (what the sandbox refused is at its end),
+# and what macOS's log has of any build's sandbox in the last minutes.
+build_failed() {
+  for f in $(sed -n 's/.*full log: \([^ )]*\).*/\1/p' "$2" | sort -u); do
+    printf '\n--- %s\n' "$f"
+    sudo tail -n 400 "$f" || true
+  done
+  echo "--- the sandbox, in macOS's log"
+  sudo log show --style compact --last 10m --predicate 'eventMessage CONTAINS "nami-b"' 2>/dev/null | grep -v '^Timestamp' | tail -n 60 || true
+  sw_vers; ls -ld /nix/b???? 2>/dev/null || true
+  fail "$1"
+}
 # A program nami installed is found first (not Homebrew's, which GitHub's Macs have plenty of).
 ours() { hash -r; p=$(command -v "$1") || fail "no $1"; case $p in */.local/state/nami/*|/nix/*) echo "$1: $p" ;; *) fail "$1 is $p, not nami's" ;; esac; }
 gone() { hash -r; p=$(command -v "$1" 2>/dev/null) || return 0; case $p in */.local/state/nami/*|/nix/*) fail "$1 still there ($2): $p" ;; esac; }
@@ -132,8 +147,12 @@ xz -k "$site/menu/test/index-$system.json"
 sign "$site/menu/test/index-$system.json.xz"
 sign "$site/menu/test/index-$system.json"
 rm "$site/menu/test/index-$system.json"
-# A Mac's unfree packages' build definitions, beside its catalog (index/in-container.sh).
-[ ! -d "$here/drvs-$system" ] || cp -R "$here/drvs-$system" "$site/menu/test/drvs-$system"
+# What a Mac builds itself, beside its catalog, as packaging/publish.sh puts it there: unfree
+# packages' closures as files, the other build definitions in shards (index/defs.py).
+mkdir -p "$work/defs"
+cp -R "$here/drvs-$system" "$work/defs/drvs"
+SYSTEM=$system python3 -I "$repo/index/defs.py" "$work/defs" "$site/menu/test/drvs-$system"
+cp -R "$work/defs/defs" "$site/menu/test/defs-$system"
 # Linux's channel names a release with no Mac catalog in it; the Mac's own channel file names the one
 # that has it, as packaging/publish.sh makes them (SYSTEM=...): a Mac reads its own first.
 echo linuxonly > "$site/menu/nixos-unstable"
@@ -179,7 +198,7 @@ nami list
 
 # An unfree package (no binary cache has it): built on this Mac from its maker's download, in
 # the Mac's build sandbox (src/mac_build.rs), its program signed and run, no build folder left.
-if [ -d "$here/drvs-$system" ]; then
+if [ -f "$here/drvs-$system/antigravity-cli.closure.json" ]; then
   step "nami install antigravity-cli (unfree: built here)"
   nami install antigravity-cli 2>&1 | tee "$work/unfree.log"
   grep -q "building antigravity-cli" "$work/unfree.log" || fail "antigravity-cli wasn't built here"
@@ -253,6 +272,103 @@ done
 nami remove crates:ripgrep gem:lolcat dotnet:csharpier hackage:hello luarocks:luacheck
 hash -r
 for p in rg lolcat csharpier hello luacheck; do gone "$p" "removed"; done
+
+# Compiled on this Mac, in its build sandbox, with nixpkgs' clang and SDK (tests/mac/packages/greet:
+# a library and a program that links it, a hard link, tests with ps, /tmp, a Unix socket and a
+# server on 127.0.0.1).
+step "a package of one's own, compiled: nami build, then installed"
+pkgs=$HOME/.config/nami/packages
+mkdir -p "$pkgs"
+cp -R "$here/packages/greet" "$here/packages/leaky" "$repo/examples/packages/jq-patched" "$pkgs/"
+rm -f /private/var/tmp/nami-leak /Users/Shared/nami-leak
+nami build "$pkgs/greet" > "$work/greet.out" 2> "$work/greet.log" || { cat "$work/greet.log"; build_failed "greet didn't build" "$work/greet.log"; }
+cat "$work/greet.log"
+greet=$(tail -1 "$work/greet.out")
+case $greet in /nix/store/*-greet-1.0) ;; *) fail "nami build greet printed $greet" ;; esac
+"$greet/bin/greet" || fail "greet doesn't run"
+[ "$("$greet/bin/greet" | cut -d, -f1)" = "hello from $greet" ] || fail "greet's own path isn't $greet: $("$greet/bin/greet")"
+otool -L "$greet/bin/greet" | tee "$work/otool.txt"
+grep -q "$greet/lib/libgreet.dylib" "$work/otool.txt" || fail "greet links its library by another path"
+! grep -rl '/nix/b[0-9a-f][0-9a-f][0-9a-f][0-9a-f]/' "$greet" || fail "the build's folder is named in greet"
+[ "$(stat -f %i "$greet/bin/greet")" = "$(stat -f %i "$greet/bin/greet-again")" ] || fail "greet's hard link is a file of its own"
+[ "$(uname -m)" != arm64 ] || for f in bin/greet lib/libgreet.dylib; do codesign --verify --verbose "$greet/$f" || fail "greet's $f isn't signed"; done
+! ls /private/tmp/nami-greet-* 2>/dev/null || fail "what the build left in /tmp is still there"
+! ls -d /nix/b???? 2>/dev/null || fail "a build folder was left in /nix"
+nami build "$pkgs/greet" 2>&1 | tail -1 | grep -qx "$greet" || fail "built again, greet is another path"
+nami install "$pkgs/greet" 2>&1 | tee "$work/greet-install.log"
+ours greet
+greet
+nami remove "$pkgs/greet"
+gone greet "removed"
+
+step "what a build may not do is refused, its failure explained (tests/mac/packages/leaky)"
+! nami build "$pkgs/leaky" > "$work/leaky.log" 2>&1 || { cat "$work/leaky.log"; fail "leaky built"; }
+cat "$work/leaky.log"
+[ "$(grep -c 'refused: ' "$work/leaky.log")" = 6 ] && ! grep -q 'allowed: ' "$work/leaky.log" || build_failed "the sandbox let leaky do what it mustn't" "$work/leaky.log"
+grep -q "leaky fails here" "$work/leaky.log" || fail "the build's last lines weren't shown"
+# (macOS's log is what tells a build's author why: said, but not every macOS logs each one.)
+grep -A3 "macOS's sandbox refused it" "$work/leaky.log" || echo "NOTE: macOS's log gave nothing of what the sandbox refused"
+[ ! -e /private/var/tmp/nami-leak ] && [ ! -e /Users/Shared/nami-leak ] || fail "leaky wrote outside its folder"
+! ls -d /nix/b???? 2>/dev/null || fail "a failed build's folder was left in /nix"
+
+step "user.nami with a package that doesn't build, and one nobody has: left out, the rest applied"
+mine=$HOME/.config/nami/user.nami
+cp "$mine" "$work/user.nami.before"
+cat > "$mine" <<'EOF'
+from ./packages import leaky
+from nixpkgs import {
+	fd
+	nami-test-nowhere
+}
+
+user ada {
+	packages {
+		leaky
+		nami-test-nowhere
+		fd
+	}
+}
+EOF
+nami apply > "$work/left-out.log" 2>&1 || { cat "$work/left-out.log"; build_failed "a package that doesn't build stopped the apply" "$work/left-out.log"; }
+cat "$work/left-out.log"
+for p in leaky nami-test-nowhere; do grep -q "leaving out .*$p" "$work/left-out.log" || fail "nami apply didn't say it leaves out $p"; done
+ours fd
+cp "$work/user.nami.before" "$mine"
+nami apply
+gone fd "taken out of user.nami"
+
+# Asked for by name, it's an error, and the file is as it was.
+! nami install "$pkgs/leaky" > "$work/leaky-install.log" 2>&1 || { cat "$work/leaky-install.log"; fail "nami install of a package that doesn't build passed"; }
+cmp "$mine" "$work/user.nami.before" || fail "a failed install left user.nami changed"
+
+# nixpkgs' jq with a patch: its definition from the signed catalog, five outputs, its own tests.
+step "extends: nixpkgs' jq rebuilt with a patch"
+nami install "$pkgs/jq-patched" > "$work/extends.log" 2>&1 || { cat "$work/extends.log"; build_failed "jq-patched wasn't installed" "$work/extends.log"; }
+cat "$work/extends.log"
+ours jq
+jq --help | grep -q "Patched by nami" || fail "jq isn't the patched one"
+echo '{"a":[1,2]}' | jq -c '.a | add' | grep -qx 3 || fail "the patched jq doesn't work"
+nami remove "$pkgs/jq-patched"
+gone jq "removed"
+rm -r "$pkgs/greet" "$pkgs/leaky" "$pkgs/jq-patched"
+rmdir "$pkgs" 2>/dev/null || true
+
+# A free package no cache has and no cask is named after: nixpkgs' hello and the zlib in it, each
+# under another name so that no cache can have it. nami says it compiles before it does.
+step "nami install nami-test-hello (free, not in the cache: compiled here, in two steps)"
+printf 'from nixpkgs import nami-test-hello\n\nuser ada {\n\tpackages {\n\t\tnami-test-hello\n\t}\n}\n' > "$work/free.nami"
+nami check "$work/free.nami" 2>&1 | tee "$work/free-check.log"
+grep -q "nami-test-hello: built from source on this Mac" "$work/free-check.log" || fail "nami check doesn't say nami-test-hello is compiled"
+nami install nami-test-hello > "$work/free.log" 2>&1 || { cat "$work/free.log"; build_failed "nami-test-hello wasn't installed" "$work/free.log"; }
+cat "$work/free.log"
+grep -q "nami-test-hello: no binary cache has it, so it's built from source here (2 builds)" "$work/free.log" || fail "nami didn't say it builds nami-test-hello from source"
+ours hello
+hello | grep -qx 'Hello, world!' || fail "the compiled hello doesn't run"
+otool -L "$(readlink -f "$(command -v hello)")" | tee "$work/otool.txt"
+grep -q '/nix/store/[a-z0-9]*-nami-test-zlib-' "$work/otool.txt" || fail "hello isn't linked with the zlib built here"
+! ls -d /nix/b???? 2>/dev/null || fail "a build folder was left in /nix"
+nami remove nami-test-hello
+gone hello "removed"
 
 step "nami install ripgrep jq (as $(id -un), through the daemon)"
 nami install ripgrep jq

@@ -134,6 +134,15 @@ package greet {
 
 `configure-flags`, `meson-flags`, `build`, `check` and `build-environment` work the same way; [Options](https://namios.dev/docs/reference/options) lists each. `build-environment` applies only to the build. `environment` sets the program's environment at runtime.
 
+## macOS
+
+A Mac builds the same package files, with nixpkgs' clang and macOS SDK from the binary cache. Xcode is not required.
+
+- `source` can have separate entries for `aarch64-darwin` (Apple silicon) and `x86_64-darwin` (Intel).
+- `autoPatchelfHook` and `.deb` sources are for Linux programs.
+- The build has no network. Tests that start a server on `127.0.0.1` need `__darwinAllowLocalNetworking "1"` in `build-environment`.
+- If a build fails, nami prints the last lines of its log, what macOS's sandbox refused, and the log's path.
+
 ## Package a prebuilt program
 
 Prebuilt programs usually look for their libraries in `/usr/lib`. `autoPatchelfHook` points them at the libraries in `requires` instead.
@@ -184,7 +193,7 @@ package bat-bin {
 
 ## Follow the newest release
 
-`version latest` follows a program's GitHub releases, without a version or hash in the file. It works on Linux only: a Mac does not build packages from source. `source` names the repo and the file of each release to use. `*` matches any text, such as the version in the file name.
+`version latest` follows a program's GitHub releases, without a version or hash in the file. `source` names the repo and the file of each release to use. `*` matches any text, such as the version in the file name.
 
 `packages/bat-bin/package.nami`
 
@@ -271,6 +280,10 @@ package jq-patched {
 }
 ```
 
+It works on x86_64 Linux and on macOS. On a Mac, only packages with a name of their own can be extended: `jq`, not `python3Packages.requests`. Unfree packages cannot.
+
+nixpkgs has to build the package with structured attributes (`__structuredAttrs`). For any other, nami prints an error. nixpkgs 26.05, which Intel Macs use, builds few packages this way.
+
 Lists such as `patches` and `requires` are added to nixpkgs' own. `source` and the build steps replace them. For Rust and Go packages, a new `version` and `source` is not enough, because they also pin a hash of their dependencies.
 
 ## Replace a library everywhere
@@ -296,7 +309,7 @@ user ada {
 libpng replaced in 1 package: gimp
 ```
 
-The two versions must have the same length (`1.6.43` to `1.6.44`, not `1.6.9` to `1.6.10`). nami refuses a library that lacks anything the old one had. When the catalog has the fix, remove the line and run `nami apply --upgrade`.
+The two versions must have the same length (`1.6.43` to `1.6.44`, not `1.6.9` to `1.6.10`). nami refuses a library that lacks anything the old one had. On a Mac it compares the libraries' file names, not their symbols. When the catalog has the fix, remove the line and run `nami apply --upgrade`.
 
 ## Set up the program with its package
 

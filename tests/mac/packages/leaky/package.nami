@@ -1,0 +1,19 @@
+// A build that does what the sandbox doesn't allow, then fails (tests/mac/e2e.sh): each line
+// it prints with "allowed" is a hole in the sandbox.
+package leaky {
+	version 1.0
+	build `
+		try() { if "$@" 2>/dev/null; then echo "allowed: $*"; else echo "refused: $*"; fi; }
+		try touch /Users/Shared/nami-leak
+		try touch /private/var/tmp/nami-leak
+		try ls /Users
+		try bash -c 'exec 3<>/dev/tcp/1.1.1.1/53'
+		try bash -c 'exec 3<>/dev/tcp/127.0.0.1/8765'
+		try /usr/bin/sudo -n true
+		echo "leaky fails here"
+		exit 3
+		`
+	install `
+		mkdir $out
+		`
+}

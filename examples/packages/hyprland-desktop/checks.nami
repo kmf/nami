@@ -1,0 +1,14 @@
+test "Hyprland: its session, on the login screen" {
+	command "sed -n 's/^Exec=//p' /run/current-system/sessions/wayland-sessions/hyprland.desktop"
+	expect "start-hyprland"
+}
+
+test "Hyprland: hyprlock unlocks with the password (its own PAM rules)" {
+	command "grep -c pam_unix.so /etc/pam.d/hyprlock"
+	expect "^2$"
+}
+
+test "Hyprland: its configuration has no errors" {
+	command "Hyprland --verify-config --config /etc/xdg/hypr/hyprland.lua 2>&1 | tail -3"
+	expect "config ok"
+}

@@ -1463,6 +1463,9 @@ impl Reader {
         if kind == Kind::Nixos && enabled == Some(true) {
             self.nixos_program_extras(name, m);
         }
+        if name == "claude-code" {
+            self.claude_plugin();
+        }
         if !git.is_empty() {
             if let Some(user) = git.remove("user") {
                 git = Mapping::from_iter(std::iter::once((Value::String("user".into()), user)).chain(git));
@@ -1474,6 +1477,15 @@ impl Reader {
                 }
             }
         }
+    }
+
+    /// Claude Code reads language servers and Home Manager's MCP servers from a plugin: its
+    /// manifest, and the option that loads it in an alias, as Home Manager's wrapper passes it.
+    fn claude_plugin(&mut self) {
+        let Some(s) = self.found.package_settings.get_mut("claude-code").filter(|s| s.contains_key("language-servers") || s.contains_key("mcp-servers")) else { return };
+        let text = |s: &str| Value::String(s.into());
+        s.insert("plugin".into(), Value::Mapping([(text("name"), text("nami")), (text("description"), text("Language servers and MCP servers from the nami setup"))].into_iter().collect()));
+        self.found.aliases.entry("claude".into()).or_insert("claude --plugin-dir ~/.claude/nami-plugin".into());
     }
 
     /// False: not an option it knows.
@@ -3897,7 +3909,7 @@ mod tests {
         let (kind, mut f) = read("issue2/default.nix", None);
         assert_eq!(kind, Kind::HomeManager);
         let yv = |s: &str| -> Value { serde_yaml::from_str(s).unwrap() };
-        assert_eq!(unconverted(&f), ["programs.claude-code.lspServers", "programs.claude-code.plugins"], "{:?}", f.unconverted);
+        assert_eq!(unconverted(&f), ["programs.claude-code.plugins"], "{:?}", f.unconverted);
         let home = std::env::var("HOME").unwrap();
         let s = &f.package_settings;
         assert_eq!(s["go"]["env"], yv("GOPATH: ~/Developer/.go"));
@@ -3922,7 +3934,8 @@ mod tests {
         }
         assert!(!text.contains("settings:") && !text.contains("source:"), "no settings: keys, no source: lines: {text}");
         assert!(added.contains(&"zed-editor's ~/.config/zed/settings.json, linked from home/.config/zed/settings.json".to_string()), "{added:?}");
-        assert!(text.contains("#   programs.claude-code.plugins: nami doesn't install Claude Code plugins yet"), "{text}");
+        assert!(text.contains("#   programs.claude-code.plugins: nami does not download Claude Code plugins"), "{text}");
+        assert!(text.contains("claude: claude --plugin-dir ~/.claude/nami-plugin"), "{text}");
         let repo = repo_with("issue2", &f);
         let errors = errors_in(&text, &repo);
         assert!(errors.is_empty(), "{errors:?}\n{text}");
@@ -3934,6 +3947,9 @@ mod tests {
         assert_eq!(zed["lsp"]["gopls"]["initialization_options"]["gofumpt"], serde_json::Value::Bool(true));
         assert_eq!(zed["languages"]["Go"]["language_servers"], serde_json::json!(["gopls", "golangci-lint"]));
         assert_eq!(read("home/.config/helix/languages.toml"), "[language-server.gopls.config]\ngofumpt = true\n");
+        let lsp: serde_json::Value = serde_json::from_str(&read("home/.claude/nami-plugin/.lsp.json")).unwrap();
+        assert_eq!(lsp, serde_json::json!({ "go": { "args": ["serve"], "command": "gopls", "extensionToLanguage": { ".go": "go" } } }));
+        assert!(read("home/.claude/nami-plugin/.claude-plugin/plugin.json").contains("\"name\": \"nami\""));
         assert!(read("home/.claude/rules/go.md").ends_with("- GOPATH is `~/Developer/.go`.\n"));
         // It reads as nami reads it: the files linked from home/.
         std::fs::write(repo.join("user.nami"), &text).unwrap();

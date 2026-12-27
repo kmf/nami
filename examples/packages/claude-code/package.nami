@@ -33,6 +33,20 @@ package claude-code {
 			path "~/.claude/commands/*.md"
 			format "lines"
 		}
+		// A plugin of your own, for what Claude Code reads only from one. Loaded with
+		// `claude --plugin-dir ~/.claude/nami-plugin`.
+		plugin {
+			path "~/.claude/nami-plugin/.claude-plugin/plugin.json"
+			format "json"
+		}
+		language-servers {
+			path "~/.claude/nami-plugin/.lsp.json"
+			format "json"
+		}
+		mcp-servers {
+			path "~/.claude/nami-plugin/.mcp.json"
+			format "json"
+		}
 	}
 	// Home Manager's programs.claude-code, for `nami import`.
 	import {
@@ -44,11 +58,14 @@ package claude-code {
 			rules "rules"
 			agents "agents"
 			commands "commands"
+			lspServers "language-servers"
+			mcpServers {
+				to "mcp-servers"
+				at "mcpServers"
+			}
 		}
 		not-converted {
-			lspServers "Claude Code reads language servers from a plugin, and nami doesn't make plugins yet: add one with /plugin in Claude Code"
-			plugins "nami doesn't install Claude Code plugins yet: add it with /plugin in Claude Code"
-			mcpServers "Home Manager passes them to the claude command it wraps: add them with `claude mcp add --scope user`"
+			plugins "nami does not download Claude Code plugins: add its repository with /plugin in Claude Code"
 		}
 	}
 }

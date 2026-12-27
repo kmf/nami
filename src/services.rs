@@ -853,6 +853,11 @@ impl Plan {
         out.extend(self.stop.iter().map(|u| format!("stop {u}")));
         out.extend(self.write.iter().map(|f| format!("write {f}")));
         out.extend(self.delete.iter().map(|f| format!("delete {f}")));
+        for (link, _) in &self.link {
+            if let Some((_, unit)) = link.rsplit_once('/') && !self.start.iter().any(|s| s == unit) {
+                out.push(format!("enable {unit} ({link})"));
+            }
+        }
         out.extend(self.start.iter().map(|u| format!("start {u}")));
         out.extend(self.again.iter().map(|u| format!("restart {u} if it runs")));
         out.extend(self.restart.iter().map(|u| match self.because.get(u) {
@@ -1042,6 +1047,35 @@ impl Target {
         fs::read(&self.state_file).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
     }
 
+    // Compare managed copies and enable links with disk. Keep the original
+    // record for finish(): it determines ownership and which edits to back up.
+    fn repair_plan(&self, old: &Installed, new: &ServicesState, p: &mut Plan) {
+        for (file, wanted) in &new.files {
+            if old.files.get(file) == Some(wanted) && crate::etc::hash(&self.dir.join(file)).as_ref() != Some(wanted) {
+                p.write.push(file.clone());
+            }
+        }
+        for u in &new.units {
+            let Some(was) = old.units.get(&u.name) else { continue };
+            for (link, file) in links_of(u) {
+                if was.links.contains(&link) && fs::read_link(self.dir.join(&link)).ok() != Some(Path::new(&self.logical).join(&file)) {
+                    p.link.push((link, file));
+                }
+            }
+            let rewrite = u.files.iter().any(|f| p.write.contains(f));
+            if u.adds && rewrite && !p.again.contains(&u.name) {
+                p.again.push(u.name.clone());
+            }
+            if !u.enable || p.start.contains(&u.name) || p.restart.contains(&u.name) {
+                continue;
+            }
+            // One that was stopped by hand stays stopped: the daily update applies too.
+            if rewrite && !p.again.contains(&u.name) {
+                p.again.push(u.name.clone());
+            }
+        }
+    }
+
     fn systemctl(&self, args: &[&str]) -> Result<()> {
         let mut cmd = systemctl();
         if self.user {
@@ -1066,7 +1100,10 @@ pub struct Activation<'a> {
 impl<'a> Activation<'a> {
     pub fn new(target: Target, link_base: &Path, new: Option<&'a ServicesState>, etc_changed: &[String]) -> Activation<'a> {
         let old = target.installed();
-        let plan = plan(&old, new, etc_changed);
+        let mut plan = plan(&old, new, etc_changed);
+        if !target.launchd && let Some(new) = new {
+            target.repair_plan(&old, new, &mut plan);
+        }
         Activation { target, link_base: link_base.to_path_buf(), new, old, plan }
     }
 
@@ -1476,6 +1513,35 @@ mod tests {
         let none = plan(&installed(&second), None, &[]);
         assert_eq!(none.stop, vec!["a.service", "c.service", "d.service"]);
         assert_eq!(none.delete.len(), 3);
+    }
+
+    #[test]
+    fn plan_and_repair_unit_drift() {
+        let root = std::env::temp_dir().join(format!("nami-unit-drift-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let base = root.join("units");
+        fs::create_dir_all(&base).unwrap();
+        let src = base.join("a.service");
+        fs::write(&src, "wanted").unwrap();
+        let hash = crate::etc::hash(&src).unwrap();
+        let s = state(&[("a.service", &hash, true)]);
+        let target = || Target::system(&root, &root.join("var"));
+        let apply = || Activation::new(target(), &base, Some(&s), &[]);
+        apply().finish().unwrap();
+        assert!(apply().plan.is_empty());
+        let unit = target().dir.join("a.service");
+        let link = target().dir.join("multi-user.target.wants/a.service");
+        fs::write(&unit, "edited").unwrap();
+        fs::remove_file(&link).unwrap();
+        let repair = apply();
+        assert_eq!(repair.plan.write, ["a.service"]);
+        assert_eq!(repair.plan.again, ["a.service"]);
+        assert_eq!(repair.plan.link.len(), 1);
+        repair.finish().unwrap();
+        assert_eq!(fs::read_to_string(&unit).unwrap(), "wanted");
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("/etc/systemd/system/a.service"));
+        assert!(apply().plan.is_empty());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -73,7 +73,7 @@ throwaway `nixos/nix` container or where Nix is installed.
 | File | What it adds |
 |---|---|
 | `index/catalog.nix`, `index/in-container.sh` | every installable package (walked with nix-eval-jobs): name and version, outputs, description, licence, main program |
-| `index/closures.py`, `index/uncached.py` | how to build what cache.nixos.org doesn't have (Hydra doesn't build unfree software) |
+| `index/closures.py`, `index/uncached.py` | how to build what cache.nixos.org doesn't have (Hydra doesn't build unfree software; for a Mac's catalog, `uncached.py mac` asks Hydra which free builds failed) |
 | `index/apps.py`, `index/meta.py`, `index/desktop.py`, `index/nar.py` | which packages are apps; their icons, names, summaries, categories |
 | `index/history.py`, `index/versions.py` | every version each package has had |
 | `index/defs.py` | the build definitions (`drvs/`), in shards |

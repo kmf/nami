@@ -388,6 +388,12 @@ impl<'a> Profiles<'a> {
         };
         match &current {
             Some(m) if m.packages == packages && m.caches == caches && m.home == home && m.services == services && m.etc == etc => {
+                // What was changed outside nami is put back, without a generation: it would be
+                // the same as this one.
+                if self.files_need_repair(m) || self.services_need_repair(m) {
+                    self.activate_services_and_files(m)?;
+                    crate::tell::set_repaired();
+                }
                 // Even so: a Mac app removed from Applications by hand comes back.
                 self.sync_mac_apps(m);
                 return Ok(None);
@@ -621,7 +627,9 @@ impl<'a> Profiles<'a> {
                 crate::say!("warning: couldn't update app menu entries in {}: {e:#}", dest.display());
             }
         self.sync_mac_apps(&manifest);
-        if let Some(home_dir) = std::env::var_os("HOME") {
+        // Switching a system under NAMI_ROOT must never edit the caller's home.
+        if (!self.system || self.store.root() == Path::new("/"))
+            && let Some(home_dir) = std::env::var_os("HOME") {
             home::activate(Path::new(&home_dir), &self.dir.join(NAME).join(".home"), manifest.home.as_ref())?;
         }
         if !self.system {
@@ -668,6 +676,18 @@ impl<'a> Profiles<'a> {
             return Some(crate::services::Target::system(root, &self.store.var_dir()));
         }
         std::env::var_os("HOME").map(|h| crate::services::Target::user(root, Path::new(&h)))
+    }
+
+    fn files_need_repair(&self, m: &Manifest) -> bool {
+        self.system && m.etc.is_some() && !crate::etc::changes(self.store.root(), &self.store.var_dir(), m.etc.as_ref()).is_empty()
+    }
+
+    // Use the same checks as --plan before skipping activation.
+    fn services_need_repair(&self, m: &Manifest) -> bool {
+        let Some(units) = &m.services else { return false };
+        self.services_target().is_some_and(|target| {
+            !crate::services::Activation::new(target, Path::new(""), Some(units), &[]).plan.is_empty()
+        })
     }
 
     /// Units that go away stop first, while their files are still there, then the
@@ -1315,6 +1335,54 @@ mod tests {
             Some(_) => assert!(roots.unwrap().iter().any(|r| r == path)),
             None => assert!(roots.unwrap_err().to_string().contains("without namiOS support")),
         }
+    }
+
+    fn check_file_drift(name: &str, mode: u32, change: impl FnOnce(&Path)) {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("nami-profile-drift-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let store = Store::open_direct(&root, false).unwrap();
+        let profiles = Profiles::system(&store);
+        let files = serde_yaml::from_str(&format!(r#"/etc/test.conf: {{content: original, mode: "{mode:04o}"}}"#)).unwrap();
+        let etc = crate::etc::build(&store, &files, &root).unwrap();
+        let index = Index::from_json(&store, b"{}").unwrap();
+        let apply = || profiles.commit_with(Some(&index), vec![], None, None, Some(Extras { services: None, etc: Some(etc.clone()) }), None).unwrap();
+        let path = root.join("etc/test.conf");
+        apply();
+        assert_eq!(apply(), None);
+        change(&path);
+        assert_eq!(crate::etc::status(&root, Some(&etc)), [("/etc/test.conf".to_string(), true)]);
+        assert_eq!(crate::etc::describe(&root, &store.var_dir(), Some(&etc)), ["update /etc/test.conf"]);
+        apply();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, mode);
+        if name == "edit" {
+            assert_eq!(fs::read_to_string(path.with_extension("conf.nami-backup-1")).unwrap(), "edited");
+        }
+        assert_eq!(apply(), None);
+        crate::store::remove_tree(&root).unwrap();
+    }
+
+    #[test]
+    fn reapply_repairs_content_drift() {
+        check_file_drift("edit", 0o640, |path| fs::write(path, "edited").unwrap());
+    }
+
+    #[test]
+    fn reapply_repairs_missing_file_drift() {
+        check_file_drift("delete", 0o640, |path| fs::remove_file(path).unwrap());
+    }
+
+    #[test]
+    fn reapply_repairs_mode_drift() {
+        use std::os::unix::fs::PermissionsExt;
+        check_file_drift("mode", 0o640, |path| fs::set_permissions(path, fs::Permissions::from_mode(0o666)).unwrap());
+    }
+
+    #[test]
+    fn reapply_repairs_executable_drift() {
+        use std::os::unix::fs::PermissionsExt;
+        check_file_drift("executable", 0o750, |path| fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap());
     }
 
     #[test]

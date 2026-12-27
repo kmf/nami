@@ -204,11 +204,11 @@ pub fn make(json: &[u8]) -> Result<Made> {
     })
 }
 
-/// Whether this computer can install `pkg`: on a Mac only what's ready-built, on ARM Linux that
-/// or what has a build definition, elsewhere everything. As `Builder::ensure_catalog` refuses.
+/// Whether this computer can install `pkg`: on a Mac and ARM Linux what's ready-built or
+/// has a build definition, elsewhere everything. As `Builder::ensure_catalog` refuses.
 pub fn installable(pkg: &Package) -> bool {
     if crate::index::MAC {
-        crate::casks::ready_built(pkg)
+        crate::casks::installable(pkg)
     } else if crate::index::ARM_LINUX {
         pkg.cache.is_some() || !pkg.uncached || pkg.closure.is_some()
     } else {

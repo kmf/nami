@@ -222,8 +222,8 @@ patches() {
   done
   rm -rf "$tmp"
 }
-# A Mac's catalog, or ARM Linux's: its index only (no build definitions or, for now,
-# histories: nothing's built on a Mac; a Mac's icons are those of Homebrew's casks alone,
+# A Mac's catalog, or ARM Linux's: its index (no histories for now), and what a Mac
+# builds itself (its unfree packages, free ones no cache has, `extends`; a Mac's icons are those of Homebrew's casks alone,
 # CASK_ICONS), in the release folder of the nixpkgs it was made from, beside x86_64 Linux's
 # when that's the same one. Its own channel file says where it is; x86_64 Linux's catalog
 # and channel stay as they are.
@@ -242,7 +242,7 @@ if [ "$SYSTEM" != x86_64-linux ]; then
       echo "no CASK_ICONS: the catalog has no icons of Homebrew's casks"
     fi ;;
   esac
-  # A Mac's unfree packages' build definitions (index/in-container.sh), in folders of the
+  # What a Mac builds itself (index/in-container.sh), in folders of the
   # platform's own (index.rs's beside): Linux's may share this release folder.
   if [ -d "$out/defs" ]; then
     rm -rf "$menu/drvs-$SYSTEM" "$menu/defs-$SYSTEM"

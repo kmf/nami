@@ -122,6 +122,11 @@ fn fits(store: &Store, lib: &str, with: &str, old: &str, new: &str) -> Result<()
         }
         out
     };
+    // (A Mac's libraries are found by their file's name; their symbols aren't looked at.)
+    let dylibs = |path: &str| -> BTreeSet<String> { fs::read_dir(store.phys(&format!("{path}/lib"))).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".dylib")).collect() };
+    if let Some(gone) = dylibs(old).difference(&dylibs(new)).next() {
+        bail!("replace: {lib}: {with} has no {gone}, so what uses {lib} couldn't start");
+    }
     let (before, after) = (libraries(old), libraries(new));
     for (soname, symbols) in &before {
         let Some(now) = after.get(soname) else {
@@ -213,6 +218,9 @@ fn commit(store: &Store, from: &str, to: &str, pairs: &[(String, String)], refer
     }
     let by_hash: HashMap<&[u8], (&[u8], &[u8])> = pairs.iter().map(|(o, n)| (&o.as_bytes()[..32], (o.as_bytes(), n.as_bytes()))).collect();
     copy(&store.phys(&format!("{STORE_DIR}/{from}")), &tmp, &by_hash).with_context(|| format!("copying {from}"))?;
+    if crate::index::MAC {
+        crate::build::mac_build::sign_changed(&store.phys(&format!("{STORE_DIR}/{from}")), &tmp)?;
+    }
     crate::build::canonicalize(&tmp)?;
     store.commit_path(&tmp, &format!("{STORE_DIR}/{to}"), references)
 }

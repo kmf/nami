@@ -47,8 +47,9 @@ pub enum Request {
     },
     Build {
         job: Job,
-        /// Built again, and compared with what's there.
-        #[serde(default)]
+        /// Built again, and compared with what's there. (Left out when it isn't asked: a daemon from
+        /// before it, still running, takes only the job.)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         check: bool,
     },
     /// A cask's apps for root's casks folder (casks.rs, add_folder).
@@ -59,6 +60,9 @@ pub enum Request {
     /// Users name a catalog package, never a derivation, so they can't make
     /// root build anything else.
     BuildCatalog { attr: String },
+    /// The plain files (patches, scripts) a catalog package's build definition uses that no
+    /// cache has, for a build that `extends` it: named by the package, as above.
+    CatalogSources { attr: String },
     /// For an admin; `stdin` carries `--password-stdin`'s passwords.
     Run {
         args: Vec<String>,
@@ -183,6 +187,7 @@ fn doing(request: &Request) -> String {
         Request::AddCask { name, .. } => format!("keeping {} from Homebrew's casks", name.trim_start_matches("cask-")),
         Request::Build { job, check } => format!("{} {}", if *check { "checking" } else { "building" }, job.name),
         Request::BuildCatalog { attr } => format!("building {attr}"),
+        Request::CatalogSources { attr } => format!("adding what {attr} is built from"),
         Request::Replace { .. } => "putting a library in what uses it".into(),
         Request::RefreshIndex => "updating the catalog".into(),
         Request::EnsureGraphics => "setting up the graphics drivers".into(),
@@ -267,6 +272,11 @@ fn handle(store: &Store, turns: &Turns, conn: UnixStream) -> Result<()> {
             Request::BuildCatalog { attr } => {
                 let index = Index::load(store)?;
                 Builder::new(store, &index).build_catalog(&attr)?;
+                Ok(Value::Null)
+            }
+            Request::CatalogSources { attr } => {
+                let index = Index::load(store)?;
+                Builder::new(store, &index).add_definition_sources(&attr)?;
                 Ok(Value::Null)
             }
             Request::Replace { roots, swaps } => {
@@ -750,6 +760,10 @@ pub mod client {
 
     pub fn build_catalog(socket: &Path, attr: &str) -> Result<()> {
         request(socket, &Request::BuildCatalog { attr: attr.into() }, None).map(|_| ())
+    }
+
+    pub fn catalog_sources(socket: &Path, attr: &str) -> Result<()> {
+        request(socket, &Request::CatalogSources { attr: attr.into() }, None).map(|_| ())
     }
 
     pub fn refresh_index(socket: &Path) -> Result<usize> {

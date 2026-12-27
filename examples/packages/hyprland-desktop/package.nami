@@ -1,0 +1,202 @@
+// A desktop on Hyprland: Waybar, fuzzel, mako, foot and hyprlock around it. ~/.config/hypr/hyprland.lua
+// replaces its configuration. No login screen: the computer's own lists the session.
+from nami import graphical-base
+from nixpkgs import {
+	hyprland
+	hyprlock
+	hypridle
+	hyprpolkitagent
+	xdg-desktop-portal-hyprland
+	waybar
+	fuzzel
+	mako
+	foot
+	brightnessctl
+	gnome-keyring
+}
+
+package hyprland-desktop {
+	provides desktop {
+		session "hyprland"
+		lock-command "hyprlock"
+	}
+	packages {
+		// Graphics, sound, fonts, and the portal for GTK's dialogs.
+		graphical-base
+		gnome-keyring
+		hyprland
+		hyprlock
+		// Locks before sleep and when idle.
+		hypridle
+		// Asks for an administrator's password.
+		hyprpolkitagent
+		// Screen sharing and screenshots for apps.
+		xdg-desktop-portal-hyprland
+		// Bar, launcher, notifications (started by D-Bus) and terminal.
+		waybar
+		fuzzel
+		mako
+		foot
+		brightnessctl
+	}
+	authentication {
+		// The password, and nothing else.
+		hyprlock `
+			auth required /run/current-system/sw/lib/security/pam_unix.so
+			account required /run/current-system/sw/lib/security/pam_unix.so
+			`
+	}
+	services {
+		hyprland-polkit.service {
+			per-person true
+		}
+	}
+	files {
+		// Hyprland starts hyprland-session.target with any configuration, and only Hyprland does.
+		// hyprpolkitagent's own unit is wanted by every desktop's graphical-session.target, and is
+		// skipped if it starts before WAYLAND_DISPLAY is set; this one is restarted.
+		/etc/systemd/user/hyprland-polkit.service `
+			[Unit]
+			Description=Asks for an administrator's password in Hyprland
+			PartOf=graphical-session.target
+			After=graphical-session.target
+			[Service]
+			ExecStart=/run/current-system/sw/libexec/hyprpolkitagent
+			Slice=session.slice
+			Restart=on-failure
+			RestartSec=1
+			[Install]
+			WantedBy=hyprland-session.target
+			`
+		/etc/xdg/hypr/hyprland.lua `
+			-- Every account's configuration, unless it has ~/.config/hypr/hyprland.lua.
+			-- To change it: mkdir -p ~/.config/hypr && cp /etc/xdg/hypr/hyprland.lua ~/.config/hypr/
+
+			-- The keyboard layout in system.nami.
+			local layout = "us"
+			local file = io.open("/etc/X11/xorg.conf.d/00-keyboard.conf")
+			if file then
+			  layout = file:read("a"):match('"XkbLayout"%s+"([^"]+)"') or layout
+			  file:close()
+			end
+
+			hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })
+			hl.env("TERMINAL", "foot")
+			hl.config({
+			  general = {
+			    gaps_in = 4,
+			    gaps_out = 8,
+			    border_size = 2,
+			    col = { active_border = "rgb(8fa3bf)", inactive_border = "rgb(3a4250)" },
+			    resize_on_border = true,
+			  },
+			  decoration = { rounding = 8 },
+			  input = { kb_layout = layout, touchpad = { natural_scroll = true } },
+			  misc = {
+			    disable_hyprland_logo = true,
+			    disable_splash_rendering = true,
+			    background_color = "rgb(262c36)",
+			  },
+			  ecosystem = { no_update_news = true, no_donation_nag = true },
+			})
+
+			hl.on("hyprland.start", function()
+			  hl.exec_cmd("waybar")
+			  hl.exec_cmd("hypridle")
+			end)
+
+			hl.bind("SUPER + Return", hl.dsp.exec_cmd("foot"))
+			hl.bind("SUPER + Space", hl.dsp.exec_cmd("fuzzel"))
+			hl.bind("SUPER + L", hl.dsp.exec_cmd("pidof hyprlock || hyprlock"))
+			hl.bind("SUPER + SHIFT + E", hl.dsp.exit())
+			hl.bind("SUPER + Q", hl.dsp.window.close())
+			hl.bind("SUPER + F", hl.dsp.window.fullscreen())
+			hl.bind("SUPER + V", hl.dsp.window.float({ action = "toggle" }))
+			hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), { mouse = true })
+			hl.bind("SUPER + mouse:273", hl.dsp.window.resize(), { mouse = true })
+			for _, side in ipairs({ "left", "right", "up", "down" }) do
+			  hl.bind("SUPER + " .. side, hl.dsp.focus({ direction = side }))
+			  hl.bind("SUPER + SHIFT + " .. side, hl.dsp.window.move({ direction = side }))
+			end
+			for i = 1, 9 do
+			  hl.bind("SUPER + " .. i, hl.dsp.focus({ workspace = i }))
+			  hl.bind("SUPER + SHIFT + " .. i, hl.dsp.window.move({ workspace = i }))
+			end
+			hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
+
+			local held = { locked = true, repeating = true }
+			hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"), held)
+			hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"), held)
+			hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true })
+			hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("brightnessctl set 5%+"), held)
+			hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl set 5%-"), held)
+			`
+		/etc/xdg/hypr/hyprlock.conf `
+			background {
+			  color = rgb(262c36)
+			}
+			label {
+			  text = $TIME
+			  font_size = 72
+			  position = 0, 140
+			  halign = center
+			  valign = center
+			}
+			input-field {
+			  size = 300, 48
+			  outline_thickness = 2
+			  fade_on_empty = false
+			  placeholder_text = Password
+			  fail_text = $PAMFAIL
+			  position = 0, -40
+			  halign = center
+			  valign = center
+			}
+			`
+		/etc/xdg/hypr/hypridle.conf `
+			general {
+			  lock_cmd = pidof hyprlock || hyprlock
+			  before_sleep_cmd = loginctl lock-session
+			}
+			listener {
+			  timeout = 600
+			  on-timeout = loginctl lock-session
+			}
+			`
+		/etc/xdg/fuzzel/fuzzel.ini {
+			main {
+				terminal "foot"
+				font "Adwaita Sans:size=12"
+			}
+			colors {
+				background "1b2028ff"
+				text "e4e6ebff"
+				input "e4e6ebff"
+				prompt "8d95a5ff"
+				match "8fa3bfff"
+				selection "3a4250ff"
+				selection-text "ffffffff"
+				selection-match "8fa3bfff"
+			}
+		}
+		/etc/xdg/waybar/config.jsonc `
+			{
+			  "height": 32,
+			  "modules-left": ["hyprland/workspaces", "hyprland/window"],
+			  "modules-center": ["clock"],
+			  "modules-right": ["tray", "network", "wireplumber", "battery"],
+			  "clock": { "format": "{:%a %d %b  %H:%M}" },
+			  "network": { "format-wifi": "{essid}", "format-ethernet": "Wired", "format-disconnected": "Offline", "on-click": "foot nmtui" },
+			  "wireplumber": { "format": "Volume {volume}%", "format-muted": "Muted", "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" },
+			  "battery": { "format": "Battery {capacity}%" }
+			}
+			`
+		/etc/xdg/waybar/style.css `
+			* { font-family: "Adwaita Sans"; font-size: 14px; }
+			window#waybar { background: #1b2028; color: #e4e6eb; }
+			#workspaces button { padding: 0 8px; border-radius: 0; color: #8d95a5; }
+			#workspaces button.active { color: #ffffff; background: #3a4250; }
+			#window, #tray, #network, #wireplumber, #battery { padding: 0 10px; }
+			`
+	}
+}

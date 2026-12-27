@@ -8,6 +8,7 @@ pub(super) fn load_whole(text: &str, name: &str, base: &Path) -> anyhow::Result<
     let base = if base.as_os_str().is_empty() { Path::new(".") } else { base };
     let mut layers = crate::layers::Session::new(base);
     let mark = crate::flat::mark();
+    SET_ASIDE.with(|o| o.borrow_mut().clear());
     let mut value = load_in(text, name, &top_source(name, base), base, 0, &mut layers, None, Kind::Nami, None);
     // The desktop, login screen and kernel it picks: brought when nothing lists them, then the
     // others left out for them.
@@ -27,6 +28,7 @@ pub(super) fn load_whole(text: &str, name: &str, base: &Path) -> anyhow::Result<
         let others: Vec<String> = picked.iter().flat_map(|(part, names)| super::provides::others(part, names)).collect();
         if !others.is_empty() {
             NOT_PICKED.with(|o| *o.borrow_mut() = others.iter().cloned().collect());
+            SET_ASIDE.with(|o| *o.borrow_mut() = others.iter().cloned().collect());
             again(&mut value, &others);
         }
     }

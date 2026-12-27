@@ -194,7 +194,11 @@ if [ -n "$openssl3" ]; then
 elif command -v perl >/dev/null 2>&1 && perl -MMath::BigInt -MDigest::SHA -MMIME::Base64 -e 1 >/dev/null 2>&1; then
   verify() { perl "$tmp/ed25519.pl" "${rel_key#*:}" "${rel_line#*:}" "$tmp/msg"; }
 else
-  fail "This computer can't check nami's signature: that takes OpenSSL 3 or Perl. Install either one, then run the installer again; nothing was installed."
+  how="Install either one"
+  for p in "apk:apk add openssl" "apt-get:apt-get install openssl" "dnf:dnf install openssl" "zypper:zypper install openssl" "pacman:pacman -S openssl" "xbps-install:xbps-install openssl" "emerge:emerge dev-libs/openssl"; do
+    command -v "${p%%:*}" >/dev/null 2>&1 && { how="As root, run \`${p#*:}\`"; break; }
+  done
+  fail "This computer can't check nami's signature: that takes OpenSSL 3 or Perl. $how, then run the installer again; nothing was installed."
 fi
 verify || fail "The download isn't signed by $rel_signer; nothing was installed."
 ok "Verified ${D}(signed by namios.dev)${N}"

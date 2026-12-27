@@ -6,6 +6,7 @@ import lzma
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("defs", os.path.join(os.path.dirname(os.path.abspath(__file__)), "defs.py"))
 defs = importlib.util.module_from_spec(spec)
@@ -57,6 +58,26 @@ class Defs(unittest.TestCase):
             published = os.path.join(out, "site-drvs")
             self.assertEqual(defs.link_whole_closures(out, published), 1)
             self.assertEqual(os.listdir(published), ["steam.closure.json"])
+
+    def test_a_macs_are_in_256_shards(self):
+        with tempfile.TemporaryDirectory() as out:
+            os.makedirs(os.path.join(out, "drvs"))
+            files = {
+                "jq.json": '{"/nix/store/x-jq.drv":{}}\n',
+                "tarsnapper.source.json": '{"top":"t.drv","drvs":{"t.drv":{}},"cached":{},"srcs":{}}',
+                "slack.closure.json": '{"top":"s.drv","drvs":{"s.drv":{}},"cached":{},"srcs":{}}',
+            }
+            for name, text in files.items():
+                with open(os.path.join(out, "drvs", name), "w") as f:
+                    f.write(text)
+            with mock.patch.object(defs, "SHARD_DIGITS", 2):
+                self.assertEqual(defs.write(out)[0], 2)
+            self.assertEqual(sorted(shards(out)), sorted(sha(t) for n, t in files.items() if n != "slack.closure.json"))
+            self.assertEqual(sorted(os.listdir(os.path.join(out, "defs"))), sorted({sha(t)[:2] + ".json.xz" for n, t in files.items() if n != "slack.closure.json"}))
+            # (An unfree one's closure stays a file of its own, where every nami looks.)
+            published = os.path.join(out, "site-drvs")
+            defs.link_whole_closures(out, published)
+            self.assertEqual(os.listdir(published), ["slack.closure.json"])
 
 
 if __name__ == "__main__":

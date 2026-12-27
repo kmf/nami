@@ -65,7 +65,8 @@
     "description": "Lightweight and flexible command-line JSON processor",
     "homepage": "https://jqlang.github.io/jq/",
     "mainProgram": "jq",
-    "license": "MIT"
+    "license": "MIT",
+    "drv": "4ded03de7dd5f6ca8685482246a1c229e9542b9f0367acc298dc67026a5ba78d"
   },
   "nodejs": {
     "name": "nodejs-24.22.3",
@@ -379,5 +380,101 @@
     "outputs": {
       "out": "/nix/store/wsx13k1ksghm54wigb92r8a8370iw2rc-bundler-2.7.2"
     }
+  },
+  "coreutils": {
+    "name": "coreutils-9.11",
+    "outputs": {
+      "info": "/nix/store/i1bncihdw48pnpl6r9yiv9vklqa9wnm8-coreutils-9.11-info",
+      "out": "/nix/store/43f3r82qibk1z19751y3mya7pcc7jnbq-coreutils-9.11"
+    },
+    "description": "GNU Core Utilities",
+    "homepage": "https://www.gnu.org/software/coreutils/",
+    "license": "GPL-3.0-or-later"
+  },
+  "diffutils": {
+    "name": "diffutils-3.12",
+    "outputs": {
+      "info": "/nix/store/3w0biby4vyby54f1jpmb4ljx2h04jil0-diffutils-3.12-info",
+      "out": "/nix/store/x1rxp1qxi4kkgyiyjjhb1zgkwns0jszc-diffutils-3.12"
+    },
+    "description": "Commands for showing the differences between files (diff, cmp, etc.)",
+    "homepage": "https://www.gnu.org/software/diffutils/diffutils.html",
+    "license": "GPL-3.0"
+  },
+  "findutils": {
+    "name": "findutils-4.10.0",
+    "outputs": {
+      "info": "/nix/store/rzmip06r47wzwbl202rpffpswxbvk7lf-findutils-4.10.0-info",
+      "locate": "/nix/store/4n38xsnmvj3jk81h866kadbk4z5pkjv6-findutils-4.10.0-locate",
+      "out": "/nix/store/m7j8lmzfllvh6sigl8az9f4mdyr01s3c-findutils-4.10.0"
+    },
+    "description": "GNU Find Utilities, the basic directory searching utilities of the GNU operating system",
+    "homepage": "https://www.gnu.org/software/findutils/",
+    "mainProgram": "find",
+    "license": "GPL-3.0-or-later"
+  },
+  "gawk": {
+    "name": "gawk-5.4.1",
+    "outputs": {
+      "info": "/nix/store/wzk74c5kd4qbbx4llr9m9bhf6mr0kf9a-gawk-5.4.1-info",
+      "man": "/nix/store/agw8jbh6c795gk7i0zak12yavdry94s9-gawk-5.4.1-man",
+      "out": "/nix/store/lyg4chvn55wy0yg2ajdry8jg6bv2aylw-gawk-5.4.1"
+    },
+    "description": "GNU implementation of the Awk programming language",
+    "homepage": "https://www.gnu.org/software/gawk/",
+    "mainProgram": "gawk",
+    "license": "GPL-3.0-or-later"
+  },
+  "gnugrep": {
+    "name": "gnugrep-3.12",
+    "outputs": {
+      "info": "/nix/store/sfwsldyzfqdwhdwpxdqgbmdnhxn9hy5k-gnugrep-3.12-info",
+      "out": "/nix/store/9g75czhsajq7b9jmb96hj1xv7n5qfmmi-gnugrep-3.12"
+    },
+    "description": "GNU implementation of the Unix grep command",
+    "homepage": "https://www.gnu.org/software/grep/",
+    "mainProgram": "grep",
+    "license": "GPL-3.0-or-later"
+  },
+  "gnused": {
+    "name": "gnused-4.10",
+    "outputs": {
+      "info": "/nix/store/19ni4q64k94pkha87jbifzfnnk9krpps-gnused-4.10-info",
+      "out": "/nix/store/98anrfzpcvpphraqnbhrwrnpfg76dvfj-gnused-4.10"
+    },
+    "description": "GNU sed, a batch stream editor",
+    "homepage": "https://www.gnu.org/software/sed/",
+    "mainProgram": "sed",
+    "license": "GPL-3.0-or-later"
+  },
+  "nami-test-hello": {
+    "name": "nami-test-hello-2.12.3",
+    "outputs": {
+      "out": "/nix/store/715jgrrkss6mny4jglbm4kibnv5r4bsy-nami-test-hello-2.12.3"
+    },
+    "description": "Program that produces a familiar, friendly greeting",
+    "homepage": "https://www.gnu.org/software/hello/manual/",
+    "mainProgram": "hello",
+    "license": "GPL-3.0-or-later",
+    "uncached": true,
+    "sourceClosure": "77e36ab4f053ad1e242088abf846cfdd94058937a34fc6fe6e7349fc0c00cd5c"
+  },
+  "zlib": {
+    "name": "zlib-1.3.2",
+    "outputs": {
+      "dev": "/nix/store/d5bcpasnmkyqzlxzpy5h41br2kgzcvqa-zlib-1.3.2-dev",
+      "out": "/nix/store/b5lyg4jnprhxx7z4pgl32f4gm6m6gahc-zlib-1.3.2",
+      "static": "/nix/store/kdzcg3886f9nv11adbi2jv2vvn6d6qsv-zlib-1.3.2-static"
+    },
+    "description": "Lossless data-compression library",
+    "homepage": "https://zlib.net",
+    "license": "Zlib"
+  },
+  "nami-test-nowhere": {
+    "name": "nami-test-nowhere-1.0",
+    "outputs": {
+      "out": "/nix/store/00000000000000000000000000000000-nami-test-nowhere-1.0"
+    },
+    "uncached": true
   }
 }

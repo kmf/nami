@@ -325,10 +325,17 @@ fn as_this_nami_has_it(name: &str, all: &Path) -> Option<()> {
     Some(())
 }
 
-/// The user's cache folder: $XDG_CACHE_HOME, else ~/.cache.
+/// The user's cache folder: $XDG_CACHE_HOME, else ~/.cache. (The daemon has no $HOME, nor what it
+/// runs: the account's own folder then. Without one, `from nami import docker` was left out of the
+/// computer's system file, unless packages/ had a copy.)
 pub fn cache_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".cache")))
+    cache_home_in(std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from), std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from).or_else(|| crate::sys::account_by_uid(crate::sys::euid()).map(|a| a.home)))
 }
+
+fn cache_home_in(cache: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    cache.filter(|p| p.is_absolute()).or_else(|| home.filter(|h| h.is_absolute()).map(|h| h.join(".cache")))
+}
+
 
 /// Replaces what was there.
 pub fn write_package(shared: &Path, name: &str) -> Result<()> {
@@ -1005,6 +1012,15 @@ mod tests {
                 assert!(text(&main_file(Kind::Package, &p)).is_some(), "{n} lists ../{p}, which isn't an example");
             }
         }
+    }
+
+    #[test]
+    fn the_cache_without_a_home_in_the_environment() {
+        let at = |c: Option<&str>, h: Option<&str>| cache_home_in(c.map(PathBuf::from), h.map(PathBuf::from));
+        assert_eq!(at(Some("/c"), Some("/h")), Some("/c".into()));
+        assert_eq!(at(Some("c"), Some("/h")), Some("/h/.cache".into()));
+        assert_eq!(at(None, None), None);
+        assert!(crate::sys::account_by_uid(crate::sys::euid()).is_some_and(|a| a.home.is_absolute()));
     }
 
     #[test]

@@ -5,8 +5,8 @@
 #   ONLY: just these top-level names (index/catalog.nix), to try a few sets.
 #   SYSTEM: another platform's index, index-<system>.json (ARM Linux's, aarch64-linux,
 #   and a Mac's: see below). Its packages' names, store paths, descriptions and main
-#   programs, and which the cache hasn't got; no definitions, no closures. An x86_64
-#   nami's `nami bundle --arch aarch64` reads ARM Linux's too.
+#   programs, and which the cache hasn't got; a Mac's also what it builds itself (below).
+#   An x86_64 nami's `nami bundle --arch aarch64` reads ARM Linux's too.
 set -eu
 release=$1
 OUT=${OUT:-/out}
@@ -45,11 +45,17 @@ fi
 # A Mac's (aarch64-darwin, x86_64-darwin) and ARM Linux's (aarch64-linux): a catalog of
 # its own for nami there. What search and info show (description, homepage, license, main
 # program), and which packages cache.nixos.org has no build of (`uncached`: nami says they
-# aren't ready-built for Mac, or for ARM Linux). A Mac's unfree packages that aren't
-# ready-built (Hydra builds none) get a closure of build definitions, as x86_64's do, and a
-# Mac builds them in its own sandbox (src/mac_build.rs): most are the maker's own download,
-# unpacked. Nothing else of the catalog's is built on a Mac, nor on ARM Linux for now
-# (docs/arm.md).
+# aren't ready-built for Mac, or for ARM Linux). Nothing of the catalog's is built on ARM Linux
+# for now (docs/arm.md); a Mac builds in its own sandbox (src/mac_build.rs), from:
+#   closure        the build definitions of an unfree package (Hydra builds none), as x86_64's:
+#                  most are the maker's own download, unpacked.
+#   sourceClosure  the same for a free package the cache hasn't got, compiled on the Mac: those
+#                  with a name of their own (no sets) that Hydra doesn't build, never what
+#                  it failed to (uncached.py mac). Another key, as nami 0.43 and before takes a `closure` for
+#                  ready-built, and would compile where it installs Homebrew's cask now.
+#   drv            the build definition of a free package with a name of its own, for `extends`.
+#                  (The sets have seven times as many packages: rPackages, haskellPackages...)
+# The last two go in shards, 256 for a Mac (defs.py).
 case ${SYSTEM:-x86_64-linux} in *-darwin|aarch64-linux)
   PY=$(command -v python3 || echo "$(nix build --no-link --print-out-paths nixpkgs#python3 2>/dev/null)/bin/python3")
   "$PY" "$UNCACHED" find-all $T/jobs.jsonl $OUT
@@ -61,8 +67,12 @@ case ${SYSTEM:-x86_64-linux} in *-darwin|aarch64-linux)
     echo "$(wc -l < $T/unfree.tsv) unfree packages to build on a Mac"
     mkdir -p $OUT/drvs
     MAX_STEPS=25 "$PY" "$CLOSURES" $T/unfree.tsv $OUT > $OUT/closures.log 2>&1 || true
-    (cd $OUT/drvs && find . -name '*.closure.json' -printf '%P\0' | xargs -0 -r -n 2000 sha256sum) > $T/drv-hashes.txt
-    echo "$(grep -c . $T/drv-hashes.txt || true) build closures" ;;
+    "$PY" "$UNCACHED" mac $T/jobs.jsonl $OUT "$release" > $T/source.tsv
+    MAX_STEPS=${SOURCE_STEPS:-60} "$PY" "$CLOSURES" --source $T/source.tsv $OUT > $OUT/source-closures.log 2>&1 || true
+    jq -r 'select(.drvPath and .meta.unfree != true and (.attr | contains(".") | not)) | [.attr, .drvPath] | @tsv' $T/jobs.jsonl > $T/own.tsv
+    "$PY" "$CLOSURES" --definitions $T/own.tsv $OUT > $OUT/definitions.log
+    (cd $OUT/drvs && find . -name '*.json' -printf '%P\0' | xargs -0 -r -n 2000 sha256sum) > $T/drv-hashes.txt
+    echo "$(grep -c '\.closure\.json$' $T/drv-hashes.txt || true) unfree closures, $(grep -c '\.source\.json$' $T/drv-hashes.txt || true) free ones to compile, $(grep -vc '\.\(closure\|source\)\.json$' $T/drv-hashes.txt || true) definitions to extend" ;;
   esac
   jq -n --rawfile uncached $OUT/uncached.txt --rawfile drvs $T/drv-hashes.txt '
     ($uncached | split("\n") | map(select(length > 0) | {key: ., value: true}) | from_entries) as $nocache
@@ -76,6 +86,8 @@ case ${SYSTEM:-x86_64-linux} in *-darwin|aarch64-linux)
              | if ($l | type) == "object" and $l.spdxId then {license: $l.spdxId} else {} end)
           + (if $j.meta.unfree == true then {unfree: true} else {} end)
           + (if $nocache[$j.attr] then {uncached: true} else {} end)
+          + (if $drv[$j.attr] then {drv: $drv[$j.attr]} else {} end)
+          + (if $drv[$j.attr + ".source"] then {sourceClosure: $drv[$j.attr + ".source"]} else {} end)
           + (if $drv[$j.attr + ".closure"] then {closure: $drv[$j.attr + ".closure"]} else {} end)))' \
     $T/jobs.jsonl > $OUT/index-$SYSTEM.json
   echo "index-$SYSTEM.json: $(jq length $OUT/index-$SYSTEM.json) packages, $(grep -c . $OUT/uncached.txt || true) not ready-built"

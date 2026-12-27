@@ -259,7 +259,7 @@ pub fn update_table(store: &Store, index: &Index, to: &Path) -> Result<usize> {
             Known {
                 main_program: p.main_program.as_deref(),
                 installed_outputs: p.outputs.iter().filter(|(_, path)| path.as_ref().is_some_and(|path| installed.contains(path))).map(|(o, _)| o.clone()).collect(),
-                available: !installed.is_empty() && !(p.uncached && p.closure.is_none()),
+                available: !installed.is_empty() && !(p.uncached && p.build_closure().is_none()),
                 description: p.description.as_deref(),
             }
         })

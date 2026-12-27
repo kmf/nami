@@ -69,6 +69,12 @@ pub fn fallback() -> &'static str {
     "case \":$PATH:\" in *\":$HOME/.local/state/nami/profile/bin:\"*) ;; *) [ -r /nix/var/nami/nami.sh ] && . /nix/var/nami/nami.sh ;; esac\n"
 }
 
+/// [`fallback`] for fish, which reads no file of /etc's that nami writes on a Mac: its programs
+/// first on PATH, and the Mac's certificates for nixpkgs' programs, unless you chose others.
+pub fn fallback_fish() -> &'static str {
+    "if not contains -- \"$HOME/.local/state/nami/profile/bin\" $PATH\n    set -gx PATH \"$HOME/.local/state/nami/profile/bin\" /nix/var/nami/profiles/default/bin /nix/var/nami/bin $PATH\nend\nif test -z \"$NIX_SSL_CERT_FILE\"; and test -r /etc/ssl/cert.pem\n    set -gx NIX_SSL_CERT_FILE /etc/ssl/cert.pem\nend\n"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

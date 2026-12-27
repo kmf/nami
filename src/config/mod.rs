@@ -265,6 +265,9 @@ thread_local! {
     /// but in the top file itself.
     static THEIR_WITHOUT: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
     static NOT_PICKED: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
+    /// The last file's [`NOT_PICKED`], kept once it's read: `nami check` finds them in its
+    /// `packages`, and they aren't the catalog's.
+    static SET_ASIDE: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
     static LISTED_UNUSED: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
 }
 

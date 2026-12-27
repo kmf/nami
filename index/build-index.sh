@@ -19,7 +19,7 @@
 #   SYSTEM: just another platform's index-<system>.json (in-container.sh), next to x86_64's.
 #   ARM Linux's (aarch64-linux, from nixos-unstable as x86_64's) and a Mac's (aarch64-darwin,
 #   x86_64-darwin): its own catalog, with descriptions, licenses and which packages aren't
-#   ready-built (no icons, definitions or histories yet). A Mac's is made from a nixpkgs with
+#   ready-built (no icons or histories yet), and a Mac's what it builds itself. It's made from a nixpkgs with
 #   Mac builds (packaging/catalog-update.sh says which); index/check-cached.py checks each
 #   package installs from cache.nixos.org.
 #   e.g. index/build-index.sh https://releases.nixos.org/nixos/unstable/nixos-26.11pre1086391.151fa4e8ddfd out/
@@ -58,7 +58,7 @@ else
 fi
 # Another platform's index is only that (its apps, icons and histories are x86_64's).
 if [ "${SYSTEM:-x86_64-linux}" != x86_64-linux ]; then
-  # A Mac's unfree packages' build definitions, in shards as x86_64's (in-container.sh).
+  # What a Mac builds itself, in shards as x86_64's (in-container.sh).
   [ ! -d "$out/drvs" ] || python3 -I "$here/defs.py" "$out"
   xz -T0 -kf "$out/index-$SYSTEM.json"
   ls -la "$out/index-$SYSTEM.json"*

@@ -234,6 +234,13 @@ mod tests {
         assert_eq!(os(&d, "hostname: x\npackages:\n  - everything\ndesktop: ourshell\n").desktop, ["ourshell"]);
         // Nothing's left over for the next file read.
         assert!(has(&os(&d, "hostname: x\npackages:\n  - everything\n"), "waybar"));
+        // Listed and not picked: `nami check` doesn't look for it in the catalog.
+        std::fs::create_dir_all(d.join("nix/var/nami")).unwrap();
+        std::fs::write(d.join("nix/var/nami/index.json"), "{\"htop\":{\"name\":\"htop-1\",\"outputs\":{\"out\":\"/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-htop-1\"}}}").unwrap();
+        let index = crate::index::Index::load(&crate::store::Store::open_direct_readonly(&d).unwrap()).unwrap();
+        let text = "from ./packages import {\n\thypr\n\tours\n}\n\nsystem x {\n\tdesktop hypr\n\tpackages {\n\t\tours\n\t}\n}\n";
+        let got: Vec<String> = crate::config::check(text, "system.nami", &d, Some(&index)).into_iter().map(|d| d.message).filter(|m| m.contains("ours")).collect();
+        assert!(got.is_empty(), "{got:?}");
         std::fs::remove_dir_all(&d).ok();
     }
 

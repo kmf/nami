@@ -335,7 +335,7 @@ fn no_cache_has(store: &Store, index: &Index, name: &str, pinned: Option<&[Strin
         return Ok(());
     }
     let why = if pkg.unfree { "it isn't free software, so no binary cache has it" } else { "no binary cache has nixpkgs' build of it (nixpkgs couldn't build it)" };
-    ensure!(pkg.closure.is_some(), "{name}: {why}, and this catalog has no way to build it here; a later catalog may have it, or a recipe of your own (package.nami) can make it");
+    ensure!(pkg.build_closure().is_some(), "{name}: {why}, and this catalog has no way to build it here; a later catalog may have it, or a recipe of your own (package.nami) can make it");
     crate::say!("building {name} on this computer ({why}): a few minutes or more");
     Ok(())
 }
@@ -751,7 +751,7 @@ pub fn locate(store: &Store, arg: Option<&str>) -> Result<PathBuf> {
     };
     match find(&start) {
         Some(f) => Ok(f),
-        None => bail!("no {FILE} in {} or above; create one with the tools this project needs:\n\n  packages:\n    - nodejs\n    - ripgrep\n", start.display()),
+        None => bail!("no {FILE} in {} or above; create one with the tools this project needs:\n\n  from nixpkgs import nodejs\n\n  project website {{\n    packages {{\n      nodejs\n    }}\n  }}\n", start.display()),
     }
 }
 

@@ -1,0 +1,40 @@
+// A package of one's own, compiled on a Mac (tests/mac/e2e.sh): a library and a program that
+// links it and zlib, and what builds do that a sandbox can get wrong.
+from nixpkgs import zlib
+
+package greet {
+	version 1.0
+	source ./src
+	requires {
+		zlib
+	}
+	build-environment {
+		__darwinAllowLocalNetworking "1"
+	}
+	build `
+		cc -dynamiclib -install_name "$out/lib/libgreet.dylib" -DWHERE="\"$out\"" greet.c -o libgreet.dylib
+		cc sockets.c -o sockets
+		`
+	check `
+		echo "== the process list"; /bin/ps -p $$
+		echo "== a file in /tmp"; echo x > /tmp/nami-greet-$$; test -s /tmp/nami-greet-$$
+		echo "== a file in TMPDIR ($TMPDIR)"; f=$(mktemp); echo x > "$f"
+		echo "== a Unix socket, and a server on 127.0.0.1"; ./sockets
+		echo "== the number of processors"; /usr/sbin/sysctl -n hw.ncpu
+		`
+	install `
+		install -Dm644 libgreet.dylib $out/lib/libgreet.dylib
+		mkdir $out/bin
+		# Linked with the installed library, as libtool does: nixpkgs' cc drops an -L it takes for impure.
+		cc main.c -L$out/lib -lgreet -lz -o $out/bin/greet
+		ln $out/bin/greet $out/bin/greet-again
+		$out/bin/greet
+		`
+
+	// (Run in the build, where its folder is /nix/b1f3e yet: e2e.sh looks for /nix/store.)
+	test `greet` "^hello from /nix/.*-greet-1.0, zlib 1"
+	test "its other name" {
+		command `greet-again | wc -l`
+		expect "^ *1$"
+	}
+}

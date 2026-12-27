@@ -21,9 +21,9 @@ use sha2::{Digest, Sha256};
 
 use crate::index::Index;
 
-// A Mac's builds: the catalog's unfree packages, in a sandbox of their own.
+// A Mac's builds, in a sandbox of their own.
 #[path = "mac_build.rs"]
-mod mac_build;
+pub(crate) mod mac_build;
 
 /// `libgcc.lib` is libgcc's lib output. A catalog name with a dot in it
 /// (`nerd-fonts.jetbrains-mono`) is that package. The old `libgcc^lib` still reads.
@@ -544,6 +544,7 @@ impl<'a> Builder<'a> {
 
         let sources = recipe.source.as_ref().map(|s| s.here(&recipe.name)).transpose()?.unwrap_or_default();
         let deb = !sources.is_empty() && sources.iter().all(Source::is_deb);
+        ensure!(!(deb && crate::index::MAC), "{}: its source is a Debian package, whose programs run on Linux only", recipe.name);
         ensure!(deb || sources.len() <= 1, "source: several sources must all be Debian packages");
         ensure!(deb || recipe.bundle.is_empty(), "`bundle` needs a Debian package as the source");
         let mut build_deps = recipe.build_deps.clone();
@@ -577,6 +578,9 @@ impl<'a> Builder<'a> {
         if !redirects.is_empty() {
             dep_refs.push("libredirect".into());
         }
+        self.have_built(&dep_refs)?;
+        self.have_built(&build_deps)?;
+        self.have_built(&recipe.runtime_deps)?;
         let deps = self.resolve_inputs(&dep_refs, dir)?;
         let build_deps = self.resolve_inputs(&build_deps, dir)?;
         let runtime_deps = self.resolve_runtime(&recipe.runtime_deps, dir)?;
@@ -638,7 +642,7 @@ impl<'a> Builder<'a> {
             files: vec![(".builder.sh".into(), "source \"$stdenv/setup\"\ngenericBuild\n".into())],
             inputs,
         };
-        self.run_own(tested(job, &recipe.test, &deps, tools))
+        self.run(tested(job, &recipe.test, &deps, tools))
     }
 
     /// What tests are written with besides the package's own: `echo`, `cat`, `grep`, `sed`...
@@ -652,7 +656,10 @@ impl<'a> Builder<'a> {
     /// Rebuild a nixpkgs package with changes: only this package is built, its
     /// dependencies still come from the binary cache.
     fn build_extends(&self, recipe: &Recipe, base: &str, dir: &Path) -> Result<Built> {
-        let (_, drv) = self.load_drv(base)?;
+        let (_, drv, srcs) = self.load_drv(base)?;
+        if self.planned.lock().unwrap().is_none() && srcs.keys().any(|b| !self.store.is_valid(b)) {
+            self.add_definition_sources(base)?;
+        }
         let mut attrs = match drv.get("structuredAttrs") {
             Some(serde_json::Value::Object(a)) => a.clone(),
             _ => bail!("{base}: only derivations with structured attrs can be extended (nixpkgs' default since 2026)"),
@@ -676,6 +683,9 @@ impl<'a> Builder<'a> {
             _ => format!("{name}-{version}"),
         };
 
+        self.have_built(&recipe.deps)?;
+        self.have_built(&recipe.build_deps)?;
+        self.have_built(&recipe.runtime_deps)?;
         let deps = self.resolve_inputs(&recipe.deps, dir)?;
         let build_deps = self.resolve_inputs(&recipe.build_deps, dir)?;
         let runtime_deps = self.resolve_runtime(&recipe.runtime_deps, dir)?;
@@ -777,22 +787,22 @@ impl<'a> Builder<'a> {
             files: vec![(".attrs.json".into(), serde_json::to_string(&attrs)?), (".attrs.sh".into(), attrs_sh(&attrs))],
             inputs,
         };
-        self.run_own(tested(job, &recipe.test, &deps, tools))
+        self.run(tested(job, &recipe.test, &deps, tools))
     }
 
-    /// A package's own build (its package file's): on a Mac, only when it's ready-built
-    /// somewhere. A Mac builds language registries' tools and its catalog's unfree packages;
-    /// a package with a build of its own isn't built on a Mac yet.
-    fn run_own(&self, job: Job) -> Result<Built> {
-        if crate::index::MAC {
-            let outs: Vec<String> = job.output_paths()?.into_values().collect();
-            ensure!(
-                outs.iter().all(|p| self.store.is_valid(base_name(p))) || self.store.substitutable(&outs),
-                "{}: nami doesn't build your own packages on a Mac yet; it installs what's ready-built for a Mac, its catalog's unfree packages, and tools from language registries (pypi:, npm:, crates: and the others)",
-                job.name
-            );
+    /// What a package file's build uses that no binary cache has, built first where the catalog
+    /// says how: else the build stops at a store path nobody has.
+    fn have_built(&self, refs: &[String]) -> Result<()> {
+        if self.planned.lock().unwrap().is_some() {
+            return Ok(());
         }
-        self.run(job)
+        for r in refs.iter().filter(|r| !Self::is_recipe(r)) {
+            let attr = split_output(self.index, r).0;
+            if self.index.get(attr).is_ok_and(|p| p.cache.is_none() && (p.uncached || p.unfree)) {
+                self.ensure_catalog(attr).with_context(|| format!("{attr}, which the build uses"))?;
+            }
+        }
+        Ok(())
     }
 
     pub fn run(&self, job: Job) -> Result<Built> {
@@ -1068,16 +1078,15 @@ impl<'a> Builder<'a> {
         if paths.iter().all(|p| self.store.is_valid(base_name(p))) {
             return Ok(());
         }
-        // (A Mac builds only what its catalog gives build definitions for: its unfree
-        // packages, most of them the maker's own download, unpacked: mac_build.rs.)
-        if crate::index::MAC && pkg.cache.is_none() && pkg.uncached && pkg.closure.is_none() {
-            bail!("{attr} isn't ready-built for Mac: cache.nixos.org has no {} build of it. {}", crate::cross::system(), crate::casks::not_built_on_a_mac(attr));
+        // (A Mac builds what its catalog gives build definitions for: mac_build.rs.)
+        if crate::index::MAC && !crate::casks::installable(pkg) {
+            bail!("{attr}{}cache.nixos.org has no {} build of it. {}", crate::casks::NOT_READY_BUILT, crate::cross::system(), crate::casks::not_built_on_a_mac(attr));
         }
         // ARM Linux's catalog has no build definitions yet.
         if crate::cross::system() == "aarch64-linux" && pkg.cache.is_none() && pkg.uncached && pkg.closure.is_none() {
             bail!("{attr} isn't ready-built for ARM Linux: cache.nixos.org has no {} build of it, and nami can't build it from the ARM catalog yet", crate::cross::system());
         }
-        if pkg.closure.is_none() {
+        if pkg.build_closure().is_none() {
             return Ok(());
         }
         if let Some(socket) = self.store.daemon() {
@@ -1090,15 +1099,24 @@ impl<'a> Builder<'a> {
     /// index vouches for each one.
     pub fn build_catalog(&self, attr: &str) -> Result<()> {
         let pkg = self.index.get(attr)?;
-        let want = pkg.closure.clone().ok_or_else(|| anyhow!("the catalog has no build closure for {attr}"))?;
+        let want = pkg.build_closure().cloned().ok_or_else(|| anyhow!("the catalog has no build closure for {attr}"))?;
         let text = self.definition(&format!("{attr}.closure.json"), Some(&want))?;
         let c = self.closure_from(&text, attr)?;
         self.build_closure(&c, attr)
     }
 
-    /// Only from the signed catalog, or as root (a flake).
-    pub(crate) fn build_closure(&self, c: &Closure, what: &str) -> Result<()> {
-        for (base, nar_b64) in &c.srcs {
+    /// The files `extends` needs of `attr`'s definition, from the signed catalog alone, at the
+    /// paths nixpkgs gives them.
+    pub fn add_definition_sources(&self, attr: &str) -> Result<()> {
+        if let Some(socket) = self.store.daemon() {
+            return crate::daemon::client::catalog_sources(socket, attr);
+        }
+        self.add_sources(&self.load_drv(attr)?.2)
+    }
+
+    /// A definition's plain files (base64 NARs by store name), into the store.
+    fn add_sources(&self, srcs: &BTreeMap<String, String>) -> Result<()> {
+        for (base, nar_b64) in srcs {
             ensure!(valid_base(base), "bad source name {base:?}");
             if self.store.is_valid(base) {
                 continue;
@@ -1112,6 +1130,12 @@ impl<'a> Builder<'a> {
             crate::nar::unpack(&mut &nar[..], &tmp)?;
             self.store.commit_path(&tmp, &format!("{STORE_DIR}/{base}"), Vec::new())?;
         }
+        Ok(())
+    }
+
+    /// Only from the signed catalog, or as root (a flake).
+    pub(crate) fn build_closure(&self, c: &Closure, what: &str) -> Result<()> {
+        self.add_sources(&c.srcs)?;
 
         let mut order = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -1135,7 +1159,8 @@ impl<'a> Builder<'a> {
                 _ => bail!("{what}'s build closure doesn't say what {d} is"),
             }
         };
-        for d in &order {
+        let mut said = false;
+        for (i, d) in order.iter().enumerate() {
             let drv = &c.drvs[d];
             let outputs = drv_outputs(drv)?;
             let outs: Vec<String> = outputs.values().cloned().collect();
@@ -1157,6 +1182,16 @@ impl<'a> Builder<'a> {
             let mut job = drv_job(drv, &outputs)?;
             job.inputs = inputs;
             self.export_reference_graphs(drv, &mut job)?;
+            // (What's left may be in a cache still; what's here is known not to be.)
+            let compiled = order[i..].iter().filter(|d| compiles(&c.drvs[*d])).count();
+            if compiled > 0 && !std::mem::replace(&mut said, true) {
+                let builds = crate::tell::count(compiled, "build", "builds");
+                // (An unfree one is most often a program copied into place, with a compiler at hand.)
+                match self.index.find(what).is_some_and(|p| p.unfree) {
+                    true => crate::say!("{what}: no binary cache has it, so it's built here ({builds})"),
+                    false => crate::say!("{what}: no binary cache has it, so it's built from source here ({builds}): this can take from minutes to hours"),
+                }
+            }
             let job = job.materialize(&outputs); // as Nix does at build time
             let fixed = drv["outputs"].as_object().and_then(|o| o.values().next()).and_then(|o| Some((o["method"].as_str().unwrap_or("flat"), o.get("hash")?.as_str()?)));
             self.sandbox(&job, &outputs, fixed, true)?;
@@ -1262,12 +1297,19 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    fn load_drv(&self, attr: &str) -> Result<(String, serde_json::Value)> {
+    /// Its build definition: its name, what's in it, and the plain files it uses that no cache has
+    /// (a Mac's catalog: index/closures.py --definitions).
+    fn load_drv(&self, attr: &str) -> Result<(String, serde_json::Value, BTreeMap<String, String>)> {
         let want = self.index.get(attr).ok().and_then(|p| p.drv.clone());
+        if crate::index::MAC && want.is_none() && let Ok(p) = self.index.get(attr) {
+            ensure!(!attr.contains('.') && !p.unfree, "{attr} can't be extended on a Mac: the Mac catalog has build definitions only of nixpkgs' free packages with a name of their own (jq, not python3Packages.requests)");
+            bail!("{attr}: only derivations with structured attrs can be extended (nixpkgs' default since 2026)");
+        }
         let text = self.definition(&format!("{attr}.json"), want.as_deref())?;
         let v: serde_json::Value = serde_json::from_str(&text)?;
-        let (key, drv) = v.as_object().and_then(|m| m.iter().next()).ok_or_else(|| anyhow!("bad build definition for {attr}"))?;
-        Ok((key.clone(), drv.clone()))
+        let (key, drv) = v.as_object().and_then(|m| m.iter().find(|(k, _)| k.ends_with(".drv"))).ok_or_else(|| anyhow!("bad build definition for {attr}"))?;
+        let srcs = v.get("srcs").map(|s| serde_json::from_value(s.clone())).transpose().with_context(|| format!("reading the build definition of {attr}"))?.unwrap_or_default();
+        Ok((key.clone(), drv.clone(), srcs))
     }
 
     /// Refused unless its sha256 is the one the signed index lists.
@@ -1328,15 +1370,15 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// defs/<first 3 hex of its sha256>.json.xz (defs-<system>/ for another platform's),
-    /// `{sha256: text}`. None for an
+    /// defs/<first 3 hex of its sha256>.json.xz (defs-<system>/ for another platform's; a Mac's,
+    /// which has fewer, by the first 2: index/defs.py), `{sha256: text}`. None for an
     /// older catalog without shards.
     fn pooled(&self, source: &str, sha: &str, shards: &mut HashMap<String, BTreeMap<String, String>>) -> Result<Option<String>> {
         // (Another platform's are in folders of its own, drvs-<system> and defs-<system>: a
         // Mac's catalog may share Linux's release folder.)
         let Some(dir) = source.strip_suffix(&format!("/{}", crate::index::beside("drvs"))) else { return Ok(None) };
         ensure!(sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "bad sha256 {sha:?} in the catalog");
-        let key = &sha[..3];
+        let key = &sha[..SHARD_DIGITS];
         if !shards.contains_key(key) {
             let held = match self.catalog_file(&format!("{dir}/{}", crate::index::beside("defs")), &format!("{key}.json.xz"))? {
                 Some(xz) => {
@@ -1663,6 +1705,25 @@ pub(crate) struct Closure {
     pub drvs: BTreeMap<String, serde_json::Value>,
     pub cached: BTreeMap<String, BTreeMap<String, String>>,
     pub srcs: BTreeMap<String, String>,
+}
+
+/// How much of its sha256 names the shard a build definition is in (index/defs.py): a Mac's
+/// catalog has fewer definitions, in 256 files.
+const SHARD_DIGITS: usize = if crate::index::MAC { 2 } else { 3 };
+
+/// Whether a step compiles something: not a download (its result is known by its hash), nor
+/// files put in place (nixpkgs' stdenv without a compiler, `dontBuild`, a command of its own).
+fn compiles(drv: &serde_json::Value) -> bool {
+    let attr = |k: &str| drv["structuredAttrs"].get(k).or_else(|| drv["env"].get(k));
+    let set = |k: &str| attr(k).is_some_and(|v| !matches!(v, serde_json::Value::Null | serde_json::Value::Bool(false)) && v.as_str() != Some(""));
+    let fixed = drv["outputs"].as_object().is_some_and(|o| o.values().any(|o| o.get("hash").is_some()));
+    !fixed && !set("dontBuild") && !set("buildCommand") && !attr("stdenv").and_then(|v| v.as_str()).is_some_and(|s| s.ends_with("-no-cc"))
+}
+
+/// Whether `e` says a build itself failed (its log is kept), and not that something couldn't be
+/// downloaded. By its words: it may have come through the daemon as text.
+pub fn is_failed_build(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains("full log: ")
 }
 
 /// A download's path isn't listed with its output, but it's in its environment.
@@ -2089,8 +2150,10 @@ fn walk(path: &Path, f: &mut dyn FnMut(&Path, &fs::Metadata) -> Result<()>) -> R
     let meta = path.symlink_metadata()?;
     f(path, &meta)?;
     if meta.is_dir() {
-        for e in fs::read_dir(path)? {
-            walk(&e?.path(), f)?;
+        // Listed whole first: `f` may put a file in another's place, which a folder being read
+        // could give twice.
+        for e in fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()? {
+            walk(&e.path(), f)?;
         }
     }
     Ok(())
@@ -2269,6 +2332,8 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("nix/var/nami")).unwrap();
         let sha = |t: &str| hex(&Sha256::digest(t.as_bytes()));
+        // (With files no cache has, as a Mac's has them: the definition is the .drv, whatever the order.)
+        let patched = format!("{{\"srcs\":{{\"x.patch\":\"UEFUQ0g=\"}},\"zz.drv\":{{\"env\":{{\"name\":\"patched\"}}}}}}\n");
         let def = |name: &str| format!("{{\"/nix/store/{}-{name}.drv\":{{\"env\":{{\"name\":\"{name} \\\"é\\\"\"}}}}}}\n", "d".repeat(32));
         let (plugin, old) = ("vimPlugins.telescope-nvim", "rPackages.ggplot2");
         let part = r#"{"env":{"name":"tidyverse"},"inputs":{"drvs":{},"srcs":[]},"outputs":{"out":{"path":"x"}}}"#;
@@ -2277,6 +2342,7 @@ mod tests {
         let index = serde_json::json!({
             plugin: {"name": "t-1", "outputs": {}, "drv": sha(&def(plugin))},
             old: {"name": "g-1", "outputs": {}, "drv": sha(&def(old))},
+            "patched": {"name": "p-1", "outputs": {}, "drv": sha(&patched)},
             "tampered": {"name": "x-1", "outputs": {}, "drv": sha(&def("tampered"))},
             "rPackages.tidyverse": {"name": "r-tidyverse-2", "outputs": {}, "uncached": true, "closure": sha(&parts)},
             "steam": {"name": "steam-1", "outputs": {}, "unfree": true, "closure": sha(&whole)},
@@ -2293,22 +2359,25 @@ mod tests {
             fs::write(cat.join(&defs).join(format!("{s}.json.xz")), xz.finish().unwrap()).unwrap();
         };
         let mut shards: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-        for (key, text) in [(sha(&def(plugin)), def(plugin)), (sha(&def("tampered")), def("other")), (sha(&parts), parts.clone()), (sha(part), part.into()), (sha("UEFUQ0g="), "UEFUQ0g=".into())] {
-            shards.entry(key[..3].to_string()).or_default().insert(key, text);
+        for (key, text) in [(sha(&def(plugin)), def(plugin)), (sha(&def("tampered")), def("other")), (sha(&patched), patched.clone()), (sha(&parts), parts.clone()), (sha(part), part.into()), (sha("UEFUQ0g="), "UEFUQ0g=".into())] {
+            shards.entry(key[..SHARD_DIGITS].to_string()).or_default().insert(key, text);
         }
         for (s, held) in &shards {
             write_shard(s, held);
         }
-        assert!(!shards.contains_key(&sha(&def(old))[..3]), "(not in a shard that's there)");
+        assert!(!shards.get(&sha(&def(old))[..SHARD_DIGITS]).is_some_and(|s| s.contains_key(&sha(&def(old)))), "(not in a shard that's there)");
         fs::write(cat.join(&drvs).join(format!("{old}.json")), def(old)).unwrap();
         fs::write(cat.join(&drvs).join("steam.closure.json"), &whole).unwrap();
         fs::write(tmp.join("nix/var/nami/drvs-source"), cat.join(&drvs).display().to_string()).unwrap();
         let store = Store::open_direct_readonly(&tmp).unwrap();
         let index = Index::load(&store).unwrap();
         let b = Builder::new(&store, &index);
-        let (key, drv) = b.load_drv(plugin).unwrap();
+        let (key, drv, srcs) = b.load_drv(plugin).unwrap();
+        assert!(srcs.is_empty());
         assert!(key.ends_with(&format!("-{plugin}.drv")), "{key}");
         assert_eq!(drv["env"]["name"], format!("{plugin} \"é\""));
+        let (key, drv, srcs) = b.load_drv("patched").unwrap();
+        assert_eq!((key.as_str(), drv["env"]["name"].as_str(), srcs["x.patch"].as_str()), ("zz.drv", Some("patched"), "UEFUQ0g="));
         assert!(b.load_drv(old).unwrap().0.ends_with(&format!("-{old}.drv")), "from its own file");
         let err = format!("{:#}", b.load_drv("tampered").unwrap_err());
         assert!(err.contains("doesn't match"), "{err}");
@@ -2322,7 +2391,7 @@ mod tests {
         assert_eq!((c.top.as_str(), c.drvs["t.drv"]["env"]["name"].as_str()), ("t.drv", Some("tidyverse")));
         assert_eq!((c.srcs["/nix/store/p.patch"].as_str(), c.cached["c.drv"]["out"].as_str()), ("UEFUQ0g=", "c"));
         assert_eq!(closure("steam").unwrap().top, "s.drv");
-        let s = sha(part)[..3].to_string();
+        let s = sha(part)[..SHARD_DIGITS].to_string();
         let mut held = shards[&s].clone();
         held.insert(sha(part), part.replace("tidyverse", "evil"));
         write_shard(&s, &held);
@@ -2472,5 +2541,21 @@ declare t=1
         }
         let e = copy_download(&mut Trickle(0), &mut Vec::new(), 1 << 20, Duration::from_millis(100), 1000).unwrap_err();
         assert!(e.to_string().contains("stalled"), "{e}");
+    }
+
+    /// What nixpkgs' steps are: a compile is said before it starts, an unpacked download isn't.
+    #[test]
+    fn which_steps_compile() {
+        let step = |v: serde_json::Value| compiles(&v);
+        let outs = serde_json::json!({ "out": { "path": "x" } });
+        assert!(step(serde_json::json!({ "outputs": outs, "structuredAttrs": { "stdenv": "/nix/store/x-stdenv-darwin", "dontBuild": false } })));
+        assert!(step(serde_json::json!({ "outputs": outs, "env": { "stdenv": "/nix/store/x-stdenv-darwin", "dontBuild": "" } })));
+        assert!(!step(serde_json::json!({ "outputs": outs, "structuredAttrs": { "stdenv": "/nix/store/x-stdenv-darwin-no-cc" } })));
+        assert!(!step(serde_json::json!({ "outputs": outs, "env": { "stdenv": "/nix/store/x-stdenv-darwin", "dontBuild": "1" } })));
+        assert!(!step(serde_json::json!({ "outputs": outs, "env": { "buildCommand": "ln -s x $out" } })));
+        assert!(!step(serde_json::json!({ "outputs": { "out": { "hash": "sha256-x", "method": "flat" } }, "env": { "stdenv": "/nix/store/x-stdenv-darwin" } })));
+        // A failed build, told from a failed download, also as the daemon's text.
+        assert!(is_failed_build(&anyhow!("jq-1.8 didn't build (exit status: 2); full log: /nix/var/nami/cache/logs/x.log").context("jq")));
+        assert!(!is_failed_build(&anyhow!("fetching https://example.org/x: timed out")));
     }
 }

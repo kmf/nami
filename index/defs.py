@@ -17,9 +17,15 @@ way. nami fetches the one shard it needs, takes the text out and checks its
 sha256, as it did a file's. The same text is there once (python3Packages.x
 is python313Packages.x).
 
+A Mac's catalog has a sixth as many definitions (packages with a name of
+their own: in-container.sh), so its shards are 256, by the first 2 digits
+(SYSTEM, as build-index.sh and publish.sh have it; nami's build.rs reads as
+many): 256 uploads a catalog, not 4096.
+
 A closure in one piece (a package of its own: steam, or unfree: CUDA's)
 can be megabytes; those stay files of their own, in drvs/, where every nami
-version looks for them.
+version looks for them. (A Mac's free packages' closures, <attr>.source.json,
+are in the shards: no nami from before them reads them.)
 
 usage: python3 -I index/defs.py <out dir> [<drvs dir to publish>]
   reads  <out>/drvs/, <out>/closure-parts.jsonl
@@ -32,7 +38,7 @@ import os
 import shutil
 import sys
 
-SHARD_DIGITS = 3
+SHARD_DIGITS = 2 if os.environ.get("SYSTEM", "").endswith("-darwin") else 3
 
 
 def sha256(text):

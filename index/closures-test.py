@@ -1,5 +1,6 @@
 """Tests for closures.py's closures in parts, and uncached.py's sets Hydra
 doesn't build: python3 -I index/closures-test.py"""
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -68,6 +69,37 @@ class Sets(unittest.TestCase):
             open(unfree, "w").close()
             uncached.keep(jobs, out, unfree, sets)
             self.assertEqual(sorted(os.listdir(os.path.join(out, "drvs"))), ["rPackages.tidyverse.closure.json"])
+
+    def test_what_a_mac_compiles(self):
+        job = lambda attr, **meta: {"attr": attr, "drvPath": f"/nix/store/{attr}.drv", "system": "aarch64-darwin", "outputs": {"out": f"/nix/store/x-{attr}"}, "meta": meta}
+        every = [job("jq"), job("librewolf", hydraPlatforms=[]), job("slack", unfree=True), job("dasher"), job("code-server"), job("tarsnapper"), job("rPackages.abc")]
+        row = lambda title, attr: f'''<td> <img src="https://hydra.nixos.org/static/images/x.svg" height="16" width="16" title="{title}" alt="{title}" class="build-status" />        </td>      <td><a class="row-link" href="https://hydra.nixos.org/build/358195400">358195400</a></td>        <td>
+          <a href="https://hydra.nixos.org/build/358195400">{attr}.aarch64-darwin</a>        </td> <td>x</td>'''
+        page = "".join(row(*r) for r in [("Failed", "dasher"), ("Dependency failed", "quota"), ("Output size limit exceeded", "code-server"), ("Aborted", "opencode"), ("Timed out", "dovecot"), ("Succeeded", "jq")])
+        page += '<div id="tabs-inputs">' + row("Succeeded", "dasher")
+        said = uncached.outcomes(page, "aarch64-darwin")
+        self.assertEqual(said, {"dasher": "Failed", "quota": "Dependency failed", "code-server": "Output size limit exceeded", "opencode": "Aborted", "dovecot": "Timed out", "jq": "Succeeded"})
+        every += [job("quota"), job("opencode"), job("dovecot")]
+
+        def decided(ask):
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+                uncached.mac(jobs, out, "https://releases.example/x", ask)
+            return [l.split("\t")[0] for l in printed.getvalue().splitlines()]
+
+        with tempfile.TemporaryDirectory() as out:
+            jobs = os.path.join(out, "jobs.jsonl")
+            with open(jobs, "w") as f:
+                f.writelines(json.dumps(j) + "\n" for j in every)
+            with open(os.path.join(out, "uncached.txt"), "w") as f:
+                f.writelines(j["attr"] + "\n" for j in every if j["attr"] != "jq")
+            # Not what's cached, unfree or in a set, nor what Hydra failed to build.
+            self.assertEqual(decided(lambda release, system: said), ["librewolf", "code-server", "tarsnapper"])
+            with open(os.path.join(out, "hydra.txt")) as f:
+                why = dict((l.split("\t")[0], l.rstrip("\n").split("\t")[1:]) for l in f)
+            self.assertEqual((why["dasher"], why["tarsnapper"]), (["leave out", "Failed"], ["build", "no build of Hydra's"]))
+            # Hydra doesn't answer: only what it never builds.
+            self.assertEqual(decided(lambda release, system: None), ["librewolf"])
 
 
 if __name__ == "__main__":

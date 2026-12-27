@@ -14,7 +14,33 @@
   <a href="CHANGELOG.md">What's new</a>
 </p>
 
-**nami is a declarative package manager for Linux and macOS.** Packages, dotfiles, environment and services are declared in `user.nami`, written in the [nami language](docs/guide/language.md). `nami apply` resolves the file against the package sources, installs into an isolated store and switches to the new generation atomically. Any generation can be restored.
+**nami is a declarative package manager for Linux and macOS.** A file lists what the computer has:
+
+`~/.config/nami/user.nami`:
+
+```hcl
+from nixpkgs import {
+  ripgrep
+  nodejs
+}
+from aur import google-chrome
+
+user ada {
+  packages {
+    ripgrep
+    nodejs 22
+    google-chrome
+  }
+  aliases {
+    ll "ls -l"
+  }
+  environment {
+    EDITOR "nvim"
+  }
+}
+```
+
+Packages, dotfiles, environment and services are declared in `user.nami`, written in the [nami language](docs/guide/language.md). `nami apply` resolves the file against the package sources, installs into an isolated store and switches to the new generation atomically. Any generation can be restored.
 
 - **Platforms:** Ubuntu, Fedora, Debian, Mint, Arch and other distributions, alongside apt or dnf. macOS 14 and later.
 - **Sources:** nixpkgs (150,000 packages, with version constraints), Flathub, the AUR, PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks, GitHub releases and local files. On macOS, also Homebrew casks and formulae, and the App Store.
@@ -62,31 +88,7 @@ Tools it replaces:
 
 <img src="docs/readme/flow.png" width="100%" alt="Configuration: ~/.config/nami/user.nami lists firefox, nodejs 22 and ripgrep. nami apply installs them in /nix, separate from apt and dnf. Generations 1 to 3; nami undo rolls back from 3 to 2.">
 
-`~/.config/nami/user.nami`:
-
-```hcl
-from nixpkgs import {
-  ripgrep
-  nodejs
-}
-from aur import google-chrome
-
-user ada {
-  packages {
-    ripgrep
-    nodejs 22
-    google-chrome
-  }
-  aliases {
-    ll "ls -l"
-  }
-  environment {
-    EDITOR "nvim"
-  }
-}
-```
-
-An import binds each package name to its source. `packages` lists what to install. `nami install` writes both.
+In `user.nami`, an import binds each package name to its source, and `packages` lists what to install. `nami install` writes both.
 
 | Command | Description |
 |---|---|
@@ -232,7 +234,7 @@ See [Ship your app](docs/guide/ship-your-app.md).
 
 nami is alpha software. Behaviour can change between releases.
 
-- macOS: unfree apps and tools from language registries are built locally. Desktop `settings`, Flathub and bundles are Linux only. The nami app is not notarized. See [Install on a Mac](docs/guide/install.md#install-on-a-mac).
+- macOS: your own packages, `extends`, unfree apps, tools from language registries and nixpkgs packages without a Mac build are built locally. Desktop `settings`, Flathub and bundles are Linux only. The nami app is not notarized. See [Install on a Mac](docs/guide/install.md#install-on-a-mac).
 - AUR packages build on x86_64 Linux only.
 - Windows is not supported.
 - `services` requires systemd. On Alpine and Void, packages and files work.
@@ -282,7 +284,7 @@ nami is its own package manager, written in Rust. nixpkgs is one of its sources:
 |---|---|
 | Prebuilt packages | Downloaded from cache.nixos.org |
 | Unfree packages, which the cache does not have | Built locally from nixpkgs' build definition |
-| `overrideAttrs`: patches, flags, source, dependencies | [`extends`](docs/guide/packages.md#change-a-nixpkgs-package) in a `package.nami`. On Linux x86_64, nami rebuilds that package and downloads its dependencies |
+| `overrideAttrs`: patches, flags, source, dependencies | [`extends`](docs/guide/packages.md#change-a-nixpkgs-package) in a `package.nami`. On x86_64 Linux and macOS, nami rebuilds that package and downloads its dependencies |
 | `override`: a package's function arguments, such as `withGTK3 = false` | Not supported: this requires evaluating the Nix expression |
 | Overlays that rebuild every dependent package | Not supported. [`replace`](docs/guide/packages.md#replace-a-library-everywhere) substitutes one library without rebuilding its dependents |
 | Building the whole dependency graph from source | Not supported |

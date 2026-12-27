@@ -119,7 +119,7 @@ pub fn updates(profiles: &Profiles, index: &Index) -> Result<Vec<crate::query::U
         if let Ok(pkg) = index.get(&e.attr)
             && pkg.install_paths() != e.paths
             // (One nixpkgs couldn't build isn't an update yet.)
-            && crate::casks::ready_built(pkg) {
+            && crate::casks::installable(pkg) {
                 out.push(crate::query::Update { attr: e.attr.clone(), from: crate::query::version_of(&e.name), to: crate::query::version_of(&pkg.name) });
             }
     }

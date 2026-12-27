@@ -169,7 +169,11 @@ pub fn plan(store: &Store, index: &Index, recipe: &Recipe, kind: Kind, tree: &Tr
             phase(
                 &mut p,
                 "installPhase",
-                "mkdir -p \"$out/bin\"\nfind target/release -maxdepth 1 -type f -executable ! -name '*.so' ! -name '*.d' ! -name 'build-script-*' -exec cp {} \"$out/bin/\" \\;",
+                // (A Mac's libraries are .dylib. Said there alone: Linux's builds keep their paths.)
+                &format!(
+                    "mkdir -p \"$out/bin\"\nfind target/release -maxdepth 1 -type f -executable ! -name '*.so'{} ! -name '*.d' ! -name 'build-script-*' -exec cp {{}} \"$out/bin/\" \\;",
+                    if crate::index::MAC { " ! -name '*.dylib'" } else { "" }
+                ),
                 &recipe.install,
             );
             p.inputs.push(vendor.path);

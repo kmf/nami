@@ -37,7 +37,7 @@ fn setup(store: &Store, p: &Profiles, index: Option<&Index>, default_file: PathB
         .map(|i| json!({ "entry": i.attr, "version": i.version, "source": i.source.clone().unwrap_or_else(|| crate::plan::source_of(&i.attr)) }))
         .collect();
     let files: Vec<Value> = if p.is_system() {
-        crate::etc::status(store.root(), &store.var_dir()).into_iter().map(|(path, changed)| json!({ "path": path, "changed": changed })).collect()
+        crate::etc::status(store.root(), current.as_ref().and_then(|m| m.etc.as_ref())).into_iter().map(|(path, changed)| json!({ "path": path, "changed": changed })).collect()
     } else {
         current.as_ref().and_then(|m| m.home.as_ref()).map(|h| h.files.iter().map(|f| json!({ "path": format!("~/{f}") })).collect()).unwrap_or_default()
     };

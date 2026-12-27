@@ -3,6 +3,7 @@
 //! `~` changed, then one line such as `✓ Installed firefox 160.0 · in system.nami`.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// `2.3 GB`, `104 MB`, `512 KB`: decimal, as a Mac says sizes.
@@ -180,6 +181,16 @@ pub enum Opens {
     Unknown,
 }
 
+/// An apply put back what was changed outside nami, and changed nothing else.
+static REPAIRED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_repaired() {
+    // (The tests share one process.)
+    if !cfg!(test) {
+        REPAIRED.store(true, Ordering::Relaxed);
+    }
+}
+
 static START: Mutex<Option<Instant>> = Mutex::new(None);
 static INTENT: Mutex<Option<Intent>> = Mutex::new(None);
 static OUTCOME: Mutex<Option<Outcome>> = Mutex::new(None);
@@ -309,6 +320,7 @@ pub fn finish(file: &str, computer: bool) -> Vec<String> {
             out
         }
         (Some(Intent::Upgrade), None) => vec!["✓ Everything is up to date".to_string()],
+        (None, None) if REPAIRED.load(Ordering::Relaxed) => vec![format!("✓ Restored what was changed outside nami · {file} is in effect")],
         (None, None) => vec![format!("✓ Nothing to change · {file} is in effect")],
         (Some(Intent::Upgrade), Some(o)) => {
             let mut parts = vec![format!("✓ Updated {}", count(o.changed, "app", "apps"))];

@@ -677,6 +677,10 @@ fn packages_no_cache_has() {
     let index = crate::index::Index::load(&store).unwrap();
     let said = check("packages: [htop, steam, steam-run, lutris]\n", SYSTEM_FILE, &tmp, Some(&index));
     let said: Vec<String> = said.iter().map(|d| format!("{:?} {}", d.severity, d.message)).collect();
+    // A free package a Mac compiles, said before it does.
+    let compiled: crate::index::Package = serde_json::from_str(&format!("{},\"uncached\":true,\"sourceClosure\":\"z\"}}", out("resterm"))).unwrap();
+    let d = super::check::how_a_mac_has_it(&compiled, "resterm", 3).unwrap();
+    assert!(d.severity == Severity::Note && d.line == 3 && d.message.starts_with("resterm: built from source on this Mac"), "{}", d.message);
     // A Mac builds what its catalog has build definitions for; the rest isn't installed.
     if crate::index::MAC {
         assert_eq!(said.len(), 1, "{said:?}");

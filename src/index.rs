@@ -32,7 +32,7 @@ pub const SYSTEM: &str = if cfg!(target_os = "macos") {
 /// ARM Linux has a catalog of its own, with no build definitions yet (docs/arm.md).
 pub const ARM_LINUX: bool = cfg!(all(target_os = "linux", target_arch = "aarch64"));
 
-/// A Mac has no services, desktop, namiOS, bundles or builds.
+/// A Mac has no systemd services, desktop, namiOS or bundles.
 pub const MAC: bool = cfg!(target_os = "macos");
 
 /// A catalog's folders beside its index. Other platforms share the release folder,
@@ -80,6 +80,11 @@ pub struct Package {
     /// build unfree software.
     #[serde(default)]
     pub closure: Option<String>,
+    /// The same for free software, in a Mac's catalog: it's compiled here, for minutes or
+    /// hours. A key of its own, as a name with this one alone still gives Homebrew's cask of
+    /// that name (casks::want), and as nami 0.43 and before took a `closure` for ready-built.
+    #[serde(rename = "sourceClosure", default)]
+    pub source_closure: Option<String>,
     /// Free software Hydra didn't build. With a closure nami builds it here;
     /// without, this catalog can't give it.
     #[serde(default)]
@@ -107,6 +112,13 @@ pub struct Package {
     /// 0-1000: how many people use it, as its rank among the apps.
     #[serde(default)]
     pub popularity: Option<u16>,
+}
+
+impl Package {
+    /// The sha256 of what it's built here from, unfree or free.
+    pub fn build_closure(&self) -> Option<&String> {
+        self.closure.as_ref().or(self.source_closure.as_ref())
+    }
 }
 
 /// [version, date, nixpkgs revision, {output: store path}], newest first.
@@ -169,7 +181,7 @@ fn from_history(base: &Package, found: &Version) -> Result<&'static Package> {
     if !p.outputs.contains_key(p.output_name.as_deref().unwrap_or("out")) {
         p.output_name = None;
     }
-    (p.drv, p.closure) = (None, None);
+    (p.drv, p.closure, p.source_closure) = (None, None, None);
     // (Said of the catalog's own version, not of this one.)
     p.uncached = false;
     Ok(Box::leak(Box::new(p)))

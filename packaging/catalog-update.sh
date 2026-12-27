@@ -59,7 +59,7 @@
 # until the end of 2026). It goes in menu/<rev>/index-<system>.json.xz, and its channel is
 # menu/nixos-unstable.<system>; Linux's catalog and channel stay as they are. No histories or
 # pages for it yet; its icons are those of Homebrew's casks (the public repo's cask-icons.yml
-# makes them; `gh` fetches its newest, docs/macos.md). Nothing in it is built: it's
+# makes them; `gh` fetches its newest, docs/macos.md). Nothing in it is built here: it's
 # evaluated and checked against cache.nixos.org, so a Linux computer makes it.
 #   e.g. SYSTEM=aarch64-darwin packaging/catalog-update.sh
 #

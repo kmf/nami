@@ -66,16 +66,17 @@
   "jq": {
     "name": "jq-1.8.2",
     "outputs": {
-      "bin": "/nix/store/lq43hfzpp8v2s9vwfrbhrx0grizymbd2-jq-1.8.2-bin",
-      "dev": "/nix/store/9iv19k0ns8mr91nrzyy64finyw45p0ws-jq-1.8.2-dev",
-      "doc": "/nix/store/y0jikij8mp03y1g31dsgxyb47zrka16h-jq-1.8.2-doc",
-      "man": "/nix/store/5ix3nvhgpy8lf2w5c3f0q77l7vjlw7q4-jq-1.8.2-man",
-      "out": "/nix/store/gncx3i2q7k2ysikaf884p8sjk8yxyq5s-jq-1.8.2"
+      "bin": "/nix/store/nwp9pavbqk5pwrs0l9avqlc2km0vkihk-jq-1.8.2-bin",
+      "dev": "/nix/store/lp6rrvsgwxfl5qwmk10z2386gahnwzf8-jq-1.8.2-dev",
+      "doc": "/nix/store/p9kv2cv107xq73qpls6c6lhngqizxrmc-jq-1.8.2-doc",
+      "man": "/nix/store/1baasl4i1swx75y3g6hfvkgpji7dymnk-jq-1.8.2-man",
+      "out": "/nix/store/h7rcdxg3fgcwx468by85l63l15kqiv9h-jq-1.8.2"
     },
     "description": "Lightweight and flexible command-line JSON processor",
-    "homepage": "https://jqlang.github.io/jq/",
+    "homepage": "https://jqlang.org/",
     "mainProgram": "jq",
-    "license": "MIT"
+    "license": "MIT",
+    "drv": "986cc462c4c105662be79744cbd87129682f78ffb9e3bbff26deffeae2b6ad88"
   },
   "pkg-config": {
     "name": "pkg-config-wrapper-0.29.2",
@@ -393,5 +394,101 @@
     "outputs": {
       "out": "/nix/store/h5yh1sppmxf81jj8nygqhbcyi629csd9-bundler-2.7.2"
     }
+  },
+  "coreutils": {
+    "name": "coreutils-9.12",
+    "outputs": {
+      "info": "/nix/store/bsnh8waw6awm2cynbl0qna1bd06lw7bw-coreutils-9.12-info",
+      "out": "/nix/store/zx5pzpczka7m4z9kipmaniy7abs8v3qi-coreutils-9.12"
+    },
+    "description": "GNU Core Utilities",
+    "homepage": "https://www.gnu.org/software/coreutils/",
+    "license": "GPL-3.0-or-later"
+  },
+  "diffutils": {
+    "name": "diffutils-3.12",
+    "outputs": {
+      "info": "/nix/store/shlayn16rznxgxd4jfl8aw66mbim4rwa-diffutils-3.12-info",
+      "out": "/nix/store/cqald51hddjp2zgmmrrv0hvi71l1yjpb-diffutils-3.12"
+    },
+    "description": "Commands for showing the differences between files (diff, cmp, etc.)",
+    "homepage": "https://www.gnu.org/software/diffutils/diffutils.html",
+    "license": "GPL-3.0"
+  },
+  "findutils": {
+    "name": "findutils-4.11.0",
+    "outputs": {
+      "info": "/nix/store/6yms32cdmr1n3pac17h9g1nyc0l9bnqz-findutils-4.11.0-info",
+      "locate": "/nix/store/lf37ja7y4qbwvly99827a64lz3cwcsfg-findutils-4.11.0-locate",
+      "out": "/nix/store/cndn8a7ri584z84xvfbkwimlx2c1mzbn-findutils-4.11.0"
+    },
+    "description": "GNU Find Utilities, the basic directory searching utilities of the GNU operating system",
+    "homepage": "https://www.gnu.org/software/findutils/",
+    "mainProgram": "find",
+    "license": "GPL-3.0-or-later"
+  },
+  "gawk": {
+    "name": "gawk-5.4.2",
+    "outputs": {
+      "info": "/nix/store/pjvbx26xpfwl9fcxnm9m77wahs2f2rpq-gawk-5.4.2-info",
+      "man": "/nix/store/dkc8ahmzcj8b4r4lfxkkzq3v2ynbgv10-gawk-5.4.2-man",
+      "out": "/nix/store/11q0khswhzl9d0p7k7kvpimnvywsf3nm-gawk-5.4.2"
+    },
+    "description": "GNU implementation of the Awk programming language",
+    "homepage": "https://www.gnu.org/software/gawk/",
+    "mainProgram": "gawk",
+    "license": "GPL-3.0-or-later"
+  },
+  "gnugrep": {
+    "name": "gnugrep-3.12",
+    "outputs": {
+      "info": "/nix/store/rs1zkivlch2yrjrcg4q400i86mdxyqr9-gnugrep-3.12-info",
+      "out": "/nix/store/10riil5dsl11qb07wcc5bywihnb0mas4-gnugrep-3.12"
+    },
+    "description": "GNU implementation of the Unix grep command",
+    "homepage": "https://www.gnu.org/software/grep/",
+    "mainProgram": "grep",
+    "license": "GPL-3.0-or-later"
+  },
+  "gnused": {
+    "name": "gnused-4.10",
+    "outputs": {
+      "info": "/nix/store/gwxqdhx1m8797jb3hlwhclmx4s56v8s4-gnused-4.10-info",
+      "out": "/nix/store/882ffygda1ybgyjc7aq1fpqvk289x2iw-gnused-4.10"
+    },
+    "description": "GNU sed, a batch stream editor",
+    "homepage": "https://www.gnu.org/software/sed/",
+    "mainProgram": "sed",
+    "license": "GPL-3.0-or-later"
+  },
+  "nami-test-hello": {
+    "name": "nami-test-hello-2.12.3",
+    "outputs": {
+      "out": "/nix/store/wswmcalx8vjg4d1chy5vr8n417wa8vi8-nami-test-hello-2.12.3"
+    },
+    "description": "Program that produces a familiar, friendly greeting",
+    "homepage": "https://www.gnu.org/software/hello/manual/",
+    "mainProgram": "hello",
+    "license": "GPL-3.0-or-later",
+    "uncached": true,
+    "sourceClosure": "ce5799e173694b78d6824cf6879448ee4c02871c53c53812e87c75d34be2a4ba"
+  },
+  "zlib": {
+    "name": "zlib-1.4",
+    "outputs": {
+      "dev": "/nix/store/s5rpylarsg5rffj8annzdgy7ya7i8zz9-zlib-1.4-dev",
+      "out": "/nix/store/dxa8qvwxlnwrhd7h8agga19wa3i31fjx-zlib-1.4",
+      "static": "/nix/store/bpmxkfnlrj6k5sy78jnq9w2zbapmz927-zlib-1.4-static"
+    },
+    "description": "Lossless data-compression library",
+    "homepage": "https://zlib.net",
+    "license": "Zlib"
+  },
+  "nami-test-nowhere": {
+    "name": "nami-test-nowhere-1.0",
+    "outputs": {
+      "out": "/nix/store/00000000000000000000000000000000-nami-test-nowhere-1.0"
+    },
+    "uncached": true
   }
 }

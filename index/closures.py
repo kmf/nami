@@ -22,7 +22,17 @@ defs/), and the closure names them:
    "drvs_by_sha256": {"<drv>": "<sha256 of its derivation JSON>", ...},
    "srcs_by_sha256": {"<path>": "<sha256 of its base64 NAR>", ...}}
 
-usage: closures.py [--parts] <attrs.tsv: attr TAB drvPath> <out dir>
+With --source (a Mac's free packages, compiled there), each closure is
+<attr>.source.json: index/defs.py puts it in the shards, where no nami from
+before it looks, and not in a file of its own.
+
+With --definitions (a Mac's, for `extends`), no closure is made: each package's
+own definition is <attr>.json, {"<drv>": <derivation JSON>, "srcs": {"<path>":
+"<base64 NAR>"}}, with the plain files it uses that aren't in the cache. Its
+other inputs are Hydra's own builds, which are. One without structured
+attributes can't be extended (src/build.rs), and is left out.
+
+usage: closures.py [--parts|--source|--definitions] <attrs.tsv: attr TAB drvPath> <out dir>
 """
 import base64
 import hashlib
@@ -31,14 +41,16 @@ import os
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 args = sys.argv[1:]
 in_parts_too = args[:1] == ["--parts"]
-attrs_file, out = (args[in_parts_too:] + [None, None])[:2]
-# MAX_STEPS: a package whose build takes more steps than that is left out (a Mac's: there,
-# a closure is the maker's download unpacked, never a compiler built from source).
+kind = "source" if args[:1] == ["--source"] else "closure"
+attrs_file, out = ([a for a in args if not a.startswith("--")] + [None, None])[:2]
+# MAX_STEPS: a package whose build takes more steps than that is left out (a Mac's: an unfree
+# one is the maker's download unpacked, and a free one is compiled, but not a compiler for it).
 max_steps = int(os.environ.get("MAX_STEPS") or 0)
 cached_memo = {}
 
@@ -47,12 +59,22 @@ def in_cache(path):
     """Is this store path (basename) on cache.nixos.org?"""
     h = path.split("-", 1)[0]
     if h not in cached_memo:
-        try:
-            req = urllib.request.Request(f"https://cache.nixos.org/{h}.narinfo", method="HEAD")
-            cached_memo[h] = urllib.request.urlopen(req, timeout=30).status == 200
-        except Exception:
-            cached_memo[h] = False
+        cached_memo[h] = False
+        for _ in range(3):  # (a dropped connection is asked again: 404 is the answer "no")
+            try:
+                req = urllib.request.Request(f"https://cache.nixos.org/{h}.narinfo", method="HEAD")
+                cached_memo[h] = urllib.request.urlopen(req, timeout=30).status == 200
+                break
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    break
+            except Exception:
+                pass
     return cached_memo[h]
+
+
+# A step's inputs are asked about at once: some have thousands (a download for each crate or jar).
+asking = ThreadPoolExecutor(32)
 
 
 drv_memo = {}
@@ -70,6 +92,32 @@ def show(drvs):
             for k, v in data.items():
                 drv_memo[k.removeprefix("/nix/store/")] = v
     return {d: drv_memo.get(d) for d in drvs}
+
+
+def dumped(s):
+    """A plain file's NAR in base64. Through the store, not the file system: a user's own store
+    (build-index.sh with nami) keeps its /nix/store paths elsewhere."""
+    return base64.b64encode(subprocess.run(["nix", "store", "dump-path", f"/nix/store/{s}"], capture_output=True, check=True).stdout).decode()
+
+
+def definitions(lines):
+    """--definitions: (attr, what was done) for each line."""
+    drvs = {}
+    for l in lines:
+        attr, drv = l.split("\t")
+        drvs[attr] = drv.removeprefix("/nix/store/")
+    infos = {d: v for d, v in show(list(dict.fromkeys(drvs.values()))).items() if v and v.get("structuredAttrs")}
+    every = sorted({s for v in infos.values() for s in v["inputs"]["srcs"]})
+    kept = {s: dumped(s) for s, there in zip(every, asking.map(in_cache, every)) if not there}
+    for attr, d in drvs.items():
+        if d not in infos:
+            yield attr, "no structured attributes"
+            continue
+        srcs = {s: kept[s] for s in infos[d]["inputs"]["srcs"] if s in kept}
+        with open(os.path.join(out, "drvs", f"{attr}.json"), "w") as f:
+            json.dump({d: infos[d], **({"srcs": srcs} if srcs else {})}, f, separators=(",", ":"), sort_keys=True)
+            f.write("\n")
+        yield attr, f"{len(srcs)} sources"
 
 
 def outputs_of(drv):
@@ -95,6 +143,7 @@ def closure(top):
                 if s not in srcs and not in_cache(s):
                     srcs[s] = None
             deps = show(list(drv["inputs"]["drvs"]))
+            list(asking.map(in_cache, {outputs_of(deps[dep])[o] for dep, use in drv["inputs"]["drvs"].items() if deps[dep] for o in use["outputs"] if o in outputs_of(deps[dep])}))
             for dep, use in drv["inputs"]["drvs"].items():
                 if dep in drvs or dep in cached or dep in todo:
                     continue
@@ -104,11 +153,10 @@ def closure(top):
                     cached[dep] = outs
                 else:
                     todo.append(dep)
+                    if max_steps and len(drvs) + len(todo) > max_steps:
+                        raise RuntimeError(f"more than {max_steps} steps to build")
     for s in srcs:
-        # Through the store, not the file system: a user's own store
-        # (build-index.sh with nami) keeps its /nix/store paths elsewhere.
-        nar = subprocess.run(["nix", "store", "dump-path", f"/nix/store/{s}"], capture_output=True, check=True).stdout
-        srcs[s] = base64.b64encode(nar).decode()
+        srcs[s] = dumped(s)
     return {"top": top, "drvs": drvs, "cached": cached, "srcs": srcs}
 
 
@@ -124,9 +172,13 @@ def one(line):
     except Exception as e:
         return attr, f"skipped: {e}"
     what = f"{len(c['drvs'])} to build, {len(c['srcs'])} sources"
+    text = json.dumps(c, separators=(",", ":"), sort_keys=True)
+    if kind == "source" and len(text) > 1 << 20:
+        # (nixpkgs' manual, not a program: every definition beside it in its shard comes with it.)
+        return attr, f"skipped: a closure of {len(text)} bytes"
     if in_parts_too and "." in attr:
         c = in_parts(c)
-    with open(os.path.join(out, "drvs", f"{attr}.closure.json"), "w") as f:
+    with open(os.path.join(out, "drvs", f"{attr}.{kind}.json"), "w") as f:
         json.dump(c, f, separators=(",", ":"), sort_keys=True)
     return attr, what
 
@@ -153,6 +205,10 @@ def in_parts(c):
 
 if __name__ == "__main__":
     lines = [l.rstrip("\n") for l in open(attrs_file) if l.strip()]
+    if args[:1] == ["--definitions"]:
+        for attr, what in definitions(lines):
+            print(f"{attr}: {what}")
+        sys.exit()
     # (Added to: closures.py runs once for unfree packages, once for uncached ones.)
     parts_file = os.path.join(out, "closure-parts.jsonl")
     if os.path.exists(parts_file):

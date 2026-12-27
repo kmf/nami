@@ -86,8 +86,16 @@ Apps with a window, such as Alacritty or IINA, are placed in a folder named **na
 
 Differences on a Mac:
 
-- Packages are downloaded from the binary cache. Unfree apps are not in it: nami builds them on the Mac from their makers' downloads, in a sandbox. Other packages without a Mac build, and your own packages, are not installed: nami names Homebrew's cask or formula, if there is one. A plain name with a cask of that name installs the cask, with a message.
-- Tools from [language registries](language-tools.md) (PyPI, npm, crates.io, Go and the others) are built on the Mac in the same sandbox.
+- Packages are downloaded from the binary cache. For a package that is not in it, nami uses the first of these that exists:
+  1. For an unfree package, nixpkgs' build definition. Most only unpack the maker's download.
+  2. Homebrew's cask of the same name. nami prints a message.
+  3. nixpkgs' build definition, compiled on the Mac. nami prints `built from source` before it starts. It can take from minutes to hours.
+  4. Nothing: nami leaves the package out, applies the rest of the file, and names Homebrew's formula, if there is one.
+- The Mac catalog has build definitions for nixpkgs packages with a name of their own (`jq`), not for those in a package set (`python3Packages.requests`). It leaves out packages whose Mac build failed at nixpkgs.
+- [Your own packages](packages.md#macos), [`extends`](packages.md#change-a-nixpkgs-package) and `replace` work as on Linux.
+- If a build fails during `nami apply`, nami keeps the installed version, or leaves the package out, and applies the rest of the file. `nami install` of that package fails and changes nothing.
+- Builds run in macOS's sandbox (`sandbox-exec`), as the user `nobody`, without network access.
+- Tools from [language registries](language-tools.md) (PyPI, npm, crates.io, Go and the others) are built in the same sandbox.
 - Desktop `settings`, Flathub apps and bundles are Linux only. nami skips them with a message, so one user.nami works on both.
 - The Mac catalog has no earlier versions (`nami install nodejs@22`).
 - Apps for everyone require an administrator: `nami install --system vlc`. Apps for one user do not.
