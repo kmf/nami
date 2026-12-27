@@ -1306,7 +1306,9 @@ servers:
         let zsh = &files[".config/nami/shell.zsh"];
         assert!(zsh.contains("nami_share() {"));
         assert!(zsh.ends_with("eval \"$(starship init zsh)\"\n"));
-        assert_eq!(files[".config/fish/conf.d/nami-shell.fish"].lines().skip(1).collect::<Vec<_>>(), ["if status is-interactive", "starship init fish | source", "end"]);
+        let fish = files[".config/fish/conf.d/nami-shell.fish"].split_once('\n').unwrap().1;
+        let before = if crate::index::MAC { crate::mac_shells::fallback_fish() } else { "" };
+        assert_eq!(fish, format!("{before}if status is-interactive\nstarship init fish | source\nend\n"));
         assert!(!files.contains_key(".config/nami/env.sh"), "no env or aliases: no env.sh");
     }
 
