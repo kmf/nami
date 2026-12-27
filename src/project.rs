@@ -53,16 +53,21 @@ pub struct Project {
     pub bundle: Option<serde_yaml::Value>,
 }
 
-/// `test: cargo test`, or `{ run, description, depends }`. One with only
-/// `depends:` runs those.
+/// `test: cargo test`, or `{ run, description, depends, inputs, outputs }`. One with only
+/// `depends:` runs those; one with `inputs:` runs when something changed (uptodate.rs).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Task {
     pub run: Option<String>,
     pub description: Option<String>,
     pub depends: Vec<String>,
+    /// The files it reads and makes, from the project's folder: paths or globs.
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
 }
 
-pub const TASK_FORM: &str = "a task is a command (`test \"cargo test\"`), or `run`, `description` and `depends` in its own `{ }`";
+const TASK_KEYS: &[&str] = &["run", "description", "depends", "inputs", "outputs"];
+
+pub const TASK_FORM: &str = "a task is a command (`test \"cargo test\"`), or `run`, `description`, `depends`, `inputs` and `outputs` in its own `{ }`";
 
 impl Task {
     pub fn from_value(v: &serde_yaml::Value) -> std::result::Result<Task, String> {
@@ -89,15 +94,33 @@ impl Task {
                                 _ => return Err(list_of_tasks.into()),
                             };
                         }
+                        Some(files @ ("inputs" | "outputs")) => {
+                            let form = || format!("`{files}` is the files it {}, in {{ }}, one to a line: src/**", if files == "inputs" { "reads" } else { "makes" });
+                            let list: Vec<String> = match v {
+                                Value::String(s) => vec![s.clone()],
+                                Value::Sequence(l) => l.iter().map(text).collect::<Option<Vec<_>>>().ok_or_else(form)?,
+                                _ => return Err(form()),
+                            };
+                            if list.is_empty() {
+                                return Err(form());
+                            }
+                            if let Some(why) = list.iter().find_map(|p| crate::uptodate::wrong(p)) {
+                                return Err(format!("{files}: {why}"));
+                            }
+                            *(if files == "inputs" { &mut task.inputs } else { &mut task.outputs }) = list;
+                        }
                         Some(other) => {
-                            let hint = crate::config::closest(other, &["run", "description", "depends"]).map(|c| format!(" (did you mean `{c}`?)")).unwrap_or_default();
-                            return Err(format!("`{other}` isn't part of a task{hint}. A task has `run`, `description` and `depends`"));
+                            let hint = crate::config::closest(other, TASK_KEYS).map(|c| format!(" (did you mean `{c}`?)")).unwrap_or_default();
+                            return Err(format!("`{other}` isn't part of a task{hint}. A task has `run`, `description`, `depends`, `inputs` and `outputs`"));
                         }
                         None => return Err(TASK_FORM.into()),
                     }
                 }
                 if task.run.is_none() && task.depends.is_empty() {
                     return Err("a task has run: (its command), depends: (tasks to run first), or both".into());
+                }
+                if task.run.is_none() && !(task.inputs.is_empty() && task.outputs.is_empty()) {
+                    return Err("`inputs` and `outputs` are its command's: a task without `run` has none".into());
                 }
                 Ok(task)
             }
@@ -108,7 +131,9 @@ impl Task {
     pub fn shown(&self) -> String {
         match (&self.description, &self.run) {
             (Some(d), _) => d.clone(),
-            (None, Some(r)) => r.clone(),
+            // (Of several lines, the first that says something.)
+            (None, Some(r)) if r.trim_end().contains('\n') => format!("{} ...", r.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("set -")).unwrap_or_default()),
+            (None, Some(r)) => r.trim_end().to_string(),
             (None, None) => format!("runs {}", self.depends.join(", ")),
         }
     }
@@ -286,6 +311,8 @@ pub struct Env {
     pub dir: PathBuf,
     pub entries: Vec<Entry>,
     pub vars: Vec<(String, String)>,
+    /// Those the project itself sets, with `$PATH` in one as written: the same in every shell.
+    pub own: Vec<(String, String)>,
     /// `develop: true`: a bash script that sets up the build environment.
     pub rc: Option<PathBuf>,
     pub services: Vec<crate::up::Service>,
@@ -312,7 +339,7 @@ fn all_in_catalog(file: &Path, wanted: &[String], index: &Index, pinned: impl Fn
     let unknown: Vec<&str> = wanted
         .iter()
         .map(String::as_str)
-        .filter(|n| !crate::ops::is_remote(n) && !Builder::is_recipe(n) && !pinned(n))
+        .filter(|n| !crate::ops::is_remote(n) && !crate::releases::is_release(n) && !Builder::is_recipe(n) && !pinned(n))
         .filter(|n| index.get(n).is_err())
         .collect();
     if unknown.is_empty() {
@@ -375,6 +402,7 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
     let mut entries = Vec::new();
     let mut locked_now = BTreeMap::new();
     let mut followed_now = BTreeMap::new();
+    let mut releases_now = BTreeMap::new();
     for name in &wanted {
         if crate::aur::is_aur(name) {
             // Built as said yes to (its commit, and what it needs, in this lock); anything else is
@@ -404,7 +432,22 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
             entries.push(entry);
             continue;
         }
+        if crate::releases::is_release(name) && !crate::releases::was_a_package(old_lock.packages.get(name)) {
+            let unfree = project.unfree.unwrap_or(true);
+            let builder = |index| { let mut b = Builder::new(store, index); b.allow_unfree = unfree; b };
+            let need_index = || index.as_ref().ok_or_else(|| anyhow!("no package catalog here yet; run `sudo nami update --from ...`"));
+            let got = crate::releases::install(&builder, &need_index, store, name, &old_lock, locked, upgrade)?;
+            if let Some(p) = got.pin {
+                releases_now.insert(name.clone(), p);
+            }
+            locked_now.insert(name.clone(), got.locked);
+            entries.push(got.entry);
+            continue;
+        }
         if crate::ops::is_remote(name) {
+            if crate::releases::is_release(name) {
+                crate::releases::say_package(name);
+            }
             let index = index.as_ref().ok_or_else(|| anyhow!("no package catalog here yet; run `sudo nami update --from ...`"))?;
             let b = { let mut b = Builder::new(store, index); b.allow_unfree = project.unfree.unwrap_or(true); b.upgrade = upgrade; b };
             // (A recipe folder follows its repo's pin: `nami layers --update` moves it too.)
@@ -525,6 +568,9 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
         flathub: old_lock.flathub.clone(),
         downloads: old_lock.downloads.clone(),
         opened: old_lock.opened.clone(),
+        releases: releases_now,
+        elsewhere: old_lock.elsewhere.clone(),
+        first: old_lock.first.clone(),
     };
     if locked {
         ensure!(new_lock.packages == old_lock.packages, "{lock_name} would change; run without --locked");
@@ -537,7 +583,8 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
     let secrets: Vec<(String, String)> = secret_env.clone().into_iter().collect();
     env.extend(secret_env);
     let vars = env_vars(&dir, &paths, &env);
-    Ok(Env { dir, entries, vars, rc, services, secrets })
+    let own = env.into_iter().collect();
+    Ok(Env { dir, entries, vars, own, rc, services, secrets })
 }
 
 /// The stdenv setup nixpkgs builds run, with the project's packages as inputs.

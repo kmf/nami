@@ -190,6 +190,7 @@ pub fn source_tag(i: &Item) -> &str {
         Some(crate::community::SOURCE) => "github",
         // A language's registry, as people know it: PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks.
         Some(s) if crate::langs::Lang::by_source(s).is_some() => crate::langs::Lang::by_source(s).map_or(s, |l| l.registry()),
+        Some(s) if crate::releases::Forge::by_source(s).is_some() => crate::releases::Forge::by_source(s).map_or(s, |f| f.called()),
         Some(s) => s,
         None if i.attr.starts_with("github:") => "github",
         None if i.publisher.is_some() => "nami",

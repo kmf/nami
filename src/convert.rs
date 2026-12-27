@@ -20,7 +20,9 @@ struct Place {
 pub fn text_of(file: &Path, text: &str) -> Result<String> {
     let file_name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
     let stem = crate::oldnames::strip_extension(&file_name).unwrap_or(&file_name).to_string();
-    let folder = || file.canonicalize().ok().and_then(|f| Some(f.parent()?.file_name()?.to_string_lossy().to_string())).unwrap_or_else(|| "package".into());
+    // (Where the file links to; one that isn't there yet, by its folder.)
+    let place = || file.canonicalize().ok().or_else(|| Some(std::path::absolute(file).ok()?.parent()?.canonicalize().ok()?.join("x")));
+    let folder = || place().and_then(|f| Some(f.parent()?.file_name()?.to_string_lossy().to_string())).unwrap_or_else(|| "package".into());
     let (kind, title) = match stem.as_str() {
         "system" | "computer" => ("system", String::new()),
         "package" => ("package", folder()),

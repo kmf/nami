@@ -768,7 +768,7 @@ mod tests {
 
     #[test]
     fn sources_are_checked() {
-        for (entry, source) in [("ripgrep", "nixpkgs"), ("flathub:org.gimp.GIMP", "flathub"), ("cask:ghostty", "cask"), ("formula:jq", "formula"), ("appstore:Xcode", "appstore"), ("aur:yay", "aur"), ("npm:prettier", "npm"), ("github:ada/pkgs/packages/bat", "github"), ("./packages/dev", "folder"), ("bundle:github:ada/app", "bundle")] {
+        for (entry, source) in [("ripgrep", "nixpkgs"), ("flathub:org.gimp.GIMP", "flathub"), ("cask:ghostty", "cask"), ("formula:jq", "formula"), ("appstore:Xcode", "appstore"), ("aur:yay", "aur"), ("npm:prettier", "npm"), ("github:ada/pkgs/packages/bat", "github"), ("github:sharkdp/bat", "github"), ("gitlab:gitlab-org/cli", "gitlab"), ("forgejo:codeberg.org/mergiraf/mergiraf", "forgejo"), ("./packages/dev", "folder"), ("bundle:github:ada/app", "bundle")] {
             assert_eq!(source_of(entry), source, "{entry}");
         }
         let c = change_of(None, &yaml("packages: [ripgrep, 'cask:ghostty', 'npm:prettier']\n"), &[], &[], false, &none);

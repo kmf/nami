@@ -497,6 +497,88 @@ nami adopt
 
 See [Bring in programs installed outside nami](changes.md#adopt-programs-installed-outside-nami).
 
+## Bring a mise or asdf project
+
+`nami import` converts a project's `mise.toml` or `.tool-versions` to a `project.nami`. It runs nothing from these files.
+
+```sh
+nami import .                              # mise.toml, .tool-versions → project.nami
+nami import . --dry-run                    # show what it would write
+nami import ~/.config/mise/config.toml     # your own tools → user.nami
+```
+
+```toml
+# mise.toml
+[tools]
+node = "22"
+"npm:prettier" = "3"
+
+[env]
+DATA_DIR = "{{config_root}}/data"
+_.path = ["node_modules/.bin"]
+
+[tasks.build]
+run = "npm run build"
+sources = ["src/**", "package.json"]
+outputs = ["dist"]
+```
+
+`project.nami`
+
+```hcl
+from nixpkgs import nodejs
+from npm import prettier
+
+project shop {
+  packages {
+    nodejs 22
+    prettier 3
+  }
+  environment {
+    DATA_DIR "$NAMI_PROJECT/data"
+    PATH "$NAMI_PROJECT/node_modules/.bin:$PATH"
+  }
+  tasks {
+    build {
+      run "npm run build"
+      inputs {
+        src/**
+        package.json
+      }
+      outputs {
+        dist
+      }
+    }
+  }
+}
+```
+
+The first `nami shell` or `nami run` writes `nami.lock`. Everything that is not converted is listed at the end of the file, with the reason. A second import adds nothing.
+
+| mise, asdf | nami |
+|---|---|
+| Short names: `node`, `helm`, `awscli` | The package in nixpkgs: `nodejs`, `kubernetes-helm`, `awscli2`. |
+| `rust` | `cargo`, `rustc`, `clippy` and `rustfmt`. |
+| `java = "temurin-21"` | The vendor's package for that major version: `temurin-bin-21`. |
+| `npm:`, `pipx:`, `cargo:`, `go:`, `gem:`, `dotnet:` | The [language registries](language-tools.md). |
+| `22.11.0`, `prefix:1.20`, `lts/jod` | A version. If nixpkgs does not have it, the nearest shorter one: `22.11`, then `22`. |
+| `latest`, `lts` | No version: the newest in nixpkgs. |
+| `[env]`, `_.path` | `environment`. |
+| `_.file` | The file's variables, copied. Not from a file that git ignores, and not those named like secrets. |
+| `{{config_root}}`, `{{env.NAME}}`, `{{vars.name}}` | `$NAMI_PROJECT`, `$NAME`, the value. |
+| `[tasks]`, `mise-tasks/`, `depends`, `alias`, `dir`, `env`, `confirm` | `tasks`. A script in `mise-tasks/` stays where it is. |
+| `sources`, `outputs` | [`inputs` and `outputs`](projects.md#skip-a-task-that-is-up-to-date). `inputs` leaves out files listed in `.gitignore`, `sources` does not. |
+
+Not converted:
+
+- tools from GitHub releases (`github:`, `ubi:`, `aqua:`) and from plugins (`asdf:`, `vfox:`)
+- templates that run a command or have conditions, and `_.source`
+- tasks with arguments declared in `usage`, and tasks that depend on a task with arguments
+- a second version of a package that nixpkgs has no separate package for
+- `[hooks]`, `[settings]`, and files for one person or environment, such as `mise.local.toml`
+
+In a folder without these files, `nami import .` reads `.nvmrc`, `.node-version`, `.python-version` and `.ruby-version`.
+
 ## Bring your Nix setup
 
 `nami import` converts Nix configurations to nami files. nami installs from nixpkgs and the same binary cache as Nix, so the packages are the same.

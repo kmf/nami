@@ -996,9 +996,13 @@ fn check_packages_in(text: &str, packages: &[String], base: &Path, index: Option
             if crate::langs::parse(p).is_none() {
                 out.push(diag(line, Severity::Error, format!("{p}: not a package name {} can have; write it as {} (a version after @)", lang.registry(), lang.example()), Some(format!("`nami search <word> --source {}` finds them", lang.source()))));
             }
+        } else if crate::releases::is_release(p) {
+            if let Some((message, hint)) = crate::releases::problem(p) {
+                out.push(diag(line, Severity::Error, message, Some(hint)));
+            }
         } else if p.starts_with("github:") {
             if !p.contains('/') {
-                out.push(diag(line, Severity::Error, format!("{p}: write it as github:owner/repo#tool"), None));
+                out.push(diag(line, Severity::Error, format!("{p}: write it as github:owner/repo for the repository's releases, or github:owner/repo#name for a package in it"), None));
             }
         } else if let Some(spec) = crate::python_env::parse(p) {
             if let Some(index) = index {
@@ -1163,6 +1167,12 @@ fn project_problems(text: &str, base: &Path, index: Option<&Index>) -> Vec<Diagn
         if let Err(e) = crate::project::task_order(&project.tasks, name) {
             out.push(diag(find_line(text, Some("tasks"), name), Severity::Error, format!("{e:#}"), None));
             break;
+        }
+    }
+    // Its key can't be known when a dependency's result isn't (uptodate.rs).
+    for (name, t) in project.tasks.iter().filter(|(_, t)| !t.inputs.is_empty()) {
+        if let Some(d) = t.depends.iter().find(|d| !crate::uptodate::says(&project.tasks, d)) {
+            out.push(diag(find_line(text, Some("tasks"), name), Severity::Warning, format!("tasks: {name}: runs every time, because {d}, which it depends on, does"), Some(format!("give {d} `inputs`, or `outputs` that say what it made"))));
         }
     }
     check_packages_in(text, &project.packages, base, index, &mut out, false);

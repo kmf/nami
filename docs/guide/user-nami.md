@@ -80,6 +80,7 @@ user ada {
 | Source | Import |
 |---|---|
 | Catalogs | `nixpkgs`, `cask`, `formula`, `appstore`, `flathub`, `aur`, `pypi`, `npm`, `crates`, `go`, `gem`, `dotnet`, `hackage`, `luarocks` |
+| A repository's releases ([more](releases.md)) | `from github import sharkdp/bat`, `from gitlab import gitlab-org/cli as glab`, `from forgejo import codeberg.org/mergiraf/mergiraf` |
 | nami's own packages, such as `namios` and `printing` | `nami` |
 | A local folder | `from ./packages import hello` |
 | A GitHub repository | `from github.com/ada/nami-packages import syncthing` |

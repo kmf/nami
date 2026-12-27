@@ -1,5 +1,6 @@
 //! Projects: `nami new`, `shell`, `run`, `env`, `up`, `down`, `logs`, `project`, and the shell hook.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -9,7 +10,7 @@ use crate::profile::Profiles;
 use crate::store::Store;
 use crate::cmd::files::system_config;
 use crate::cmd::setup::share_config_with_admins;
-use crate::{daemon, new, profile, project, store, style, tell, up};
+use crate::{daemon, new, profile, project, store, style, tell, up, uptodate};
 
 pub(crate) fn hook_env(root: &std::path::Path, fish: bool) -> Result<()> {
     // Runs at every prompt: quick and silent when nothing changed.
@@ -100,7 +101,7 @@ pub(crate) fn tasks(json: bool) -> Result<()> {
     let file = project::find(&std::env::current_dir()?).context("no project.nami here or above")?;
     let p = project::read(&file)?;
     if json {
-        let tasks: Vec<serde_json::Value> = p.tasks.iter().map(|(name, t)| serde_json::json!({ "name": name, "run": t.run, "description": t.description, "depends": t.depends })).collect();
+        let tasks: Vec<serde_json::Value> = p.tasks.iter().map(|(name, t)| serde_json::json!({ "name": name, "run": t.run, "description": t.description, "depends": t.depends, "inputs": t.inputs, "outputs": t.outputs })).collect();
         println!("{}", serde_json::Value::Array(tasks));
         return Ok(());
     }
@@ -193,36 +194,74 @@ pub(crate) fn shell(store: &Store, dir: Option<String>, p: Option<String>, locke
     std::process::exit(status.code().unwrap_or(1));
 }
 
-pub(crate) fn run(store: &Store, p: Option<String>, locked: bool, command: Vec<String>) -> Result<()> {
+/// Dependencies first, each once; only the task itself gets the extra arguments. One that's up to
+/// date (uptodate.rs) isn't run, unless `force`. The exit code.
+fn run_task(env: &project::Env, tasks: &BTreeMap<String, project::Task>, wanted: &str, args: &[String], force: bool) -> Result<i32> {
+    let cwd = std::env::current_dir().and_then(|d| d.canonicalize()).unwrap_or_else(|_| env.dir.clone());
+    let mut tools: Vec<String> = env.entries.iter().flat_map(|e| e.paths.clone()).collect();
+    tools.extend(env.rc.is_some().then(|| "develop".to_string()));
+    let mut results: BTreeMap<&str, Option<String>> = BTreeMap::new();
+    let order = project::task_order(tasks, wanted)?;
+    for (i, name) in order.iter().enumerate() {
+        let last = i + 1 == order.len();
+        let task = &tasks[name];
+        let args: &[String] = if last { args } else { &[] };
+        let depends: Vec<Option<String>> = task.depends.iter().map(|d| results.get(d.as_str()).cloned().flatten()).collect();
+        let mut key = None;
+        if let Some(run) = &task.run {
+            let looked = uptodate::look(&uptodate::Run { dir: &env.dir, cwd: &cwd, name, task, args, env: &env.own, tools: &tools, depends: &depends });
+            for p in &looked.empty {
+                eprintln!("nami: {name}: no file matches {p} in `inputs`");
+            }
+            if looked.up_to_date && !force {
+                eprintln!("nami: {name}: up to date");
+            } else {
+                if !last {
+                    eprintln!("nami: {name}: {}", run.trim_end());
+                }
+                uptodate::forget(&env.dir, name);
+                let status = started(env, name, run, args)?;
+                if !status.success() {
+                    if !last {
+                        eprintln!("nami: {name} failed, so {wanted} didn't run");
+                    }
+                    return Ok(status.code().unwrap_or(1));
+                }
+                if let Some(k) = &looked.key {
+                    match uptodate::missing(&env.dir, task) {
+                        Some(p) => eprintln!("nami: {name}: it didn't make {p}, which is in `outputs`: it runs again next time"),
+                        None => uptodate::keep(&env.dir, name, k).unwrap_or_else(|e| eprintln!("nami: {name}: couldn't record that it's up to date: {e:#}")),
+                    }
+                }
+            }
+            key = looked.key;
+        }
+        if !last {
+            results.insert(name, uptodate::result(&env.dir, name, task, key.as_ref(), &depends));
+        }
+    }
+    Ok(0)
+}
+
+/// A task's command, run by a shell. Extra arguments go after its last line.
+fn started(env: &project::Env, name: &str, run: &str, args: &[String]) -> Result<std::process::ExitStatus> {
+    // (Only where there are any: `fi "$@"` isn't shell.)
+    let script = if args.is_empty() { run.to_string() } else { format!("{} \"$@\"", run.trim_end()) };
+    match &env.rc {
+        Some(rc) => std::process::Command::new(project::bash_for(rc)).arg("-c").arg(format!("source \"$NAMI_RC\" >/dev/null 2>&1; {script}")).arg(name).args(args).env("NAMI_RC", rc).envs(env.secrets.iter().cloned()).status(),
+        None => std::process::Command::new("sh").arg("-c").arg(&script).arg(name).args(args).envs(env.vars.iter().cloned()).status(),
+    }
+    .with_context(|| format!("running the task {name}"))
+}
+
+pub(crate) fn run(store: &Store, p: Option<String>, locked: bool, force: bool, command: Vec<String>) -> Result<()> {
     let file = project::locate(&store, p.as_deref())?;
     let env = project::prepare(&store, &Profiles::personal(&store)?, &file, locked, false)?;
     let tasks = project::read(&file)?.tasks;
     if tasks.contains_key(&command[0]) {
-        // Dependencies first, each once; only the task itself gets the extra arguments.
-        let order = project::task_order(&tasks, &command[0])?;
-        let args = &command[1..];
-        for (i, name) in order.iter().enumerate() {
-            let last = i + 1 == order.len();
-            let Some(run) = &tasks[name].run else { continue };
-            if !last {
-                eprintln!("nami: {name}: {run}");
-            }
-            let script = format!("{run} \"$@\"");
-            let args: &[String] = if last { args } else { &[] };
-            let status = match &env.rc {
-                Some(rc) => std::process::Command::new(project::bash_for(rc)).arg("-c").arg(format!("source \"$NAMI_RC\" >/dev/null 2>&1; {script}")).arg(name).args(args).env("NAMI_RC", rc).envs(env.secrets.iter().cloned()).status(),
-                None => std::process::Command::new("sh").arg("-c").arg(&script).arg(name).args(args).envs(env.vars.iter().cloned()).status(),
-            }
-            .with_context(|| format!("running the task {name}"))?;
-            if !status.success() || last {
-                if !status.success() && !last {
-                    eprintln!("nami: {name} failed, so {} didn't run", command[0]);
-                }
-                std::process::exit(status.code().unwrap_or(1));
-            }
-        }
-        std::process::exit(0);
+        std::process::exit(run_task(&env, &tasks, &command[0], &command[1..], force)?);
     }
+    anyhow::ensure!(!force, "--force is for a task that's up to date; {} isn't a task of this project", command[0]);
     anyhow::ensure!(!command.is_empty(), "nothing to run");
     if let Some(rc) = &env.rc {
         let status = std::process::Command::new(project::bash_for(rc))

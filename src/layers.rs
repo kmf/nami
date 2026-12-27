@@ -414,7 +414,8 @@ impl Session {
         })?;
         let file = if recipe {
             let f = crate::oldnames::find_in(&root.join(&src.layer), crate::build::RECIPE_FILE);
-            ensure!(f.is_file(), "{} has no {}/{} (at {})", src.key, src.layer, crate::build::RECIPE_FILE, &rev[..12]);
+            let releases = src.key.strip_prefix("github:").map(|r| format!(". A program from its releases: from github import {}", r.split('@').next().unwrap_or(r))).unwrap_or_default();
+            ensure!(f.is_file(), "{} has no {}/{} (at {}){releases}", src.key, src.layer, crate::build::RECIPE_FILE, &rev[..12]);
             Some(f)
         } else {
             layer_file(&root, &src.layer)

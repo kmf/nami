@@ -114,6 +114,46 @@ pub struct Lock {
     /// want. `nami apply --locked` puts them back from here, through the keep.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub opened: BTreeMap<String, Opened>,
+    /// Repositories' releases (`github:sharkdp/bat`), each with its file for every kind of
+    /// computer it has one for (crate::releases): the same on all of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub releases: BTreeMap<String, crate::releases::Pin>,
+    /// What the file has for other kinds of computers, kept as it is: one nami.lock serves an
+    /// x86_64 computer, an ARM one and a Mac, each with its own packages in it.
+    #[serde(skip)]
+    pub elsewhere: BTreeMap<String, Part>,
+    /// The kind of computer the file's top is for, when it isn't this one: the first that wrote it.
+    #[serde(skip)]
+    pub first: Option<String>,
+}
+
+/// What a nami.lock has for one kind of computer: the packages built for it, and where they're
+/// from. The rest of it (repositories' commits, releases, sources) is the same on every one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<Catalog>,
+    #[serde(default)]
+    pub packages: BTreeMap<String, Locked>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flathub: BTreeMap<String, FlathubPin>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub downloads: BTreeMap<String, Vec<Download>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub opened: BTreeMap<String, Opened>,
+}
+
+impl Lock {
+    fn part(&self) -> Part {
+        Part { catalog: self.catalog.clone(), packages: self.packages.clone(), runtime: self.runtime.clone(), flathub: self.flathub.clone(), downloads: self.downloads.clone(), opened: self.opened.clone() }
+    }
+
+    fn put(&mut self, p: Part) {
+        let Part { catalog, packages, runtime, flathub, downloads, opened } = p;
+        (self.catalog, self.packages, self.runtime, self.flathub, self.downloads, self.opened) = (catalog, packages, runtime, flathub, downloads, opened);
+    }
 }
 
 /// A download you installed: what it is, and the file it was, by its sha256.
@@ -222,18 +262,29 @@ pub fn parse(text: &str) -> Result<Lock> {
     read(text.as_bytes(), &this_system())
 }
 
-/// A lock's text, refused when a newer nami wrote it or when it's for another kind of computer.
+/// A lock's text, refused when a newer nami wrote it. One another kind of computer wrote has
+/// nothing of this one's packages yet, but what's the same on both.
 fn read(data: &[u8], system: &str) -> Result<Lock> {
     let raw: serde_json::Value = serde_json::from_slice(data)?;
     let version = raw.get("version").and_then(serde_json::Value::as_u64).unwrap_or(0);
     anyhow::ensure!(version <= u64::from(VERSION), "this file needs a newer nami: nami self-update (it's version {version} of the format; this nami reads up to {VERSION})");
-    if let Some(theirs) = raw.get("system").and_then(serde_json::Value::as_str) {
-        anyhow::ensure!(
-            theirs == system,
-            "it was made on a {theirs} computer, and this one is {system}, so its packages won't run here. Move it aside, and nami makes a new one for this computer."
-        );
-    }
+    let theirs = raw.get("system").and_then(serde_json::Value::as_str).map(String::from);
+    let mut elsewhere: BTreeMap<String, Part> = raw.get("systems").cloned().map(serde_json::from_value).transpose()?.unwrap_or_default();
     let mut lock: Lock = serde_json::from_value(raw)?;
+    let mine = elsewhere.remove(system);
+    if let Some(theirs) = theirs.filter(|t| t != system) {
+        elsewhere.insert(theirs.clone(), lock.part());
+        lock.put(mine.unwrap_or_default());
+        lock.first = Some(theirs);
+    }
+    lock.elsewhere = elsewhere;
+    // A release pinned with its file for this computer is as good as locked here.
+    for (entry, pin) in &lock.releases {
+        if let Some(f) = pin.files.get(system).filter(|_| !lock.packages.contains_key(entry)) {
+            lock.packages.insert(entry.clone(), Locked { name: String::new(), paths: Vec::new(), rev: Some(pin.version.clone()), inputs: Vec::new() });
+            lock.downloads.insert(entry.clone(), vec![Download { url: f.url.clone(), sha256: f.sha256.clone() }]);
+        }
+    }
     // Older locks named the server: nami's own is its release now.
     if let Some(c) = lock.catalog.as_mut().filter(|c| c.release.is_none())
         && let Some((base, release)) = c.source.as_deref().and_then(release_of)
@@ -263,14 +314,42 @@ pub fn save(path: &Path, lock: &Lock) -> Result<()> {
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         followed: &'a BTreeMap<String, BTreeMap<String, crate::follow::Pin>>,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        releases: &'a BTreeMap<String, crate::releases::Pin>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         flathub: &'a BTreeMap<String, FlathubPin>,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         downloads: &'a BTreeMap<String, Vec<Download>>,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         opened: &'a BTreeMap<String, Opened>,
+        /// Other kinds of computers' packages.
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        systems: BTreeMap<String, Part>,
     }
-    let Lock { version: _, catalog, packages, runtime, layers, sources, latest, followed, flathub, downloads, opened } = lock;
-    let written = Written { version: VERSION, system: this_system(), catalog, packages, runtime, layers, sources, latest, followed, flathub, downloads, opened };
+    // The top stays the first computer's, so the file doesn't turn over as two take turns.
+    let mut systems = lock.elsewhere.clone();
+    let (system, top) = match lock.first.as_ref().and_then(|f| systems.remove_entry(f)) {
+        Some((first, part)) => {
+            systems.insert(this_system(), lock.part());
+            (first, part)
+        }
+        None => (this_system(), lock.part()),
+    };
+    let written = Written {
+        version: VERSION,
+        system,
+        catalog: &top.catalog,
+        packages: &top.packages,
+        runtime: &top.runtime,
+        layers: &lock.layers,
+        sources: &lock.sources,
+        latest: &lock.latest,
+        followed: &lock.followed,
+        releases: &lock.releases,
+        flathub: &top.flathub,
+        downloads: &top.downloads,
+        opened: &top.opened,
+        systems,
+    };
     let mut data = serde_json::to_vec_pretty(&written)?;
     data.push(b'\n');
     if fs::read(path).ok().as_deref() == Some(&data[..]) {
@@ -531,12 +610,47 @@ mod tests {
         }
     }
 
+    /// One nami.lock on several kinds of computer: each has its own packages in it, the others'
+    /// stay, and a release pinned on one is the same on all.
     #[test]
-    fn it_refuses_a_newer_lock_or_another_computers() {
+    fn one_lock_on_several_kinds_of_computer() {
+        let dir = std::env::temp_dir().join(format!("nami-lock-systems-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("nami.lock");
+        let there = if this_system() == "aarch64-darwin" { "x86_64-linux" } else { "aarch64-darwin" };
+        let sha = "a".repeat(64);
+        let f = |s: &str| format!("\"{s}\": {{\"url\": \"https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-{s}.tar.gz\", \"sha256\": \"{sha}\", \"by\": \"github\"}}");
+        fs::write(
+            &file,
+            format!(
+                "{{\"version\": 1, \"system\": \"{there}\", \"packages\": {{\"jq\": {{\"name\": \"jq-1\", \"paths\": [\"/nix/store/x-jq-1\"]}}}}, \"layers\": {{}}, \"releases\": {{\"github:sharkdp/bat\": {{\"tag\": \"v0.27.0\", \"version\": \"0.27.0\", \"files\": {{{}, {}}}}}}}}}",
+                f(there),
+                f(&this_system())
+            ),
+        )
+        .unwrap();
+        let mut lock = load(&file).unwrap();
+        assert!(!lock.packages.contains_key("jq"), "the other computer's");
+        let bat = &lock.packages["github:sharkdp/bat"];
+        assert_eq!((bat.rev.as_deref(), bat.paths.len()), (Some("0.27.0"), 0), "locked here, and not built yet");
+        assert_eq!(lock.downloads["github:sharkdp/bat"][0].sha256, sha);
+        lock.packages.insert("fd".into(), Locked { name: "fd-1".into(), paths: vec!["/nix/store/x-fd-1".into()], rev: None, inputs: vec![] });
+        save(&file, &lock).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains(&format!("\"system\": \"{there}\"")), "the top stays the first computer's: {text}");
+        assert_eq!(load(&file).unwrap(), lock);
+        // The other computer finds its own as it was, and saving there keeps this one's.
+        let theirs = read(text.as_bytes(), there).unwrap();
+        assert_eq!(theirs.packages.keys().collect::<Vec<_>>(), ["github:sharkdp/bat", "jq"]);
+        assert!(theirs.first.is_none() && theirs.elsewhere[&this_system()].packages.contains_key("fd"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn it_refuses_a_newer_lock() {
         let newer = read(b"{ \"version\": 2, \"packages\": {} }", "x86_64-linux").unwrap_err().to_string();
         assert!(newer.contains("this file needs a newer nami: nami self-update"), "{newer}");
-        let other = read(lock_text("\"system\": \"aarch64-linux\",").as_bytes(), "x86_64-linux").unwrap_err().to_string();
-        assert!(other.contains("made on a aarch64-linux computer, and this one is x86_64-linux"), "{other}");
         assert!(read(lock_text("\"system\": \"x86_64-linux\",").as_bytes(), "x86_64-linux").is_ok());
         assert_eq!(this_system(), format!("{}-{}", std::env::consts::ARCH, if cfg!(target_os = "macos") { "darwin" } else { "linux" }));
     }

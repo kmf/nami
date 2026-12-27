@@ -188,10 +188,10 @@ pub(crate) enum Command {
     },
     /// Turn a Nix setup or old computer into nami files
     ///
-    /// Turn a Nix setup into nami files (a flake's dev shell into the project's project.nami, home-manager into your user.nami, a NixOS or nix-darwin configuration into system.nami), or an old computer into a config repo (`nami import /` on Ubuntu or Debian, or Windows' disk)
+    /// Turn a Nix setup into nami files (a flake's dev shell into the project's project.nami, home-manager into your user.nami, a NixOS or nix-darwin configuration into system.nami), a project's mise.toml or .tool-versions into its project.nami, or an old computer into a config repo (`nami import /` on Ubuntu or Debian, or Windows' disk)
     ///
     /// A flake's configuration is evaluated with Nix (nami fetches one if
-    /// there's none here); a file by itself is read without. Merges into the target, keeping what's there; what has
+    /// there's none here); a file by itself is read without. Nothing in a mise.toml is run. Merges into the target, keeping what's there; what has
     /// no nami equivalent is listed, and noted at the end of the file.
     /// Applies nothing: run `nami apply` (or `nami shell`) next.
     ///
@@ -200,7 +200,7 @@ pub(crate) enum Command {
     /// (sealed; `sudo` reads them), settings, shell and dotfiles. Your files
     /// stay out of it: `--home` says how to move them.
     Import {
-        /// A flake (its directory or flake.nix), shell.nix, a home-manager file (home.nix or a module), a NixOS configuration.nix; a dotfiles repo or Stow folder (its files go into home/); or a computer: / (Ubuntu, Debian), or Windows' disk
+        /// A flake (its directory or flake.nix), shell.nix, a home-manager file (home.nix or a module), a NixOS configuration.nix; a folder with mise.toml, .tool-versions or .nvmrc, or one of those files; a dotfiles repo or Stow folder (its files go into home/); or a computer: / (Ubuntu, Debian), or Windows' disk
         path: PathBuf,
         /// A computer: the config repo to write (default ~/nami-config); run again, it merges
         #[arg(long)]
@@ -317,6 +317,9 @@ pub(crate) enum Command {
         /// Fail instead of changing nami.lock
         #[arg(long)]
         locked: bool,
+        /// Run the task and the tasks it depends on even if they're up to date
+        #[arg(long)]
+        force: bool,
         /// A task's name, or `--` and a command
         #[arg(trailing_var_arg = true, required = true)]
         command: Vec<String>,
@@ -730,7 +733,7 @@ pub(crate) enum Command {
     /// files in /etc, drivers: docker, steam, tailscale) goes into system.nami, for
     /// everyone, by an administrator.
     Install {
-        /// Names from the catalog; flathub:<app id>; aur:<name>; a registry's tool (pypi:, npm:, crates:, go:, gem:, dotnet:, hackage:, luarocks:); Homebrew's formula:<name> or cask:<token>; on a Mac appstore:<name>; a community package (github:owner/repo/packages/<name>); a ./package folder; or a download (.deb, .rpm, AppImage)
+        /// Names from the catalog; flathub:<app id>; aur:<name>; a registry's tool (pypi:, npm:, crates:, go:, gem:, dotnet:, hackage:, luarocks:); a program from a repository's releases (github:<owner>/<repo>, gitlab:<group>/<project>, forgejo:<server>/<owner>/<repo>); Homebrew's formula:<name> or cask:<token>; on a Mac appstore:<name>; a community package (github:owner/repo/packages/<name>); a ./package folder; or a download (.deb, .rpm, AppImage)
         packages: Vec<String>,
         /// For the system: everyone on this computer, in system.nami (administrators)
         #[arg(long = "system", aliases = ["for-everyone", "everyone"])]
@@ -821,8 +824,8 @@ pub(crate) enum Command {
         /// Only community packages (people's, from GitHub): those that match, or every one
         #[arg(long, hide = true)]
         community: bool,
-        /// Only from one source: nixpkgs, homebrew (its casks and formulae), appstore (a Mac's App Store), flathub, community, aur, or a registry: pypi, npm, crates, go, gem, dotnet, hackage, luarocks
-        #[arg(long, value_parser = ["nixpkgs", "homebrew", "appstore", "flathub", "community", "aur", "pypi", "npm", "crates", "go", "gem", "dotnet", "hackage", "luarocks"])]
+        /// Only from one source: nixpkgs, homebrew (its casks and formulae), appstore (a Mac's App Store), flathub, community, aur, a registry (pypi, npm, crates, go, gem, dotnet, hackage, luarocks), or repositories with releases: github, gitlab, forgejo (codeberg.org)
+        #[arg(long, value_parser = ["nixpkgs", "homebrew", "appstore", "flathub", "community", "aur", "pypi", "npm", "crates", "go", "gem", "dotnet", "hackage", "luarocks", "github", "gitlab", "forgejo"])]
         source: Option<String>,
     },
     /// Show details about packages
@@ -1469,7 +1472,7 @@ pub(crate) enum ConfigCommand {
 pub(crate) enum ProjectCommand {
     /// The tasks this project defines
     Tasks {
-        /// Print JSON: [{"name", "run", "description", "depends"}]
+        /// Print JSON: [{"name", "run", "description", "depends", "inputs", "outputs"}]
         #[arg(long)]
         json: bool,
     },

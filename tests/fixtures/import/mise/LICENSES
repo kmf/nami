@@ -1,0 +1,56 @@
+These files are copies from public repositories, to test `nami import` on. Each folder has one,
+unchanged, under the licence of the repository it is from.
+
+MIT License
+
+hk/             github.com/jdx/hk
+                Copyright (c) 2025-2025 Jeff Dickey
+usage/          github.com/jdx/usage
+                Copyright (c) 2025 Jeff Dickey
+fnox/           github.com/jdx/fnox
+                Copyright (c) 2025 jdx
+pitchfork/      github.com/jdx/pitchfork
+                Copyright (c) 2024 Jeff Dickey
+mise/           github.com/jdx/mise
+                Copyright (c) 2025 Jeff Dickey
+terragrunt/     github.com/gruntwork-io/terragrunt
+                Copyright (c) 2016 Gruntwork, LLC
+temporal/       github.com/temporalio/temporal
+                Copyright (c) 2025 Temporal Technologies Inc.
+nx/             github.com/nrwl/nx
+                Copyright (c) 2017-2026 Narwhal Technologies Inc.
+optimism/       github.com/ethereum-optimism/optimism
+                Copyright 2020-2025 Optimism
+asdf/           github.com/asdf-vm/asdf
+                Copyright (c) 2014 Akash Manohar J
+react-router/   github.com/remix-run/react-router
+                Copyright (c) React Training LLC 2015-2019, Remix Software Inc. 2020-2021, Shopify Inc. 2022-2023
+mitmproxy/      github.com/mitmproxy/mitmproxy
+                Copyright (c) 2013, Aldo Cortesi
+next.js/        github.com/vercel/next.js
+                Copyright (c) 2025 Vercel, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+datadog-agent/  github.com/DataDog/datadog-agent
+                Copyright 2016-present Datadog, Inc.
+pulumi/         github.com/pulumi/pulumi
+cog/            github.com/replicate/cog
+atmos/          github.com/cloudposse/atmos
+electric/       github.com/electric-sql/electric

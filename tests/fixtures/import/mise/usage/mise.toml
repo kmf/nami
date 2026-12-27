@@ -1,0 +1,289 @@
+min_version = "2026.9.7"
+
+[env]
+CARGO_TERM_COLOR = 'always'
+_.path = ["./target/debug"]
+
+[tools]
+mr-boxington = { version = "latest", minimum_release_age = "0s" }
+tak = { version = "latest", minimum_release_age = "0s" }
+aube = { version = "latest", minimum_release_age = "0s" }
+communique = { version = "latest", minimum_release_age = "0s" }
+gh = "latest"
+hk = { version = "latest", minimum_release_age = "0s" }
+arbitre = { version = "latest", minimum_release_age = "0s" }
+cargo-insta = "latest"
+cargo-release = "latest"
+"github:obi1kenobi/cargo-semver-checks" = "latest"
+git-cliff = "latest"
+oxfmt = "latest"
+shellcheck = "latest"
+go = "1.27.5"
+gofumpt = "0.12.0"
+golangci-lint = "2.16.0"
+node = "24"
+python = "latest"
+
+[wrappers.cargo]
+command = "mbx"
+env = { MBX_CARGO_SHIM_MODE = "1" }
+
+[tasks.autofix]
+depends = ["render", "lint-fix", "snapshots"]
+
+[tasks.build]
+sources = ['{cli/,}src/**/*.rs', '{cli/,}Cargo.toml']
+outputs = ['target/debug/rtx']
+run = 'cargo build --all'
+
+[tasks.cli]
+alias = ['x']
+depends = ['build']
+run = 'usage'
+raw = true
+
+[tasks.complete-word]
+alias = ['cw']
+depends = ['build']
+run = 'usage cw'
+raw = true
+
+[tasks.run-example]
+depends = ['build']
+run = './examples/example.sh'
+raw = true
+
+[tasks.complete_fish]
+depends = ['build']
+run = 'usage g completion fish -f examples/example.sh > ~/.config/fish/completions/ex.fish'
+raw = true
+
+[tasks."docs:dev"]
+alias = "docs"
+dir = 'docs'
+run = 'aube install && aube run docs:dev'
+
+[tasks.test]
+alias = 't'
+run = 'cargo test --all --all-features'
+
+# The Go parser answers the same corpus the Rust one does, so its suite needs the
+# `usage` CLI: a vector's spec is KDL, and lowering it is the CLI's job rather than
+# something the Go module carries a parser for. `build` puts one on PATH.
+[tasks."test:go"]
+dir = '{{config_root}}'
+depends = ['build']
+run = [
+    'cd go && go test ./...',
+    'cd integrations/cobra && go test ./...',
+    'cd benches/go && go test ./...',
+]
+
+[tasks."test:effect"]
+dir = '{{config_root}}/integrations/effect'
+depends = ['build']
+env = { USAGE_BIN = '{{config_root}}/target/debug/usage' }
+run = ['aube install --frozen-lockfile', 'npm run typecheck', 'npm run build', 'node --test']
+
+# Linters are defined in `hk.pkl`.
+[tasks.lint]
+run = "hk check --all"
+
+# Clippy alone, for the Windows job in `test-impl.yml`.
+[tasks."lint:clippy"]
+run = "hk check --all --step cargo-clippy"
+
+# Every published crate, not just usage-lib: 6.11.1 removed public fields from
+# usage-argv's `FlagMeta` in a patch release and nothing caught it (#1489).
+# `--workspace` skips `publish = false` members and proc-macro crates.
+# The baselines are built from crates.io with fresh dependency resolution, so without the
+# fallback a published crate picks up whatever its dependencies released since — kdl 6.7.1
+# needing rustc 1.95 broke this on CI's 1.94. The fallback resolves for the running rustc.
+[tasks."lint:semver"]
+env = { CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS = "fallback" }
+run = "cargo semver-checks check-release --workspace"
+[tasks."lint:rust-docs-version"]
+run = '''
+major=$(sed -n 's/^version = "\([0-9]*\)\..*/\1/p' lib/Cargo.toml | head -1)
+python3 - "$major" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+want = sys.argv[1]
+paths = [
+    *Path("docs/rust").glob("*.md"),
+    Path("usage-rs/src/lib.rs"),
+    Path("test/src/lib.rs"),
+]
+dependency = re.compile(
+    r'^(?:\s*//!\s*)?usage(?:-[a-z]+)?\s*=\s*\{[^\n]*?\bversion\s*=\s*"([^"]+)"',
+    re.MULTILINE,
+)
+found = 0
+wrong = []
+for path in paths:
+    for match in dependency.finditer(path.read_text()):
+        found += 1
+        if match.group(1) != want:
+            wrong.append(f"{path}: expected major {want}, found {match.group(1)}")
+if not found:
+    wrong.append("no Rust dependency examples found")
+if wrong:
+    raise SystemExit("\n".join(wrong))
+print(f"{found} Rust dependency examples use major {want}")
+PY
+'''
+[tasks.lint-fix]
+run = "hk fix --all"
+
+[tasks.ci]
+depends = ['test', 'test:go', 'test:effect', 'lint']
+
+[tasks.pre-commit]
+depends = ['render', 'snapshots']
+
+[tasks.render]
+depends = ['render:*']
+
+[tasks."render:usage-cli-completions"]
+depends = ['build']
+run = [
+    'usage --usage-spec > cli/usage.usage.kdl',
+    'rm -rf docs/cli/reference && mkdir -p docs/cli/reference',
+    'usage g json -f cli/usage.usage.kdl > docs/cli/reference/commands.json',
+    'usage g md -mf cli/usage.usage.kdl --out-dir docs/cli/reference --url-prefix /cli/reference --indented-blocks-to-code-fences',
+    'usage g manpage -f cli/usage.usage.kdl -o cli/assets/usage.1',
+    'usage --completions bash > cli/assets/completions/usage.bash',
+    'usage --completions fish > cli/assets/completions/usage.fish',
+    'usage --completions zsh > cli/assets/completions/_usage',
+    'usage --completions powershell > cli/assets/completions/usage.ps1',
+    # Formatters only: a full `lint-fix` would fail `render` on an unrelated check.
+    'hk fix --all --step oxfmt --step cargo-fmt',
+]
+
+[tasks."render:example-md"]
+depends = ['build']
+run = [
+    "usage g md -f benches/mise.usage.kdl --out-file examples/docs/MISE_INLINE.md --indented-blocks-to-code-fences",
+    "usage g md -f benches/mise.usage.kdl --out-file examples/docs/MISE_MULTI.md --indented-blocks-to-code-fences",
+]
+
+# What `.github/workflows/mise-lock.yml` runs after regenerating mise.lock on a
+# Renovate branch. First `go mod tidy` in every Go module, because Renovate's gomod
+# manager bumps a requirement and its hashes but leaves the superseded version's
+# `go.sum` lines behind, which fails the `go-mod-tidy` lint step. Then exactly the
+# three generators `test-impl.yml` asserts produce no diff, in the order it runs them:
+# `depends` would run them concurrently, and gen-shadow's `gofumpt -w` walk over
+# benches/go races gen-go writing a table into the same directory.
+[tasks."renovate:post-update"]
+run = [
+    'go -C go mod tidy',
+    'go -C benches/go mod tidy',
+    'go -C integrations/cobra mod tidy',
+    'go -C integrations/cobra/example mod tidy',
+    'mise run render',
+    'mise run gen-shadow',
+    'mise run gen-go',
+]
+
+[tasks.release]
+run = "cargo release --workspace"
+
+[tasks.snapshots]
+run = "cargo insta test --accept"
+
+[task_config]
+includes = ['tasks']
+
+[tasks.install-dev]
+run = "cargo install --path cli --debug"
+
+# Regenerate the shadow CLIs the gate measures. Checked in rather than built by a
+# `build.rs`, so that the compile-time comparison has a fixed input and a reviewer can
+# read the diff when the derive's vocabulary changes.
+[tasks."gen-shadow"]
+dir = "{{config_root}}"
+run = [
+    "cargo run -q -p xtask -- gen-shadow benches/mise.usage.kdl benches/shadows/mise usage",
+    "cargo run -q -p xtask -- gen-shadow benches/mise.usage.kdl benches/shadows/mise-clap clap",
+    "cargo run -q -p xtask -- gen-shadow benches/mise.usage.kdl benches/shadows/mise-bpaf bpaf",
+    # Go, in a module of its own: these three are what usage-go is compared against, so they
+    # must not be dependencies of the module being measured.
+    "cargo run -q -p xtask -- gen-shadow benches/mise.usage.kdl benches/go/mise-cobra cobra",
+    "cargo run -q -p xtask -- gen-shadow benches/mise.usage.kdl benches/go/mise-urfave urfave",
+    "cargo run -q -p xtask -- gen-shadow benches/mise.usage.kdl benches/go/mise-kong kong",
+    "cargo run -q -p xtask -- gen-shadow benches/fleet/hk.usage.kdl benches/shadows/hk usage",
+    "cargo run -q -p xtask -- gen-shadow benches/fleet/fnox.usage.kdl benches/shadows/fnox usage",
+    "cargo run -q -p xtask -- gen-shadow benches/fleet/pitchfork.usage.kdl benches/shadows/pitchfork usage",
+    "cargo run -q -p xtask -- gen-shadow benches/fleet/aube.usage.kdl benches/shadows/aube usage",
+    "cargo run -q -p xtask -- gen-shadow benches/fleet/tak.usage.kdl benches/shadows/tak usage",
+    "cargo run -q -p xtask -- gen-shadow benches/fleet/communique.usage.kdl benches/shadows/communique usage",
+    "cargo run -q -p xtask -- gen-shadow benches/external/fd.usage.kdl benches/shadows/external-fd usage",
+    "cargo run -q -p xtask -- gen-shadow benches/external/tokei.usage.kdl benches/shadows/external-tokei usage",
+    "cargo run -q -p xtask -- gen-shadow benches/external/starship.usage.kdl benches/shadows/external-starship usage",
+    # The Go emitters write valid Go and leave the columns to the formatter, which is the tool
+    # that decides where they go. Explicit paths, not the directory: gofumpt skips generated
+    # files when it walks one, which is every file this task just wrote.
+    "find benches/go -name '*.go' -exec gofumpt -w {} +",
+]
+
+# The Go tables the shadow test parses against, from the same spec and for the same
+# reasons: checked in so a reviewer sees the diff when the emitter's vocabulary
+# changes, and so CI can assert that regenerating produces none.
+#
+# No formatter afterwards: `usage generate go` emits
+# gofumpt-clean output, which the `gofumpt` hk step then checks — a generated file an
+# adopter has to reformat before committing is one the generator is not finished with.
+#
+# Twice, into two modules, on purpose. `go/internal/shadow/mise` is the Go module's own
+# fixture: its tests measure allocations at mise's scale and must keep running on a machine
+# with no network, so the module they live in has no dependencies to fetch.
+# `benches/go/mise` is the same tables in the module that has cobra, urfave and kong, which
+# is where the four are timed in one process — and Go's `internal` rule means that module
+# cannot import the first copy however the two are laid out.
+[tasks."gen-go"]
+dir = "{{config_root}}"
+depends = ['build']
+run = [
+    "usage generate go -f benches/mise.usage.kdl --package mise -o go/internal/shadow/mise/tables.go",
+    "usage generate go -f benches/mise.usage.kdl --package mise -o benches/go/mise/tables.go",
+]
+
+# The shadow comparison: usage against clap, at mise's scale. Reported, never gated — see
+# the note in tak.toml. Takes an optional path to write the markdown to.
+[tasks."perf:shadow"]
+dir = "{{config_root}}"
+run = ["cargo build --release", "./tasks/perf-shadow.sh"]
+
+# Stripped binary sizes against the merge base, gated at 1%: what the `size` workflow runs.
+# Takes an optional base ref (default origin/main) and output path.
+[tasks.size]
+dir = "{{config_root}}"
+run = "./tasks/size.sh"
+
+# What binding a mise-sized command line costs a Go CLI. Reported, never gated — see the
+# note at the top of the script, and `perf:shadow` for the Rust side's version of the same
+# comparison.
+[tasks."perf:go"]
+dir = "{{config_root}}"
+run = './tasks/perf-go.sh'
+
+# Instruction-counted benchmarks (see tak.toml). Needs valgrind for the counts;
+# without it tak reports wall clock only and says so, so this still works on
+# macOS where there is no usable cachegrind.
+[tasks."perf:build"]
+run = "cargo build --release"
+
+[tasks.perf]
+dir = "{{config_root}}"
+depends = ["perf:build"]
+run = "tak run"
+
+# Same measurement, appended to refs/notes/tak for this commit. Run by the
+# `perf` workflow on every push to main; the notes are the history. Safe to run
+# locally — nothing leaves the machine until `tak push`.
+[tasks."perf:record"]
+dir = "{{config_root}}"
+depends = ["perf:build"]
+run = "tak run --record"

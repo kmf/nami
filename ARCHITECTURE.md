@@ -472,6 +472,7 @@ root.
 - `recipe/` `nami recipe from-url`, `new`, `from-deb`, `update`, and name lookups
 - `push.rs` keygen and push · `replace.rs` `replace` · `flake.rs` flake tools · `python_env.rs` Python with packages
 - `deb.rs` .deb files · `rpm.rs` .rpm files · `elf.rs` ELF dynamic sections
+- `releases/` programs from GitHub, GitLab and Forgejo releases: `forge.rs` lookups and checksums, `assets.rs` which file is for a computer, `files.rs` unpacking and patching
 
 **Bundles**
 - `bundle.rs` `nami bundle` · `bundle_project.rs` from a project folder · `bundle_langs.rs` Python, Node.js, Electron, Zig, Flutter, .NET

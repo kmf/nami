@@ -257,7 +257,7 @@ If nixpkgs renamed or removed a package, `nami apply` prints a warning, leaves i
 /home/ada/.config/nami/user.nami:3: warning: oldtool isn't in the catalog, so it's left out (did you mean `newtool`?)
 ```
 
-For software that nixpkgs does not have, see [the AUR](aur.md), [language registries](language-tools.md) or [your own package](packages.md). For a `.deb` or another download, see [Apps from other distributions](other-distributions.md).
+For software that nixpkgs does not have, see [the AUR](aur.md), [language registries](language-tools.md), [GitHub, GitLab and Forgejo releases](releases.md) or [your own package](packages.md). For a `.deb` or another download, see [Apps from other distributions](other-distributions.md).
 
 ## Graphics drivers
 

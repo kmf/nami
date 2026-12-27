@@ -51,6 +51,7 @@ mod fixes;
 mod flathub;
 mod gitref;
 mod foreign;
+mod globs;
 mod follow;
 mod desktop;
 mod desktop_ctl;
@@ -88,6 +89,7 @@ mod ops;
 mod query;
 mod same;
 mod recipe;
+mod releases;
 mod replace;
 mod rpm;
 mod schema;
@@ -132,6 +134,7 @@ mod style;
 mod sys;
 mod tell;
 mod up;
+mod uptodate;
 mod wifi;
 mod yaml_text;
 mod zsync;
@@ -562,7 +565,7 @@ fn run(cli: Parsed) -> Result<()> {
     match cli.command {
         Command::Home { command, config } => return home_command(&store, &Profiles::personal(&store)?, command, config),
         Command::Shell { dir, project: p, locked, upgrade, command } => cmd::project::shell(&store, dir, p, locked, upgrade, command)?,
-        Command::Run { project: p, locked, command } => cmd::project::run(&store, p, locked, command)?,
+        Command::Run { project: p, locked, force, command } => cmd::project::run(&store, p, locked, force, command)?,
         Command::Env { project: p, locked, fish } => cmd::project::env(&store, p, locked, fish)?,
         // nami itself was updated first, above.
         Command::OsUpdate { .. } if !nami_os::here() => cmd::update::update_other_distribution(&store, &profiles)?,

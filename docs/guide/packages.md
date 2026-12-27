@@ -193,6 +193,8 @@ package bat-bin {
 
 ## Follow the newest release
 
+For most programs, [`from github import owner/repo`](releases.md) installs the newest release without a package file. Use a package file when a release needs a specific file, program or setup.
+
 `version latest` follows a program's GitHub releases, without a version or hash in the file. `source` names the repo and the file of each release to use. `*` matches any text, such as the version in the file name.
 
 `packages/bat-bin/package.nami`

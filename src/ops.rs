@@ -67,6 +67,9 @@ pub fn resolve(builder: &Builder, index: &Index, base: &Path, attr: &str) -> Res
     if crate::langs::is_lang(attr) {
         return Ok(crate::langs::resolve(builder, index, attr, None, &[])?.0);
     }
+    if crate::releases::is_release(attr) {
+        return crate::releases::resolve(builder, index, attr);
+    }
     if is_remote(attr) {
         return Ok(resolve_remote(builder, builder.store(), attr, None)?.0);
     }

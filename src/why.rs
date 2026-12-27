@@ -65,7 +65,8 @@ fn names_it(entry: &str, what: &str) -> bool {
     if folder {
         return e.trim_end_matches('/').rsplit('/').next() == Some(w);
     }
-    !w.contains(':') && e.split_once(':').is_some_and(|(_, rest)| rest == w)
+    // (And bat for github:sharkdp/bat, by its repository's name.)
+    !w.contains(':') && (e.split_once(':').is_some_and(|(_, rest)| rest == w) || crate::releases::parse(e).is_some_and(|a| a.name() == w || a.repo == w))
 }
 
 /// A line without its comment.

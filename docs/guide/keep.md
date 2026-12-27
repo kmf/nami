@@ -7,9 +7,10 @@ nami.lock records the exact version of everything your file installs. Packages f
 | Source | Pinned to |
 |---|---|
 | nixpkgs | The catalog's release, and each package's store paths |
-| Community packages and `github:` | A commit |
+| Community packages and packages in a GitHub repository (`github:owner/repo#name`) | A commit |
 | The AUR (`aur:`) | A commit; each source and Arch package by its sha256 |
 | PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks (`pypi:`, `npm:`, `crates:`, `go:`, `gem:`, `dotnet:`, `hackage:`, `luarocks:`) | A version; each wheel, tarball, crate, module, gem, package, .cabal revision and rock by its sha256 |
+| GitHub, GitLab and Forgejo releases (`github:`, `gitlab:`, `forgejo:`) | A release, and its file's address and sha256 for each system |
 | `version latest` | A release, and its file's sha256 |
 | Flathub | The commits of the app, its runtime and their extensions |
 | Homebrew casks | A version, and its download's sha256 |

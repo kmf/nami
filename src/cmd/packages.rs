@@ -286,6 +286,22 @@ pub(crate) fn versions(root: &std::path::Path, packages: Vec<String>, json: bool
             }
             continue;
         }
+        if crate::releases::is_release(a) {
+            let list = crate::releases::versions(a)?;
+            if json {
+                all_json.insert(a.clone(), serde_json::json!(list.iter().map(|(v, d, p)| serde_json::json!({ "version": v, "date": d, "prerelease": p })).collect::<Vec<_>>()));
+                continue;
+            }
+            println!("{}{a}", if n > 0 { "\n" } else { "" });
+            let shown = if all { list.len() } else { 20 };
+            for (v, d, p) in list.iter().take(shown) {
+                println!("  {v}  {}{}", style::out().dim(d), if *p { "  prerelease" } else { "" });
+            }
+            if list.len() > shown {
+                println!("{}", style::out().dim(&format!("  and {} more: --all", list.len() - shown)));
+            }
+            continue;
+        }
         let base = index::split_version(a).0;
         let list = index.versions(base)?;
         // Versions kept under their own names: `nodejs: 20` finds nodejs_20's.
@@ -341,6 +357,21 @@ pub(crate) fn info(root: &std::path::Path, packages: Vec<String>, json: bool, sc
                         items.push(i);
                     } else {
                         print!("{}", crate::langs::shown(&i, style::out()));
+                    }
+                }
+                Err(e) => eprintln!("{e:#}"),
+            }
+            continue;
+        }
+        // A repository's release: which file of it, and what it's verified by.
+        if crate::releases::is_release(a) {
+            match crate::releases::info(a, style::out()) {
+                Ok((mut i, text)) => {
+                    i.installed = installed.iter().any(|e| e.attr == *a);
+                    if json {
+                        items.push(i);
+                    } else {
+                        print!("{text}");
                     }
                 }
                 Err(e) => eprintln!("{e:#}"),
@@ -515,11 +546,24 @@ pub(crate) fn search(root: &std::path::Path, term: String, all: bool, category: 
     if category.is_none() && (lang_asked || (!json && source.is_none())) {
         crate::langs::add_to_search(&store, &mut items, &term, source.as_deref().filter(|_| lang_asked), &listed_in_files(&profiles), lang_asked);
     }
+    // Repositories with releases: only when asked for.
+    if let (None, Some(f)) = (&category, source.as_deref().and_then(crate::releases::Forge::by_source)) {
+        match crate::releases::search(f, &term, 30) {
+            Ok(mut found) => {
+                let listed = listed_in_files(&profiles);
+                found.iter_mut().for_each(|i| i.installed = listed.iter().any(|l| crate::releases::parse(l).is_some_and(|a| a.plain() == i.attr)));
+                items.extend(found);
+            }
+            Err(e) => eprintln!("{}: {e:#}", f.called()),
+        }
+    }
     crate::effects::add_to(&mut items);
     if let Some(src) = source.as_deref() {
         items.retain(|i| match src {
             "nixpkgs" => matches!(show::source_tag(i), "nixpkgs" | "nami"),
             "homebrew" => matches!(i.source.as_deref(), Some(casks::SOURCE | crate::formulae::SOURCE)),
+            // (A community package's tag is github too.)
+            other if crate::releases::Forge::by_source(other).is_some() => i.source.as_deref() == Some(other),
             other => i.source.as_deref() == Some(other) || show::source_tag(i) == other,
         });
     }
@@ -591,6 +635,11 @@ pub(crate) fn install(store: &Store, profiles: &Profiles, packages: Vec<String>)
     // As written into the file (`nixpkgs:ripgrep` stays so), and as nami goes on with it.
     let written = packages;
     let packages: Vec<String> = written.iter().map(|p| index::strip_nixpkgs(p).to_string()).collect();
+    for p in packages.iter().filter(|p| crate::releases::is_release(p)) {
+        if let Some((message, hint)) = crate::releases::problem(p) {
+            return Err(errors::coded_hint(errors::Code::InvalidFile, format!("{message}; nothing was changed"), hint));
+        }
+    }
     let managed = match profiles.managed_config()? {
         None if profiles.is_system() && profile::is_root() => Some(ensure_system_config(&profiles)?),
         None if !profiles.is_system() => Some(ensure_user_config(&profiles)?),
@@ -770,6 +819,10 @@ pub(crate) fn upgrade(store: &Store, profiles: &Profiles, dry_run: bool, json: b
     // AUR packages with another version there: their upgrade shows it and asks.
     if dry_run && !only_flathub {
         ups.extend(crate::aur::updates(store, &profiles.current_packages()?).into_iter().map(|(attr, from, to)| query::Update { attr, from, to }));
+    }
+    // Programs from repositories' releases with a newer one.
+    if dry_run && !only_flathub {
+        ups.extend(crate::releases::updates(&profiles.current_packages()?).into_iter().map(|(attr, from, to)| query::Update { attr, from, to }));
     }
     if json && dry_run {
         println!("{}", serde_json::to_string(&ups)?);

@@ -164,7 +164,72 @@ nami run test --release     # extra arguments go to test alone
 nami run -- cargo fmt        # any command, with the project's tools
 ```
 
-If a task fails, the tasks after it do not run, and `nami run` exits with its exit code. This makes it usable in CI and git hooks.
+If a task fails, the tasks after it do not run, and `nami run` exits with its exit code. This makes it usable in CI and git hooks. A task runs in the folder `nami run` is called from. `$NAMI_PROJECT` is the project's folder.
+
+## Skip a task that is up to date
+
+`inputs` lists the files a task reads, `outputs` the files it makes. A task with `inputs` runs only when something changed.
+
+`project.nami`
+
+```hcl
+from nixpkgs import {
+  cargo
+  rustc
+}
+
+project shop {
+  packages {
+    cargo
+    rustc
+  }
+  tasks {
+    build {
+      run "cargo build --release"
+      inputs {
+        src/**
+        Cargo.toml
+        Cargo.lock
+      }
+      outputs {
+        target/release/shop
+      }
+    }
+  }
+}
+```
+
+```sh
+nami run build           # builds
+nami run build           # nami: build: up to date
+nami run --force build   # runs it, and the tasks it depends on, anyway
+```
+
+A task is up to date when every output exists and all of these equal its last successful run's:
+
+- the content of the files in `inputs`, their names and whether they are executable
+- the command and its extra arguments
+- the folder `nami run` is called from
+- the project's `environment`, and the shell's value of each variable the command names
+- the project's tools, as pinned in `nami.lock`
+- the results of the tasks it depends on
+
+A failed run is not recorded. A task without `inputs` always runs. A task that depends on it also always runs, unless the dependency lists `outputs`: then their content is its result. `nami check` prints a warning for such a task.
+
+| Pattern | Matches |
+|---|---|
+| `Cargo.lock` | A file. |
+| `src`, `src/**` | Every file in a folder and its subfolders. |
+| `*.toml`, `src/**/*.rs` | `*` matches within a name, `**` any number of folders. |
+| `"src/*.{ts,tsx}"` | Either ending. A pattern with `{ }` or `[ ]` needs quotes. |
+
+- **Paths** are relative to the project's folder. A path outside it is an error.
+- **Ignored files.** A file listed in `.gitignore` or `.git/info/exclude` is left out, unless the pattern names the file or its folder: `**` leaves out an ignored `dist/`, `dist/**` includes it. The task's own outputs are left out too.
+- **No match.** If a pattern in `inputs` matches no file, nami prints it. If none of them matches a file, the task runs.
+- **Links.** A symbolic link counts as its target's path, and the content of that file if it is in the project. nami does not follow links to folders, unless the pattern names the link.
+- **Undeclared files.** nami does not detect files a task reads but does not list.
+
+The records are in `~/.cache/nami/tasks`. nami reads a file's content again only when its size, times or inode changed. nami does not keep copies of outputs: after switching to another branch and back, the task runs again.
 
 ## Compilers and libraries
 
@@ -326,7 +391,7 @@ nami install github:acme/tools#greet
   }
 ```
 
-Any nami file can list the package in this form. A repository with a `flake.nix` and no package file also works: an administrator can install its package for all users with `nami install github:numtide/treefmt`.
+Any nami file can list the package in this form. A repository with a `flake.nix` and no package file also works: an administrator can install its package for all users with `nami install github:numtide/treefmt#default`. `github:owner/repo` without a name is the repository's [releases](releases.md).
 
 ## Shared sets
 

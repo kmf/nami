@@ -54,7 +54,7 @@ const REFUSED: &[(&str, &str)] = &[
 
 const PROJECT: &[(&str, &str)] = &[
     ("develop", "A full build environment, like `nix develop`: a compiler, make, pkg-config, and the packages' headers and libraries. Unset: on when the project lists a compiler, a build tool or a library."),
-    ("tasks", "Named commands: `nami run test` runs `tasks.test` with the project's tools. A task is a command, or `run`, `description` and `depends` in its own `{ }`: `depends` are tasks run first, each once; `description` is what `nami project tasks` shows."),
+    ("tasks", "Named commands: `nami run test` runs `tasks.test` with the project's tools. A task is a command, or `run`, `description`, `depends`, `inputs` and `outputs` in its own `{ }`: `depends` are tasks run first, each once; `description` is what `nami project tasks` shows. `inputs` are the files the command reads and `outputs` the files it makes, as paths or globs from the project's folder (`src/**`). A task with `inputs` runs only when their content, the command, its arguments, the project's environment or tools, or a dependency changed since its last successful run, or an output is missing; `nami run --force` runs it anyway. A task without `inputs` always runs."),
     ("bundle", "How `nami bundle .` makes the project (Rust, Go, C or C++, Python, Node.js, Electron, Zig, Flutter, .NET) one file that runs on any Linux distribution, where its own files don't say: `name`, `version`, `program` (which of its programs runs), `icon` (.png or .svg), `desktop` (its .desktop file), or a build of its own: `build` (a command, run with the project's tools; install into $DESTDIR$PREFIX) and `output` (instead, the program or folder it makes). `developer` is your name, shown with the key that signs its updates; `sandbox` runs it in bubblewrap where the computer has it, with only what you list: `network true`, `files` (documents, downloads...) and `devices` (gpu, audio...)."),
     ("provides", "Tools this project shares, a name and its package file in the repo: anyone installs one with `nami install github:owner/repo#name`."),
 ];
@@ -266,6 +266,8 @@ fn value_type(kind: &str, k: &str) -> Map<String, Value> {
                 "run": { "type": "string", "description": "Its command." },
                 "description": { "type": "string", "description": "What it does, in a few words: nami project tasks shows it." },
                 "depends": { "type": "array", "items": { "type": "string" }, "description": "Tasks run first, each once, in this order." },
+                "inputs": { "type": "array", "items": { "type": "string" }, "description": "The files it reads, as paths or globs from the project's folder (src/**): the task runs only when something changed." },
+                "outputs": { "type": "array", "items": { "type": "string" }, "description": "The files it makes, as paths or globs: the task runs when one is missing." },
             }, "additionalProperties": false },
         ] } }),
         (_, "files" | "namios" | "settings" | "replace" | "aliases" | "login" | "groups" | "provides" | "build-env" | "bundle") => json!({ "type": "object" }),
@@ -535,7 +537,7 @@ mod tests {
         let p = schema("project").unwrap();
         assert!(p["properties"]["unfree"].get("deprecationMessage").is_none());
         let task = &p["properties"]["tasks"]["additionalProperties"]["anyOf"][1]["properties"];
-        assert!(task["depends"].is_object() && task["run"].is_object());
+        assert!(task["depends"].is_object() && task["inputs"].is_object() && task["outputs"].is_object() && task["run"].is_object());
         assert!(schema("service").unwrap()["properties"]["format"].is_object());
     }
 

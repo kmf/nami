@@ -14,7 +14,7 @@ pub const OPTIONS: &[Option_] = &[
     Option_ {
         key: "packages",
         kind: "names, one to a line: a name, a name and a version, or a name with its own setup in { }",
-        summary: "What to install, a name to a line, each imported at the top of the file. `from nixpkgs import firefox` is the catalog's (`nami search` finds names); a name alone is the newest. `firefox 150` is the newest 150.x, `python3 3.12.4` exactly that (`nami versions <name>` lists them). A package's own setup goes in `{ }` after its name: its files (`~/.gitconfig` in user.nami, `/etc/...` in system.nami), its desktop settings by schema (`org.gnome.TextEditor`), `login-shell true` (zsh, fish), `version`, and for a Python its packages (`with`). On namiOS, a program that needs the computer set up (`docker`, `steam`, `tailscale`) comes with that in system.nami; `exclude setup` in its `{ }` leaves it out (`nami info docker` lists it). What's no one package's goes in the file's own `files`, `settings`, `environment`...; services are in `services`. The sources to import from: `nixpkgs`; `nami` for what only nami has, such as a set of packages and settings (`namios-base`, `printing`); `flathub`, apps installed with Flatpak for you alone (user.nami); `aur`, built here; `pypi`, `npm`, `crates`, `go`, `gem`, `dotnet`, `hackage` and `luarocks`, a registry's command-line tools, built here; `github.com/owner/repo`, community packages; a folder (`./packages`). On a Mac, `cask` is an app from Homebrew's casks, put in Applications, in nami Apps; `formula` a command-line tool from Homebrew's formulae; `appstore` an App Store app, by its name in lowercase with hyphens (`final-cut-pro`) or its id (user.nami). Linux leaves these three out. `as` gives one another name: `from flathub import org.gimp.GIMP as gimp`. `bundle:github:<owner>/<repo>` (or `bundle:https://<folder>`), written as it is, is an app made with `nami bundle`, with the `key` its updates are signed with. An entry ending in .nami is a setup of your own: a file next to this one (`./work.nami`), or one in a git repo (`github:owner/repo/gaming.nami`, `@ref` for a branch or tag; `git+https://host/repo.git@v2#gaming.nami`), pinned in nami.lock the first time (`nami layers --update` moves it). What a setup says goes underneath this file: sets joined, settings merged, and where both say something, this file wins. A file builds on one setup at most. `nami show --flat` prints it all, each line with the file it came from.",
+        summary: "What to install, a name to a line, each imported at the top of the file. `from nixpkgs import firefox` is the catalog's (`nami search` finds names); a name alone is the newest. `firefox 150` is the newest 150.x, `python3 3.12.4` exactly that (`nami versions <name>` lists them). A package's own setup goes in `{ }` after its name: its files (`~/.gitconfig` in user.nami, `/etc/...` in system.nami), its desktop settings by schema (`org.gnome.TextEditor`), `login-shell true` (zsh, fish), `version`, and for a Python its packages (`with`). On namiOS, a program that needs the computer set up (`docker`, `steam`, `tailscale`) comes with that in system.nami; `exclude setup` in its `{ }` leaves it out (`nami info docker` lists it). What's no one package's goes in the file's own `files`, `settings`, `environment`...; services are in `services`. The sources to import from: `nixpkgs`; `nami` for what only nami has, such as a set of packages and settings (`namios-base`, `printing`); `flathub`, apps installed with Flatpak for you alone (user.nami); `aur`, built here; `pypi`, `npm`, `crates`, `go`, `gem`, `dotnet`, `hackage` and `luarocks`, a registry's command-line tools, built here; `github` (`from github import sharkdp/bat`), `gitlab` and `forgejo` (`codeberg.org/owner/repo`), prebuilt programs from a repository's releases; `github.com/owner/repo`, community packages; a folder (`./packages`). On a Mac, `cask` is an app from Homebrew's casks, put in Applications, in nami Apps; `formula` a command-line tool from Homebrew's formulae; `appstore` an App Store app, by its name in lowercase with hyphens (`final-cut-pro`) or its id (user.nami). Linux leaves these three out. `as` gives one another name: `from flathub import org.gimp.GIMP as gimp`. `bundle:github:<owner>/<repo>` (or `bundle:https://<folder>`), written as it is, is an app made with `nami bundle`, with the `key` its updates are signed with. An entry ending in .nami is a setup of your own: a file next to this one (`./work.nami`), or one in a git repo (`github:owner/repo/gaming.nami`, `@ref` for a branch or tag; `git+https://host/repo.git@v2#gaming.nami`), pinned in nami.lock the first time (`nami layers --update` moves it). What a setup says goes underneath this file: sets joined, settings merged, and where both say something, this file wins. A file builds on one setup at most. `nami show --flat` prints it all, each line with the file it came from.",
         example: r#"from nixpkgs import {
 	python3
 	openssh
@@ -617,6 +617,40 @@ project shop {
 	packages {
 		github:acme/dev/node-service.nami
 		nodejs 22
+	}
+}"#,
+    },
+    Option_ {
+        key: "tasks (project)",
+        kind: "name \"command\", or name { run, description, depends, inputs, outputs }",
+        summary: "In a project's project.nami: its commands, run by name with the project's tools: `nami run build`. `depends` are the tasks that run first, each once. `inputs` are the files the command reads and `outputs` those it makes: paths from the project's folder, or globs (`src/**`, `*.toml`, `\"src/*.{ts,tsx}\"`). A task with `inputs` is up to date, and isn't run, when its outputs exist and nothing changed since its last successful run: the inputs' content, the command and its arguments, the project's environment and tools, and what its dependencies made. `nami run --force build` runs it anyway. A task without `inputs` always runs, and so does one that depends on it, unless that one lists its `outputs`. Files that git ignores are left out where a glob covers them; a pattern that names one, or its folder, includes it.",
+        example: r#"from nixpkgs import {
+	cargo
+	rustc
+}
+
+project shop {
+	packages {
+		cargo
+		rustc
+	}
+	tasks {
+		build {
+			run "cargo build --release"
+			inputs {
+				src/**
+				Cargo.lock
+			}
+			outputs {
+				target/release/shop
+			}
+		}
+		test {
+			run "cargo test"
+			depends {
+				build
+			}
+		}
 	}
 }"#,
     },

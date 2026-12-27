@@ -43,7 +43,7 @@ user ada {
 Packages, dotfiles, environment and services are declared in `user.nami`, written in the [nami language](docs/guide/language.md). `nami apply` resolves the file against the package sources, installs into an isolated store and switches to the new generation atomically. Any generation can be restored.
 
 - **Platforms:** Ubuntu, Fedora, Debian, Mint, Arch and other distributions, alongside apt or dnf. macOS 14 and later.
-- **Sources:** nixpkgs (150,000 packages, with version constraints), Flathub, the AUR, PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks, GitHub releases and local files. On macOS, also Homebrew casks and formulae, and the App Store.
+- **Sources:** nixpkgs (150,000 packages, with version constraints), Flathub, the AUR, PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks, GitHub, GitLab and Forgejo releases, and local files. On macOS, also Homebrew casks and formulae, and the App Store.
 - **Reproducibility:** `nami.lock` pins every package to an exact build.
 - **Verification:** downloads are checked against a signature or checksum.
 

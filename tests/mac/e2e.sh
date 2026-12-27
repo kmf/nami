@@ -273,6 +273,31 @@ nami remove crates:ripgrep gem:lolcat dotnet:csharpier hackage:hello luarocks:lu
 hash -r
 for p in rg lolcat csharpier hello luacheck; do gone "$p" "removed"; done
 
+# Programs from repositories' releases, ready-built for this Mac: a .tar.gz, a .zip, a program
+# alone, one with two programs, GitLab's and Codeberg's. Nothing's compiled.
+releases="github:sharkdp/bat github:cli/cli github:jqlang/jq github:FiloSottile/age gitlab:gitlab-org/cli forgejo:codeberg.org/mergiraf/mergiraf"
+step "nami install $releases (their releases)"
+# shellcheck disable=SC2086 # words
+nami install $releases 2>&1 | tee "$work/releases.log"
+hash -r
+for p in bat gh age age-keygen glab mergiraf; do ours "$p"; done
+bat --version && gh --version && age --version && glab --version && mergiraf --version || fail "a release's program doesn't run"
+"$(readlink -f "$HOME/.local/state/nami/profile/bin/jq")" --version || fail "jq's release doesn't run"
+[ "$(uname -m)" = arm64 ] && for p in bat gh age glab mergiraf; do
+  codesign --verify "$(readlink -f "$(command -v "$p")")" || fail "$p isn't signed"
+done
+! xattr "$(readlink -f "$(command -v bat)")" | grep -q com.apple.quarantine || fail "bat is marked as downloaded"
+python3 -I - "$HOME/.config/nami/nami.lock" <<'PY' || fail "nami.lock doesn't have bat's release for four kinds of computer"
+import json, sys
+bat = json.load(open(sys.argv[1]))["releases"]["github:sharkdp/bat"]
+assert sorted(bat["files"]) == ["aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux"], bat
+assert all(f["by"] == "github" and len(f["sha256"]) == 64 for f in bat["files"].values()), bat
+PY
+# shellcheck disable=SC2086
+nami remove $releases
+hash -r
+for p in bat gh age glab mergiraf; do gone "$p" "removed"; done
+
 # Compiled on this Mac, in its build sandbox, with nixpkgs' clang and SDK (tests/mac/packages/greet:
 # a library and a program that links it, a hard link, tests with ps, /tmp, a Unix socket and a
 # server on 127.0.0.1).

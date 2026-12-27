@@ -475,7 +475,7 @@ impl Editor<'_> {
             let source = from.trim_start_matches(['.', '/']).rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("other").to_string();
             let Some(here) = [short.clone(), format!("{short}-{source}"), there.clone()].into_iter().find(|h| bare(h) && !taken.contains(h)) else { continue };
             taken.insert(here.clone());
-            let line = if here == there { there } else { format!("{there} as {here}") };
+            let line = if here == own_name(&from, &there) { there } else { format!("{there} as {here}") };
             match new.iter_mut().find(|(f, _)| *f == from) {
                 Some((_, l)) => l.push(line),
                 None => new.push((from, vec![line])),
@@ -736,7 +736,7 @@ fn matched<'a>(had: &[Value], want: &'a [Value]) -> (Vec<Option<&'a Value>>, Vec
 
 /// Whether `s` can be written without quotes.
 pub fn bare(s: &str) -> bool {
-    s.chars().next().is_some_and(|c| c.is_alphanumeric() || "_~./@+".contains(c)) && !s.starts_with("//") && !s.contains(|c: char| c.is_whitespace() || c.is_control() || "{}[]\"`".contains(c)) && !["true", "false", "none", "secret", "gvariant"].contains(&s)
+    s.chars().next().is_some_and(|c| c.is_alphanumeric() || "_~./@+*".contains(c)) && !s.starts_with("//") && !s.contains(|c: char| c.is_whitespace() || c.is_control() || "{}[]\"`".contains(c)) && !["true", "false", "none", "secret", "gvariant"].contains(&s)
 }
 
 pub fn name(s: &str) -> String {

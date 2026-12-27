@@ -83,9 +83,10 @@ user ada {
 | `cask`, `formula` | Homebrew apps and tools. |
 | `appstore` | Mac App Store apps. |
 | `pypi`, `npm`, `crates`, `go`, `gem`, `dotnet`, `hackage`, `luarocks` | Language registries ([more](language-tools.md)). |
+| `github`, `gitlab`, `forgejo` | Prebuilt programs from a repository's releases ([more](releases.md)): `from github import sharkdp/bat`. The name is the repository's. |
 | `nami` | nami's own packages, such as `namios` and `printing`. |
 | `./packages` | A local folder. |
-| `github.com/ada/nami-packages` | A GitHub repository. |
+| `github.com/ada/nami-packages` | The nami packages in a GitHub repository. |
 
 ## Versions
 
@@ -195,7 +196,7 @@ A file contains one block, or any number of [tests](#tests).
 
 | Keyword | Definition |
 |---|---|
-| `tasks` | Named commands: `test "cargo test"`. Block form: `run`, `description` and `depends`. |
+| `tasks` | Named commands: `test "cargo test"`. Block form: `run`, `description`, `depends`, `inputs` and `outputs`. |
 | `develop` | Adds a compiler and library headers. Detected from the packages by default. |
 | `bundle` | `nami bundle` settings that the project's files don't define. |
 
@@ -249,6 +250,9 @@ import    = "from" source "import" ( name [ "as" name ]
           | "{" { name [ "as" name ] newline } "}" ) newline ;
 source    = "nixpkgs" | "nami" | "flathub" | "aur" | "cask" | "formula" | "appstore"
           | "pypi" | "npm" | "crates" | "go" | "gem" | "dotnet" | "hackage" | "luarocks"
+          | "github"                      (* its names: owner/repo *)
+          | "gitlab"                      (* group/project *)
+          | "forgejo"                     (* server/owner/repo *)
           | folder                        (* ./desktops, .. *)
           | "github.com/" owner "/" repo ;
 

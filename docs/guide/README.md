@@ -25,6 +25,7 @@ Documentation for nami on Linux and macOS. The same pages are at
 - [Apps from other distributions](other-distributions.md)
 - [Packages from the AUR](aur.md)
 - [Tools from PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage and LuaRocks](language-tools.md)
+- [Programs from GitHub, GitLab and Forgejo releases](releases.md)
 - [Custom packages](packages.md)
 - [Ship your app](ship-your-app.md)
 - [Share builds](share-builds.md)

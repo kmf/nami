@@ -105,7 +105,7 @@ Values of `allow`:
 | `setuid` | Adding a program that runs as root for any user who starts it. |
 | `login` | Changing login (PAM) rules. |
 
-Values of `sources`: `nixpkgs`, `flathub`, `cask`, `formula`, `appstore`, `aur`, `github` (community packages), `folder` (a local package folder), `bundle`, and each registry (`pypi`, `npm`, `crates` and the others).
+Values of `sources`: `nixpkgs`, `flathub`, `cask`, `formula`, `appstore`, `aur`, `github` (releases, and packages in a GitHub repository, including community packages), `gitlab`, `forgejo`, `folder` (a local package folder), `bundle`, and each registry (`pypi`, `npm`, `crates` and the others).
 
 | File | Owner | Applies to |
 |---|---|---|

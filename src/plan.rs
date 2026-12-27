@@ -22,7 +22,7 @@ pub struct Package {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
-    /// nixpkgs, community, github, recipe, aur, a language's registry, flathub, cask, formula, appstore, bundle.
+    /// nixpkgs, community, github, gitlab, forgejo, recipe, aur, a language's registry, flathub, cask, formula, appstore, bundle.
     pub source: String,
     /// The file that lists it, when nami knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,6 +156,8 @@ pub fn source_of(entry: &str) -> String {
         "bundle"
     } else if crate::community::is_recipe_address(entry) {
         "community"
+    } else if let Some(f) = entry.split_once(':').and_then(|(s, _)| crate::releases::Forge::by_source(s)).filter(|_| crate::releases::is_release(entry)) {
+        f.source()
     } else if crate::ops::is_remote(entry) {
         "github"
     } else if crate::build::Builder::is_recipe(entry) {
@@ -438,6 +440,7 @@ mod tests {
         assert_eq!(source_of("github:ada/pkgs/packages/bat"), "community");
         assert_eq!(source_of("./packages/site"), "recipe");
         assert_eq!(source_of("aur:yay"), "aur");
+        assert_eq!((source_of("github:sharkdp/bat@0.27"), source_of("gitlab:gitlab-org/cli"), source_of("forgejo:codeberg.org/a/b")), ("github".into(), "gitlab".into(), "forgejo".into()));
     }
 
     #[test]

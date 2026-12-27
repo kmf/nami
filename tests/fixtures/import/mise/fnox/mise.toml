@@ -1,0 +1,126 @@
+min_version = "2026.9.7"
+
+[env]
+_.path = ["target/debug", "test/bats/bin"]
+# bats --jobs runs tests through rush instead of GNU parallel
+BATS_PARALLEL_BINARY_NAME = "rush"
+
+[tools]
+mr-boxington = { version = "latest", minimum_release_age = "0s" }
+usage = { version = "latest", minimum_release_age = "0s" }
+tak = { version = "latest", minimum_release_age = "0s" }
+aube = { version = "latest", minimum_release_age = "0s" }
+age = "latest"
+cargo-deny = { version = "latest", lazy = true }
+cargo-msrv = "latest"
+communique = { version = "latest", minimum_release_age = "0s" }
+git-cliff = "latest"
+hk = { version = "latest", minimum_release_age = "0s" }
+arbitre = { version = "latest", minimum_release_age = "0s" }
+pkl = "latest"
+oxfmt = "latest"
+shellcheck = "latest"
+shfmt = "latest"
+1password = "latest"
+# Select Bitwarden CLI tags and bw-bit archives explicitly.
+"github:bitwarden/clients" = { version = "latest", version_prefix = "cli-v", matching = "bw-bit-" }
+bitwarden-secrets-manager = "latest"
+vault = "latest"
+infisical = "latest"
+node = "26"
+rush = "latest"
+
+[wrappers.cargo]
+command = "mbx"
+env = { MBX_CARGO_SHIM_MODE = "1" }
+
+[tasks.test]
+description = "Run both cargo and bats tests"
+depends = ["test:cargo", "test:bats"]
+
+[tasks."test:cargo"]
+description = "Run cargo tests only"
+run = "cargo test"
+
+[tasks."test:bats"]
+description = "Run bats tests only"
+run = '''
+filter_tags=""
+if [ -n "$BATS_FILTER_TAGS" ]; then
+  filter_tags="--filter-tags $BATS_FILTER_TAGS"
+fi
+if [ -n "$TRANCHE" ] && [ -n "$TRANCHE_COUNT" ]; then
+  tests=$(ls -1 test/*.bats | sort | awk -v t=$TRANCHE -v n=$TRANCHE_COUNT 'NR % n == t')
+  fnox exec -- bats --jobs 16 $filter_tags $tests
+else
+  fnox exec -- bats --jobs 16 $filter_tags {{arg(name='test', var=true, default='test')}}
+fi
+'''
+
+[tasks."test:bats:fork"]
+description = "Run bats tests simulating forked PR (no age key access)"
+env = { FNOX_AGE_KEY = "/tmp/nonexistent-age-key.txt" }
+run = "fnox exec -- bats --jobs 16 {{arg(name='test', var=true, default='test')}}"
+
+[tasks.cargo-test]
+description = "Run cargo tests only"
+run = "cargo test"
+
+[tasks.lint]
+run = "hk check --all --slow"
+
+[tasks.lint-fix]
+run = "hk fix --all --slow"
+
+[tasks.build]
+description = "Build the project"
+run = "cargo build"
+
+[tasks.ci]
+description = "Run full CI check (build, test, lint)"
+depends = ["build", "test", "lint"]
+
+[tasks.render]
+description = "Render documentation from usage"
+depends = ["render:*"]
+
+[tasks."render:schema"]
+description = "Generate JSON Schema for fnox configuration"
+depends = ["build"]
+run = [
+  "fnox schema > docs/public/schema.json",
+  "oxfmt --write docs/public/schema.json",
+]
+
+[tasks."render:usage"]
+description = "Generate CLI documentation from usage"
+depends = ["build"]
+run = [
+  "fnox usage > fnox.usage.kdl",
+  "rm -rf docs/cli && mkdir -p docs/cli",
+  "usage g markdown -mf fnox.usage.kdl --out-dir docs/cli --url-prefix /cli --html-encode",
+  "usage g json -f fnox.usage.kdl > docs/cli/commands.json",
+  "node docs/.vitepress/cli-pages.mjs",
+  "oxfmt --write docs/cli",
+]
+
+# Instruction-counted benchmarks (see tak.toml and scripts/perf.sh). Needs valgrind for the counts;
+# without it tak reports wall clock only and says so, so this still works on
+# macOS where there is no usable cachegrind.
+[tasks."perf:build"]
+run = "cargo build --release"
+
+[tasks.perf]
+dir = "{{config_root}}"
+env = { TOKIO_WORKER_THREADS = "1" }
+depends = ["perf:build"]
+run = "scripts/perf.sh"
+
+# Same measurement, appended to refs/notes/tak for this commit. Run by the
+# `perf` workflow on every push to main; the notes are the history. Safe to run
+# locally — nothing leaves the machine until `tak push`.
+[tasks."perf:record"]
+dir = "{{config_root}}"
+env = { TOKIO_WORKER_THREADS = "1" }
+depends = ["perf:build"]
+run = "scripts/perf.sh --record"

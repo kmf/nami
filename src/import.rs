@@ -33,6 +33,7 @@ mod generated;
 mod hive;
 mod hm;
 mod inputs;
+mod mise;
 pub mod moving;
 mod nixos;
 pub mod nixtool;
@@ -56,13 +57,15 @@ pub enum Kind {
     HomeManager,
     Nixos,
     Darwin,
+    /// mise.toml, .tool-versions, or a file that only says a language's version.
+    Mise,
 }
 
 impl Kind {
     /// The flake output with configurations of this kind.
     fn configurations(self) -> &'static str {
         match self {
-            Kind::Flake => "devShells",
+            Kind::Flake | Kind::Mise => "devShells",
             Kind::HomeManager => "homeConfigurations",
             Kind::Nixos => "nixosConfigurations",
             Kind::Darwin => "darwinConfigurations",
@@ -75,6 +78,7 @@ impl Kind {
             Kind::HomeManager => "a home-manager configuration",
             Kind::Nixos => "a NixOS configuration",
             Kind::Darwin => "a nix-darwin configuration",
+            Kind::Mise => "a project's tool versions",
         }
     }
 }
@@ -158,7 +162,8 @@ pub struct Found {
     /// Programs' own settings files, written into home/ next to the nami file and linked
     /// from there: package -> its files.
     pub program_files: BTreeMap<String, Vec<ProgramFile>>,
-    pub tasks: BTreeMap<String, String>,
+    /// Each a command, or its settings (crate::project::Task).
+    pub tasks: BTreeMap<String, Value>,
     pub develop: bool,
     /// NixOS's are the computer's; after `retarget`, the target file's.
     pub services: BTreeMap<String, Value>,
@@ -303,6 +308,8 @@ pub(crate) fn features(found: &mut Found, packages: bool) {
 }
 
 pub struct Catalog<'a> {
+    /// Where it was read from, for the versions a package had.
+    index: Option<&'a Index>,
     names: HashSet<&'a str>,
     python: Vec<&'a str>,
     paths: HashMap<&'a str, &'a str>,
@@ -332,11 +339,12 @@ impl<'a> Catalog<'a> {
         }
         let mut python: Vec<&str> = sets.keys().copied().collect();
         python.sort_by_key(|s| std::cmp::Reverse((sets[s], *s)));
-        Catalog { names, python, paths: HashMap::new(), pnames: HashMap::new(), unversioned: HashSet::new() }
+        Catalog { index: None, names, python, paths: HashMap::new(), pnames: HashMap::new(), unversioned: HashSet::new() }
     }
 
     pub fn from_index(index: &'a Index) -> Self {
         let mut c = Catalog::new(index.iter().map(|(a, _)| a));
+        c.index = Some(index);
         for (attr, pkg) in index.iter() {
             c.pnames.insert(attr, pname(&pkg.name));
             if pname(&pkg.name) == pkg.name {
@@ -356,6 +364,13 @@ impl<'a> Catalog<'a> {
 
     pub fn has(&self, attr: &str) -> bool {
         self.names.contains(attr)
+    }
+
+    /// The package whose home is the repository `owner/repo` on GitHub or GitLab.
+    fn of_repository(&self, repo: &str) -> Option<&'a str> {
+        let home = |h: &str| h.split_once("//").map(|(_, h)| h).and_then(|h| h.split_once('/')).filter(|(host, _)| ["github.com", "gitlab.com"].contains(host)).map(|(_, p)| p.trim_end_matches('/').to_lowercase());
+        let repo = repo.to_lowercase();
+        self.index?.iter().filter(|(a, p)| !a.contains('.') && p.homepage.as_deref().and_then(home).is_some_and(|h| h == repo)).map(|(a, _)| a).min_by_key(|a| (a.len(), *a))
     }
 
     /// The attribute whose package is called `pn` (`code` -> `vscode`), the
@@ -392,12 +407,19 @@ impl<'a> Catalog<'a> {
 pub fn detect(path: &Path, to: Option<Tier>) -> Result<(Kind, PathBuf)> {
     let file = if path.is_dir() {
         let names = ["flake.nix", "shell.nix", "home.nix", "configuration.nix", "default.nix"];
-        names.iter().map(|n| path.join(n)).find(|f| f.is_file()).with_context(|| format!("no flake.nix, shell.nix, home.nix or configuration.nix in {}", path.display()))?
+        match names.iter().map(|n| path.join(n)).find(|f| f.is_file()) {
+            Some(f) => f,
+            // (A dotfiles repo has its person's: its files go into home/, as they are.)
+            None => return mise::detect(path).filter(|_| to == Some(Tier::Project) || !mise::among_dotfiles(path)).map(|f| (Kind::Mise, f)).with_context(|| format!("no flake.nix, shell.nix, home.nix or configuration.nix, and no mise.toml or .tool-versions, in {}", path.display())),
+        }
     } else if path.is_file() {
         path.to_path_buf()
     } else {
         bail!("{} doesn't exist", path.display());
     };
+    if mise::detect(&file).is_some() {
+        return Ok((Kind::Mise, file));
+    }
     let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let kind = match name {
         "flake.nix" | "shell.nix" => Kind::Flake,
@@ -548,6 +570,8 @@ impl Reader {
                         return Ok(Kind::Flake);
                     }
                 }
+                // (Never a flake's.)
+                Kind::Mise => {}
                 Kind::HomeManager | Kind::Nixos | Kind::Darwin => {
                     let key = kind.configurations();
                     let Some(Val::Attrs(configs)) = out.get(key).map(|t| self.force(t)) else { continue };
@@ -706,7 +730,7 @@ impl Reader {
             }
             Val::Script { name, text, exact, inputs } => {
                 if tasks && exact {
-                    self.found.tasks.entry(name).or_insert_with(|| text.trim_end().to_string());
+                    self.found.tasks.entry(name).or_insert_with(|| text.trim_end().into());
                     for t in inputs {
                         let v = self.force(&t);
                         self.package(v, origin, tasks);
@@ -2596,7 +2620,7 @@ fn only_what_is_used(found: &mut Found) {
     let mut add = |v: &Value| text += &serde_yaml::to_string(v).unwrap_or_default();
     found.files.values().chain(found.etc_files.values()).chain(found.services.values()).for_each(&mut add);
     found.settings.values().flat_map(BTreeMap::values).chain(found.package_settings.values().flat_map(BTreeMap::values)).for_each(&mut add);
-    for t in found.env.values().chain(found.aliases.values()).chain(found.shell.values()).chain(found.tasks.values()) {
+    for t in found.env.values().chain(found.aliases.values()).chain(found.shell.values()).chain(found.tasks.values().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>().iter()) {
         text += t;
         text.push('\n');
     }
@@ -2794,6 +2818,14 @@ fn program_files(found: &mut Found, home_dir: &Path) {
     }
 }
 
+/// An entry without its version: `nodejs@22`, `npm:prettier@3`.
+fn plain_name(entry: &str) -> &str {
+    match crate::index::split_version(entry) {
+        (n, None) if n.contains(':') => crate::lang::versioned(n).map_or(n, |(n, _)| n),
+        (n, _) => n,
+    }
+}
+
 fn path(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
@@ -2809,7 +2841,8 @@ pub fn merge(text: &str, found: &Found, tier: Tier, source_name: &str) -> Result
     let existing: Value = crate::lang::read(&text).unwrap_or(Value::Null);
     let (mut added, mut kept) = (Vec::new(), Vec::new());
     let mut ops: Vec<Op> = Vec::new();
-    let listed: Vec<String> = crate::config::listed_packages(&text).into_iter().map(|(n, _)| crate::index::split_version(&n).0.to_string()).collect();
+    let with_versions: Vec<String> = crate::config::listed_packages(&text).into_iter().map(|(n, _)| n).collect();
+    let listed: Vec<String> = with_versions.iter().map(|n| crate::index::split_version(n).0.to_string()).collect();
     for f in &found.folders {
         if !listed.contains(&f.entry()) {
             added.push(format!("package {} (from the flake)", f.entry()));
@@ -2825,6 +2858,12 @@ pub fn merge(text: &str, found: &Found, tier: Tier, source_name: &str) -> Result
         }
     }
     for (p, _) in &found.packages {
+        if let Some(had) = with_versions.iter().find(|l| plain_name(l) == plain_name(p)) {
+            if had != p && plain_name(p) != p {
+                kept.push(format!("package {p}: kept {had}"));
+            }
+            continue;
+        }
         if !listed.contains(p) && found.login_shell.as_ref() != Some(p) {
             added.push(format!("package {p}"));
             ops.extend(crate::config::add_package(&text, p)?);
@@ -2925,7 +2964,7 @@ pub fn merge(text: &str, found: &Found, tier: Tier, source_name: &str) -> Result
         }
     }
     for (k, v) in &found.tasks {
-        set(path(&["tasks", k]), Value::String(v.clone()), format!("task {k}"));
+        set(path(&["tasks", k]), v.clone(), format!("task {k}"));
     }
     for (k, v) in &found.etc_files {
         set(path(&["files", k]), as_settings(k, v), format!("file {k}"));
@@ -3065,7 +3104,7 @@ struct Report<'a> {
     /// Programs' settings files written next to the nami file (files/...).
     linked: Vec<&'a str>,
     settings: Vec<&'a str>,
-    tasks: &'a BTreeMap<String, String>,
+    tasks: &'a BTreeMap<String, Value>,
     services: &'a BTreeMap<String, Value>,
     etc_files: Vec<&'a str>,
     unconverted: &'a [Unconverted],
@@ -3088,6 +3127,9 @@ pub struct Plan {
 pub fn plan(opts: &Options, catalog: Option<&Catalog>) -> Result<Plan> {
     let path = std::path::absolute(&opts.path)?;
     let (kind, file) = detect(&path, opts.to)?;
+    if kind == Kind::Mise {
+        return plan_mise(opts, catalog, &file);
+    }
     let dir = file.parent().unwrap_or(Path::new("/")).to_path_buf();
     let is_flake = file.file_name().is_some_and(|n| n == "flake.nix");
     // Nix here, or fetched for this (only for a flake that needs it).
@@ -3137,7 +3179,7 @@ pub fn plan(opts: &Options, catalog: Option<&Catalog>) -> Result<Plan> {
     }
     check_packages(&mut found, catalog);
     let tier = opts.to.unwrap_or(match kind {
-        Kind::Flake => Tier::Project,
+        Kind::Flake | Kind::Mise => Tier::Project,
         Kind::HomeManager => Tier::User,
         Kind::Nixos | Kind::Darwin => Tier::System,
     });
@@ -3155,6 +3197,28 @@ pub fn plan(opts: &Options, catalog: Option<&Catalog>) -> Result<Plan> {
     let (yaml, added, kept) = merge(&crate::convert::started(&target, &text), &found, tier, &name)?;
     let writes = writes(&text, &found);
     Ok(Plan { kind, tier, target, found, yaml, added, kept, writes })
+}
+
+/// mise's files, or another's that says versions: a project's, or a person's own (`~/.config/mise`).
+fn plan_mise(opts: &Options, catalog: Option<&Catalog>, file: &Path) -> Result<Plan> {
+    anyhow::ensure!(opts.host.is_none() && opts.user.is_none(), "--host and --user are for a flake with several configurations");
+    let tier = opts.to.unwrap_or(if mise::global(file) { Tier::User } else { Tier::Project });
+    let mut found = mise::read(file, catalog)?;
+    if catalog.is_none() && !found.packages.is_empty() {
+        found.warn("no catalog on this machine, so package names weren't checked (`nami update` fetches one)");
+    }
+    found.say_together();
+    let target = match (&opts.file, tier) {
+        (Some(f), _) => std::path::absolute(f)?,
+        (None, Tier::Project) => crate::oldnames::find_in(&mise::root_of(file), crate::project::FILE),
+        (None, Tier::User) => crate::config::user_file(),
+        (None, Tier::System) => crate::config::system_file(),
+    };
+    retarget(&mut found, tier, &crate::cmd::files::base_of(&target));
+    let text = std::fs::read_to_string(&target).unwrap_or_default();
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (yaml, added, kept) = merge(&crate::convert::started(&target, &text), &found, tier, &name)?;
+    Ok(Plan { kind: Kind::Mise, tier, target, found, yaml, added, kept, writes: Vec::new() })
 }
 
 /// A file in a format nami writes itself whose settings its language can't say: your own stays a
@@ -3415,7 +3479,7 @@ mod tests {
         assert_eq!(f.env.get("RUST_BACKTRACE").map(String::as_str), Some("1"));
         assert_eq!(f.env.get("RUST_LOG").map(String::as_str), Some("debug"));
         assert_eq!(f.env.get("DATABASE_URL").map(String::as_str), Some("postgres://localhost/dev"));
-        assert_eq!(f.tasks.get("dev").map(String::as_str), Some("cargo watch -x run"));
+        assert_eq!(f.tasks.get("dev").and_then(Value::as_str), Some("cargo watch -x run"));
         assert!(f.develop, "buildInputs mean a build environment");
         let u = unconverted(&f);
         assert!(u.contains(&"shellHook") && u.iter().any(|w| w.contains("callPackage")), "{u:?}");

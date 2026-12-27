@@ -330,7 +330,7 @@ fn image_menu(l: &mut Layout, dir: &Path, rel: &str, command: &str) {
 
 /// The catalog's packages with the libraries the programs in `dir` link. One found nowhere
 /// stops it when a program loads it as it starts; else it's said, and left.
-fn libraries(store: &Store, index: &Index, what: &str, dir: &Path) -> Result<Vec<String>> {
+pub(crate) fn libraries(store: &Store, index: &Index, what: &str, dir: &Path) -> Result<Vec<String>> {
     let mut elves = crate::prefetch::Elves::default();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -384,7 +384,7 @@ fn libraries(store: &Store, index: &Index, what: &str, dir: &Path) -> Result<Vec
 }
 
 /// The store path of `attr` with its libraries.
-fn lib_path(index: &Index, attr: &str) -> Option<String> {
+pub(crate) fn lib_path(index: &Index, attr: &str) -> Option<String> {
     let (base, output) = crate::build::split_output(index, attr);
     let pkg = index.get(base).ok()?;
     output.into_iter().chain(["lib", "out"]).find_map(|o| pkg.outputs.get(o).cloned().flatten())
@@ -572,7 +572,7 @@ fn build(cx: &crate::langs::Cx, plan: &Plan, naked: bool, file: &Path, work: &Pa
 
 /// nixpkgs' auto-patchelf stops at a program that may load either of two libraries when neither
 /// is there (Godot's): it takes a file's name of the words it says of them. Taken right here.
-const AUTO_PATCHELF: &str = r#"if [ -n "$(command -v auto-patchelf)" ]; then
+pub(crate) const AUTO_PATCHELF: &str = r#"if [ -n "$(command -v auto-patchelf)" ]; then
   mkdir -p /build/nami-tools
   sed 's/fnmatch(dep\.name\.name,/fnmatch(Path(dep.name).name,/' "$(command -v auto-patchelf)" > /build/nami-tools/auto-patchelf
   chmod +x /build/nami-tools/auto-patchelf

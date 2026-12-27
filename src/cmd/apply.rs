@@ -606,6 +606,7 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
         b
     };
     let mut followed_now = std::collections::BTreeMap::new();
+    let mut releases_now = std::collections::BTreeMap::new();
     let mut downloads_now: std::collections::BTreeMap<String, Vec<lock::Download>> = std::collections::BTreeMap::new();
     let from_flathub: Vec<String> = config.packages.iter().filter_map(|p| flathub::id(p)).map(String::from).collect();
     anyhow::ensure!(
@@ -716,7 +717,21 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             wanted.push(entry);
             continue;
         }
+        if crate::releases::is_release(name) && !crate::releases::was_a_package(old_lock.packages.get(name)) {
+            // The release nami.lock has, with its file for this kind of computer.
+            let got = crate::releases::install(&builder_for, &need_index, &store, name, &old_lock, locked, upgrade)?;
+            if let Some(p) = got.pin {
+                releases_now.insert(name.clone(), p);
+            }
+            locked_now.insert(name.clone(), got.locked);
+            record_downloads(&mut downloads_now, name, &got.entry.paths, &old_lock);
+            wanted.push(got.entry);
+            continue;
+        }
         if ops::is_remote(name) {
+            if crate::releases::is_release(name) {
+                crate::releases::say_package(name);
+            }
             let index = need_index()?;
             let b = builder_for(index);
             // (A recipe folder follows its repo's pin: `nami layers --update` moves it too.)
@@ -802,7 +817,7 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
         // out would hide that.
         let mut keep = Vec::with_capacity(wanted.len());
         for e in &mut wanted {
-            let from_catalog = !Builder::is_recipe(&e.attr) && !ops::is_remote(&e.attr) && !crate::aur::is_aur(&e.attr) && !crate::langs::is_lang(&e.attr);
+            let from_catalog = !Builder::is_recipe(&e.attr) && !ops::is_remote(&e.attr) && !crate::aur::is_aur(&e.attr) && !crate::langs::is_lang(&e.attr) && !crate::releases::is_release(&e.attr);
             let buildable = index.get(&e.attr).is_ok_and(|p| p.build_closure().is_some());
             let mut ok = !from_catalog || buildable;
             if !ok {
@@ -991,6 +1006,9 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
         flathub: flathub_now,
         downloads: downloads_now,
         opened: opened_now,
+        releases: releases_now,
+        elsewhere: old_lock.elsewhere.clone(),
+        first: old_lock.first.clone(),
     };
     if locked {
         anyhow::ensure!(new_lock.packages == old_lock.packages, "nami.lock would change; apply without --locked");
