@@ -43,7 +43,7 @@ user ada {
 Packages, dotfiles, environment and services are declared in `user.nami`, written in the [nami language](docs/guide/language.md). `nami apply` resolves the file against the package sources, installs into an isolated store and switches to the new generation atomically. Any generation can be restored.
 
 - **Platforms:** Ubuntu, Fedora, Debian, Mint, Arch and other distributions, alongside apt or dnf. macOS 14 and later.
-- **Sources:** nixpkgs (150,000 packages, with version constraints), Flathub, the AUR, PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks, GitHub, GitLab and Forgejo releases, and local files. On macOS, also Homebrew casks and formulae, and the App Store.
+- **Sources:** nixpkgs (150,000 packages, with version constraints), Flathub, the AUR, PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks, Swift packages, conda-forge, GitHub, GitLab and Forgejo releases, and local files. On macOS, also Homebrew casks and formulae, and the App Store.
 - **Reproducibility:** `nami.lock` pins every package to an exact build.
 - **Verification:** downloads are checked against a signature or checksum.
 
@@ -294,7 +294,7 @@ nami is its own package manager, written in Rust. nixpkgs is one of its sources:
 <details>
 <summary><b>Is nami a wrapper around Nix?</b></summary>
 
-No. nami does not run Nix to install packages. nixpkgs is evaluated once per release, ahead of time, into a signed catalog, so `nami install ripgrep` is a lookup. nami downloads the packages from cache.nixos.org and verifies the cache's signatures. It shares nixpkgs, cache.nixos.org and `/nix/store` with Nix. The nami language has no functions, loops or conditions.
+No. nami does not run Nix to install packages. nixpkgs is evaluated once per release, ahead of time, into a signed catalog, so `nami install ripgrep` is a lookup. nami downloads the packages from cache.nixos.org and verifies the cache's signatures. It shares nixpkgs, cache.nixos.org and `/nix/store` with Nix. The nami language has no functions or loops. Its one condition, [`on`](docs/guide/language.md#conditions), tests the system, the processor or the computer's name.
 </details>
 
 <details>

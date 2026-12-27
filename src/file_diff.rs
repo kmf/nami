@@ -153,6 +153,7 @@ const LISTS: &[&str] = &["packages", "users", "files", "env", "aliases", "servic
 pub fn section_title(key: &[String]) -> String {
     match key {
         [] => "General".into(),
+        [k] if crate::lang::is_on(k) => format!("Only {k}"),
         [k] => match k.as_str() {
             "packages" => "Apps".into(),
             "users" => "People".into(),
@@ -218,9 +219,14 @@ pub fn row_words(section: &[String], row: &Row) -> String {
     }
 }
 
+/// All a file says, for every computer: what's in an `on` block under its condition.
+fn whole(text: &str) -> Result<Value, String> {
+    if crate::lang::is(text) { crate::lang::raw(text) } else { crate::yaml_text::from_str(text) }.map_err(|e| e.to_string())
+}
+
 pub fn changes(before: &str, after: &str) -> Result<Vec<Section>, String> {
     let read = |t: &str| -> Result<Vec<(Vec<String>, Leaf)>, String> {
-        let v: Value = if t.trim().is_empty() { Value::Null } else { crate::yaml_text::from_str(t).map_err(|e| e.to_string())? };
+        let v: Value = if t.trim().is_empty() { Value::Null } else { whole(t)? };
         let mut out = Vec::new();
         leaves(&v, &mut Vec::new(), &mut out);
         Ok(out)
@@ -477,7 +483,7 @@ pub fn line_of(text: &str, path: &[&str]) -> Option<(usize, usize)> {
         let named = |k: &String| k.strip_prefix("- ").unwrap_or(k).to_string();
         let on_it = |p: &Vec<String>| p.len() <= path.len() && p.iter().zip(path).all(|(k, w)| named(k) == *w);
         // (The first of the deepest.)
-        return crate::lang::places(text).ok()?.into_iter().filter(|(p, _, _)| on_it(p)).map(|(p, line, _)| (line, p.len())).rev().max_by_key(|(_, d)| *d);
+        return if crate::lang::is_on(path[0]) { crate::lang::raw_places(text) } else { crate::lang::places(text) }.ok()?.into_iter().filter(|(p, _, _)| on_it(p)).map(|(p, line, _)| (line, p.len())).rev().max_by_key(|(_, d)| *d);
     }
     let mut stack: Vec<(usize, String)> = Vec::new();
     let mut best: Option<(usize, usize)> = None;
@@ -548,6 +554,17 @@ mod tests {
     use super::*;
 
     const USER: &str = "# Ada's own\npackages:\n  - ripgrep\n  - firefox: 150   # pinned\n  - git:\n      ~/.gitconfig:\n        user: { name: A }\nnamios:\n  appearance:\n    look: dark\n    blur: wallpaper  # see-through\n  dock:\n    on: true\n  power:\n    quiet:\n      when: hours\nfiles:\n  \"/etc/x.conf\": |\n    blur: not a key\n  /etc/y.conf:\n    a: 1\n";
+
+    #[test]
+    fn whats_for_other_computers_is_shown() {
+        let was = "user ada {\n\ton macos {\n\t\thistory 5\n\t}\n\ton linux {\n\t\thistory 5\n\t}\n}\n";
+        for on in ["macos", "linux"] {
+            let now = was.replace(&format!("on {on} {{\n\t\thistory 5"), &format!("on {on} {{\n\t\thistory 6"));
+            let s = changes(was, &now).unwrap();
+            assert_eq!((s.len(), s[0].title.as_str(), row_words(&s[0].key, &s[0].rows[0]).as_str()), (1, format!("Only on {on}").as_str(), "History: 5 → 6"));
+            assert_eq!(line_of(&now, &[&format!("on {on}"), "history"]), Some((if on == "macos" { 3 } else { 6 }, 2)));
+        }
+    }
 
     #[test]
     fn finds_a_settings_line() {

@@ -96,6 +96,12 @@ pub(crate) enum Command {
         /// Show the plan without changing anything: packages, downloads, builds, services, files and what each package sets up, with the plan's hash (--json: as data)
         #[arg(long, conflicts_with_all = ["dry_run", "plan_hash", "password_stdin"])]
         plan: bool,
+        /// With --plan: what the file lists on another kind of computer (linux-x86, linux-arm, macos-x86, macos-arm), with the versions in nami.lock or that kind's catalog, which is downloaded for it
+        #[arg(long = "for", value_name = "SYSTEM", requires = "plan", conflicts_with_all = ["locked", "upgrade"])]
+        for_kind: Option<String>,
+        /// With --plan: as on the computer of this name (the file's `on host` blocks)
+        #[arg(long, value_name = "NAME", requires = "plan", conflicts_with_all = ["locked", "upgrade"])]
+        for_host: Option<String>,
         /// Apply only if the plan is still the one with this hash (`--plan` prints it); else nothing changes and the error says what changed
         #[arg(long, value_name = "HASH", conflicts_with = "dry_run")]
         plan_hash: Option<String>,
@@ -153,6 +159,12 @@ pub(crate) enum Command {
         /// Where relative paths are relative to (default: the file's directory)
         #[arg(long)]
         base: Option<PathBuf>,
+        /// Check it as on another kind of computer (linux-x86, linux-arm, macos-x86, macos-arm), with that kind's catalog, which is downloaded for it
+        #[arg(long = "for", value_name = "SYSTEM")]
+        for_kind: Option<String>,
+        /// Check it as on the computer of this name (the file's `on host` blocks)
+        #[arg(long, value_name = "NAME")]
+        for_host: Option<String>,
         /// Print the problems as JSON
         #[arg(long)]
         json: bool,
@@ -733,7 +745,7 @@ pub(crate) enum Command {
     /// files in /etc, drivers: docker, steam, tailscale) goes into system.nami, for
     /// everyone, by an administrator.
     Install {
-        /// Names from the catalog; flathub:<app id>; aur:<name>; a registry's tool (pypi:, npm:, crates:, go:, gem:, dotnet:, hackage:, luarocks:); a program from a repository's releases (github:<owner>/<repo>, gitlab:<group>/<project>, forgejo:<server>/<owner>/<repo>); Homebrew's formula:<name> or cask:<token>; on a Mac appstore:<name>; a community package (github:owner/repo/packages/<name>); a ./package folder; or a download (.deb, .rpm, AppImage)
+        /// Names from the catalog; flathub:<app id>; aur:<name>; a registry's tool (pypi:, npm:, crates:, go:, gem:, dotnet:, hackage:, luarocks:); a Swift package's programs (swift:github.com/<owner>/<repo>); conda:<name> from conda-forge; a program from a repository's releases (github:<owner>/<repo>, gitlab:<group>/<project>, forgejo:<server>/<owner>/<repo>); Homebrew's formula:<name> or cask:<token>; on a Mac appstore:<name>; a community package (github:owner/repo/packages/<name>); a ./package folder; or a download (.deb, .rpm, AppImage)
         packages: Vec<String>,
         /// For the system: everyone on this computer, in system.nami (administrators)
         #[arg(long = "system", aliases = ["for-everyone", "everyone"])]
@@ -824,8 +836,8 @@ pub(crate) enum Command {
         /// Only community packages (people's, from GitHub): those that match, or every one
         #[arg(long, hide = true)]
         community: bool,
-        /// Only from one source: nixpkgs, homebrew (its casks and formulae), appstore (a Mac's App Store), flathub, community, aur, a registry (pypi, npm, crates, go, gem, dotnet, hackage, luarocks), or repositories with releases: github, gitlab, forgejo (codeberg.org)
-        #[arg(long, value_parser = ["nixpkgs", "homebrew", "appstore", "flathub", "community", "aur", "pypi", "npm", "crates", "go", "gem", "dotnet", "hackage", "luarocks", "github", "gitlab", "forgejo"])]
+        /// Only from one source: nixpkgs, homebrew (its casks and formulae), appstore (a Mac's App Store), flathub, community, aur, a registry (pypi, npm, crates, go, gem, dotnet, hackage, luarocks, and swift by its exact address), conda (conda-forge), or repositories with releases: github, gitlab, forgejo (codeberg.org)
+        #[arg(long, value_parser = ["nixpkgs", "homebrew", "appstore", "flathub", "community", "aur", "pypi", "npm", "crates", "go", "gem", "dotnet", "hackage", "luarocks", "swift", "conda", "github", "gitlab", "forgejo"])]
         source: Option<String>,
     },
     /// Show details about packages

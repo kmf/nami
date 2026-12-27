@@ -264,6 +264,29 @@ impl Reader<'_> {
             "gem" => self.registry("gem", path, asked, file, what),
             "dotnet" => self.registry("dotnet", path, asked, file, what),
             "github" | "ubi" | "aqua" => self.registry("github", path, asked, file, what),
+            "conda" => {
+                left.retain(|o| o != "channel");
+                match table.get("channel").and_then(Toml::as_str) {
+                    Some(c) if c != crate::conda::CHANNEL => {
+                        self.skip(file, what, format!("from conda's channel {c}: nami takes packages from {}", crate::conda::CHANNEL));
+                        false
+                    }
+                    _ => self.registry("conda", &path.to_lowercase(), asked, file, what),
+                }
+            }
+            // `spm:tuist/tuist`, or its whole address.
+            "spm" => {
+                let host = table.get("provider").and_then(Toml::as_str) == Some("gitlab");
+                left.retain(|o| o != "provider");
+                let at = path.trim_start_matches("https://").trim_end_matches('/').trim_end_matches(".git");
+                let at = if at.split('/').count() == 2 { format!("{}/{at}", if host { "gitlab.com" } else { "github.com" }) } else { at.to_string() };
+                if crate::langs::swift::valid(&at) {
+                    self.registry("swift", &at, asked, file, what)
+                } else {
+                    self.skip(file, what, "not a repository on GitHub or GitLab, which nami takes Swift packages from");
+                    false
+                }
+            }
             "gitlab" | "forgejo" => {
                 let host = table.get("api_url").and_then(Toml::as_str).and_then(|u| u.split("://").nth(1)).and_then(|u| u.split('/').next()).map(str::to_string);
                 left.retain(|o| o != "api_url");

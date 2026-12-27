@@ -1,6 +1,6 @@
 //! Command-line tools from language registries, built into the store: `pypi:ruff`,
 //! `npm:prettier`, `crates:ripgrep`, `go:github.com/charmbracelet/glow`, `gem:lolcat`,
-//! `dotnet:csharpier`, `hackage:hlint`, `luarocks:luacheck`, in place of pipx and `uv tool`,
+//! `dotnet:csharpier`, `hackage:hlint`, `luarocks:luacheck`, `swift:github.com/nicklockwood/SwiftFormat`, in place of pipx and `uv tool`,
 //! `npm -g`, `cargo install`, `go install`, `gem install`, `dotnet tool install -g`,
 //! `cabal install` and `luarocks install`.
 //!
@@ -26,6 +26,7 @@ pub mod luarocks;
 pub mod npm;
 pub mod nuget;
 pub mod pypi;
+pub mod swift;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -51,10 +52,11 @@ pub enum Lang {
     Dotnet,
     Hackage,
     Luarocks,
+    Swift,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 8] = [Lang::Pypi, Lang::Npm, Lang::Crates, Lang::Go, Lang::Gem, Lang::Dotnet, Lang::Hackage, Lang::Luarocks];
+    pub const ALL: [Lang; 9] = [Lang::Pypi, Lang::Npm, Lang::Crates, Lang::Go, Lang::Gem, Lang::Dotnet, Lang::Hackage, Lang::Luarocks, Lang::Swift];
 
     /// What its entries start with: `pypi:`.
     pub fn prefix(self) -> &'static str {
@@ -67,6 +69,7 @@ impl Lang {
             Lang::Dotnet => "dotnet:",
             Lang::Hackage => "hackage:",
             Lang::Luarocks => "luarocks:",
+            Lang::Swift => "swift:",
         }
     }
 
@@ -86,6 +89,7 @@ impl Lang {
             Lang::Dotnet => "NuGet",
             Lang::Hackage => "Hackage",
             Lang::Luarocks => "LuaRocks",
+            Lang::Swift => "Swift packages",
         }
     }
 
@@ -104,13 +108,14 @@ impl Lang {
             Lang::Dotnet => "dotnet:csharpier",
             Lang::Hackage => "hackage:hlint",
             Lang::Luarocks => "luarocks:luacheck",
+            Lang::Swift => "swift:github.com/nicklockwood/SwiftFormat",
         }
     }
 
     /// Whether the registry's code can run as its packages are built, so `nami install` may
     /// ask first (when the resolution says what runs).
     pub fn may_ask(self) -> bool {
-        matches!(self, Lang::Crates | Lang::Gem | Lang::Hackage | Lang::Luarocks)
+        matches!(self, Lang::Crates | Lang::Gem | Lang::Hackage | Lang::Luarocks | Lang::Swift)
     }
 }
 
@@ -175,6 +180,7 @@ pub fn valid_name(lang: Lang, name: &str) -> bool {
         // Hackage's: words of letters and digits joined by `-`, each with a letter in it.
         Lang::Hackage => name.split('-').all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric()) && w.chars().any(|c| c.is_ascii_alphabetic())),
         Lang::Luarocks => plain(name, "._-"),
+        Lang::Swift => swift::valid(name),
         Lang::Go => {
             let first = name.split('/').next().unwrap_or_default();
             name.contains('/')
@@ -369,6 +375,8 @@ pub struct Job {
     pub script: String,
     /// The catalog's packages it builds with (their programs on its PATH).
     pub tools: Vec<String>,
+    /// The catalog's build environment: `stdenv`.
+    pub stdenv: String,
     /// The catalog's packages its programs need at run time.
     pub libs: Vec<String>,
     /// Store paths it reads: the fetched files.
@@ -386,6 +394,7 @@ impl Job {
             version: crate::build::sanitize(version),
             script: script.to_string(),
             tools: Vec::new(),
+            stdenv: "stdenv".into(),
             libs: Vec::new(),
             inputs: Vec::new(),
             files: Vec::new(),
@@ -398,7 +407,7 @@ impl Job {
     /// Builds it: the output's store path.
     pub fn run(self, cx: &Cx) -> Result<String> {
         let store = cx.store;
-        let stdenv = cx.program_path("stdenv")?;
+        let stdenv = cx.program_path(&self.stdenv)?;
         let mut native: Vec<String> = Vec::new();
         for t in &self.tools {
             native.push(cx.program_path(t)?);
@@ -492,6 +501,7 @@ pub fn resolve(builder: &Builder, index: &Index, entry: &str, rev: Option<&str>,
         Lang::Dotnet => nuget::build(&cx, &spec, &resolved),
         Lang::Hackage => hackage::build(&cx, &spec, &resolved),
         Lang::Luarocks => luarocks::build(&cx, &spec, &resolved),
+        Lang::Swift => swift::build(&cx, &spec, &resolved),
     }
     .with_context(|| format!("{what} didn't build; nothing was installed"))?;
     check_libraries(cx.store, &out, &what)?;
@@ -509,6 +519,7 @@ fn resolve_with(cx: &Cx, spec: &Spec) -> Result<Resolved> {
         Lang::Dotnet => nuget::resolve(cx, spec),
         Lang::Hackage => hackage::resolve(cx, spec),
         Lang::Luarocks => luarocks::resolve(cx, spec),
+        Lang::Swift => swift::resolve(cx, spec),
     }
 }
 
@@ -652,6 +663,7 @@ pub fn search(store: &Store, lang: Lang, q: &str, limit: usize) -> Result<Vec<cr
         Lang::Dotnet => nuget::search(store, q, limit),
         Lang::Hackage => hackage::search(store, q, limit),
         Lang::Luarocks => luarocks::search(store, q, limit),
+        Lang::Swift => swift::search(store, q),
     }
 }
 
@@ -667,6 +679,7 @@ pub fn info(store: &Store, entry: &str) -> Result<crate::query::Item> {
         Lang::Dotnet => nuget::info(store, &spec),
         Lang::Hackage => hackage::info(store, &spec),
         Lang::Luarocks => luarocks::info(store, &spec),
+        Lang::Swift => swift::info(store, &spec),
     }?;
     found.with_context(|| format!("{} has no package called {}", spec.lang.registry(), spec.name))
 }
@@ -702,6 +715,7 @@ fn how_built(lang: Lang) -> &'static str {
         Lang::Gem => "with gem install, from RubyGems' gems as bundler resolves them (Ruby from nixpkgs); native extensions are compiled in nami's sandbox",
         Lang::Dotnet => "with dotnet tool install, from its package on NuGet (the .NET SDK from nixpkgs); it runs on nixpkgs' .NET runtime",
         Lang::Hackage => "with cabal install, from Hackage's packages as cabal's solver pins them (GHC and cabal from nixpkgs); Template Haskell and Setup.hs run in nami's sandbox",
+        Lang::Swift => "with swift build, from its source at the tag and the dependencies its Package.resolved pins (Swift from nixpkgs); manifests, plugins and macros run in nami's sandbox. A release's artifact bundle for this computer is installed as it is, with no build",
         Lang::Luarocks => "with luarocks install, from LuaRocks' rocks (Lua and LuaRocks from nixpkgs); a rock's Makefile or build commands run in nami's sandbox",
     }
 }
@@ -726,12 +740,12 @@ pub fn add_to_search(store: &Store, items: &mut Vec<crate::query::Item>, q: &str
                 s.spawn(move || {
                     let r = if full {
                         search(store, l, q, 40)
-                    } else if l == Lang::Go {
+                    } else if [Lang::Go, Lang::Swift].contains(&l) {
                         Ok(Vec::new())
                     } else {
                         // Exactly that name, else nothing: a registry's every match would bury the rest.
                         match l {
-                            Lang::Go => Ok(Vec::new()),
+                            Lang::Go | Lang::Swift => Ok(Vec::new()),
                             // Hackage's names have capitals (ShellCheck): found as typed.
                             Lang::Hackage => info(store, &format!("{}{q}", l.prefix())).map(|i| vec![i]).or_else(|_| Ok(Vec::new())),
                             _ => info(store, &format!("{}{}", l.prefix(), q.to_lowercase())).map(|i| vec![i]).or_else(|_| Ok(Vec::new())),

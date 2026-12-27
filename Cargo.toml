@@ -1,6 +1,6 @@
 [package]
 name = "nami"
-version = "0.44.0"
+version = "0.45.0"
 edition = "2024"
 description = "Declarative, distro-independent package manager on top of the nixpkgs binary cache. No Nix required."
 license = "MIT"
@@ -18,6 +18,8 @@ kdl = { version = "6", default-features = false, features = ["span", "v1-fallbac
 libc = "0.2"
 # xz (xz2's successor, the same API), built from its own source into nami.
 liblzma = { version = "0.4", features = ["static"] }
+# Which builds of conda-forge's fit together (conda/solve.rs): a SAT solver, rattler's and pixi's.
+resolvo = { version = "0.13", default-features = false }
 # An apt repository's RSA signatures, checked (openpgp.rs): nothing else of it.
 rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
 serde = { version = "1", features = ["derive"] }

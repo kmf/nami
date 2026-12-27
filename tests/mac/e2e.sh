@@ -298,6 +298,50 @@ nami remove $releases
 hash -r
 for p in bat gh age glab mergiraf; do gone "$p" "removed"; done
 
+# conda-forge's: a program with many libraries (ffmpeg), one with its folder's name in a binary,
+# which is signed again (git), a noarch Python tool (black), one with activation scripts (GDAL).
+conda="conda:ffmpeg conda:git conda:black conda:libgdal-core"
+step "nami install $conda (from conda-forge)"
+# shellcheck disable=SC2086 # words
+nami install $conda 2>&1 | tee "$work/conda.log"
+hash -r
+for p in ffmpeg ffprobe git black ogrinfo; do ours "$p"; done
+ffmpeg -loglevel error -y -f lavfi -i testsrc=d=1:s=64x64 -c:v libx264 "$work/t.mp4" && ffprobe -v error "$work/t.mp4" || fail "conda's ffmpeg doesn't encode"
+git --exec-path | grep -q '^/nix/store/.*/libexec/git-core$' || fail "conda's git looks for its parts in $(git --exec-path)"
+printf 'x = 1;y=2\n' > "$work/a.py"
+black -q "$work/a.py" && grep -qx 'y = 2' "$work/a.py" || fail "conda's black didn't format"
+ogrinfo --formats | grep -q GeoJSON || fail "conda's ogrinfo doesn't run"
+[ "$(uname -m)" = arm64 ] && for p in ffmpeg git; do
+  f=$(readlink -f "$HOME/.local/state/nami/profile/bin/$p")
+  for g in "${f%/bin/$p}/opt/conda-$p/bin/$p" "${f%/bin/$p}"/opt/conda-"$p"/lib/*.dylib; do
+    [ ! -f "$g" ] || codesign --verify "$g" || fail "$g isn't signed"
+  done
+done
+python3 -I - "$HOME/.config/nami/nami.lock" <<'PY' || fail "nami.lock doesn't have ffmpeg's packages for four kinds of computer"
+import json, sys
+f = json.load(open(sys.argv[1]))["conda"]["conda:ffmpeg"]
+assert sorted(f) == ["aarch64-darwin", "aarch64-linux", "x86_64-darwin", "x86_64-linux"], list(f)
+assert len({e["version"] for e in f.values()}) == 1 and all(len(p["sha256"]) == 64 for e in f.values() for p in e["packages"])
+PY
+# shellcheck disable=SC2086
+nami remove $conda
+hash -r
+for p in ffprobe ogrinfo; do gone "$p" "removed"; done
+
+# Swift packages: SwiftFormat's artifact bundle, and Mint built with nixpkgs' Swift.
+step "nami install swift:github.com/nicklockwood/SwiftFormat swift:github.com/yonaskolb/Mint"
+nami install swift:github.com/nicklockwood/SwiftFormat 2>&1 | tee "$work/swift.log"
+grep -q 'artifact bundle of release' "$work/swift.log" || fail "SwiftFormat isn't from its artifact bundle"
+approve swift:github.com/yonaskolb/Mint
+hash -r
+for p in swiftformat mint; do ours "$p"; done
+swiftformat --version || fail "swiftformat doesn't run"
+mint version || fail "mint doesn't run"
+! ls -d /nix/b???? 2>/dev/null || fail "a build folder was left in /nix"
+nami remove swift:github.com/nicklockwood/SwiftFormat swift:github.com/yonaskolb/Mint
+hash -r
+for p in swiftformat mint; do gone "$p" "removed"; done
+
 # Compiled on this Mac, in its build sandbox, with nixpkgs' clang and SDK (tests/mac/packages/greet:
 # a library and a program that links it, a hard link, tests with ps, /tmp, a Unix socket and a
 # server on 127.0.0.1).

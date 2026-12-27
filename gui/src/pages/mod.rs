@@ -337,7 +337,7 @@ pub fn packages(file: &Value) -> Vec<Value> {
 }
 
 /// The sources a group can be of: nami's src/config/packages.rs `sources()`.
-const GROUP_SOURCES: &[&str] = &["nixpkgs", "cask", "formula", "appstore", "flathub", "aur", "github", "gitlab", "forgejo", "pypi", "npm", "crates", "go", "gem", "dotnet", "hackage", "luarocks"];
+const GROUP_SOURCES: &[&str] = &["nixpkgs", "cask", "formula", "appstore", "flathub", "aur", "github", "gitlab", "forgejo", "conda", "pypi", "npm", "crates", "go", "gem", "dotnet", "hackage", "luarocks", "swift"];
 
 /// `- cask:` with a list under it: its source and its list. Only a list makes a group (`- go:
 /// 1.22` is go at 1.22).

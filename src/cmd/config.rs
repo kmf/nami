@@ -263,6 +263,20 @@ pub(crate) fn config_command(root: &std::path::Path, command: ConfigCommand, fil
         }
     } else {
         println!("{}", style::out().line(&config_edit::said(&op, &shown_file(&file), false)));
+        // Not here, but in an `on` block for other computers.
+        if let config_edit::Op::Unset { path } | config_edit::Op::Remove { path, .. } = &op {
+            let name = match &op {
+                config_edit::Op::Remove { value, .. } => yaml_text::scalar_text(value),
+                _ => None,
+            };
+            let there: Vec<(String, usize)> = match &name {
+                Some(n) if path.as_slice() == ["packages"] => config::only_elsewhere(&new, n),
+                _ => crate::lang::places_elsewhere(&new).into_iter().filter(|(_, p, _)| p == path).map(|(on, _, l)| (on, l)).collect(),
+            };
+            for (on, line) in there {
+                println!("{}", style::out().line(&format!("  Line {line} has it in {on}, which isn't for this computer · edit the file to change it")));
+            }
+        }
     }
     Ok(())
 }

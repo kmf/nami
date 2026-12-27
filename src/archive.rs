@@ -282,6 +282,49 @@ fn bunzip2(data: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// A file in a zip's list of files (its central directory).
+pub struct ZipEntry {
+    pub name: String,
+    pub method: usize,
+    pub size: usize,
+    unpacked: u64,
+    attrs: usize,
+    /// Where the file is, from the zip's start.
+    pub local: usize,
+    /// Where the list goes on.
+    pub next: usize,
+}
+
+/// The entry of a zip's list at `at`; None after its last. A size of 4 GB or more, and one a
+/// writer didn't know at first (conda's), are in the entry's zip64 part.
+pub fn zip_entry(data: &[u8], at: usize) -> Result<Option<ZipEntry>> {
+    let number = |at: usize, n: usize| -> Result<usize> { Ok(data.get(at..at.saturating_add(n)).ok_or_else(|| anyhow!("a zip cut short"))?.iter().rev().fold(0, |x, b| (x << 8) | usize::from(*b))) };
+    if data.get(at..at.saturating_add(4)) != Some(b"PK\x01\x02") {
+        return Ok(None);
+    }
+    let (name_len, extra_len, comment_len) = (number(at + 28, 2)?, number(at + 30, 2)?, number(at + 32, 2)?);
+    let extra = at + 46 + name_len;
+    let next = extra + extra_len + comment_len;
+    // (In its own order: the size unpacked, the size, the place, each only when it isn't said.)
+    let mut sizes = [number(at + 24, 4)?, number(at + 20, 4)?, number(at + 42, 4)?];
+    let mut e = extra;
+    while sizes.contains(&0xffff_ffff) && e + 4 <= extra + extra_len {
+        let (id, len) = (number(e, 2)?, number(e + 2, 2)?);
+        if id == 1 {
+            let mut v = e + 4;
+            for s in sizes.iter_mut().filter(|s| **s == 0xffff_ffff) {
+                ensure!(v + 8 <= e + 4 + len, "a broken zip64 entry");
+                *s = number(v, 8)?;
+                v += 8;
+            }
+            break;
+        }
+        e += 4 + len;
+    }
+    let name = String::from_utf8_lossy(data.get(at + 46..extra).ok_or_else(|| anyhow!("a zip cut short"))?).into_owned();
+    Ok(Some(ZipEntry { name, method: number(at + 10, 2)?, size: sizes[1], unpacked: sizes[0] as u64, attrs: number(at + 38, 4)?, local: sizes[2], next }))
+}
+
 fn each_zip_entry(data: &[u8], f: &mut dyn FnMut(&Entry, &mut dyn Read) -> Result<()>) -> Result<()> {
     let u16_at = |at: usize| -> Result<usize> { Ok(u16::from_le_bytes(data.get(at..at + 2).ok_or_else(|| anyhow!("a zip cut short"))?.try_into().unwrap()) as usize) };
     let u32_at = |at: usize| -> Result<usize> { Ok(u32::from_le_bytes(data.get(at..at + 4).ok_or_else(|| anyhow!("a zip cut short"))?.try_into().unwrap()) as usize) };
@@ -292,18 +335,11 @@ fn each_zip_entry(data: &[u8], f: &mut dyn FnMut(&Entry, &mut dyn Read) -> Resul
     let mut at = u32_at(eocd + 16)?;
     ensure!(count != 0xffff && at != 0xffff_ffff, "a zip64 file: nami reads only zip files under 4 GB");
     for _ in 0..count {
-        ensure!(data.get(at..at + 4) == Some(b"PK\x01\x02"), "a broken zip central directory");
-        let method = u16_at(at + 10)?;
-        let size = u32_at(at + 20)?;
-        let unpacked = u32_at(at + 24)? as u64;
-        let (name_len, extra_len, comment_len) = (u16_at(at + 28)?, u16_at(at + 30)?, u16_at(at + 32)?);
-        let attrs = u32_at(at + 38)?;
-        let local = u32_at(at + 42)?;
-        let name = String::from_utf8_lossy(data.get(at + 46..at + 46 + name_len).ok_or_else(|| anyhow!("a zip cut short"))?).into_owned();
-        at += 46 + name_len + extra_len + comment_len;
-        ensure!(data.get(local..local + 4) == Some(b"PK\x03\x04"), "{name}: a broken zip entry");
+        let ZipEntry { name, method, size, unpacked, attrs, local, next } = zip_entry(data, at)?.ok_or_else(|| anyhow!("a broken zip central directory"))?;
+        at = next;
+        ensure!(data.get(local..local.saturating_add(4)) == Some(b"PK\x03\x04"), "{name}: a broken zip entry");
         let body = local + 30 + u16_at(local + 26)? + u16_at(local + 28)?;
-        let raw = data.get(body..body + size).ok_or_else(|| anyhow!("{name}: a zip cut short"))?;
+        let raw = data.get(body..body.saturating_add(size)).ok_or_else(|| anyhow!("{name}: a zip cut short"))?;
         let mut contents: Box<dyn Read> = match method {
             0 => Box::new(raw),
             // Never more than it says it holds: a zip made to swell stops there.
@@ -327,6 +363,11 @@ fn each_zip_entry(data: &[u8], f: &mut dyn FnMut(&Entry, &mut dyn Read) -> Resul
         f(&Entry { path, kind, mode: mode & 0o7777 }, &mut contents)?;
     }
     Ok(())
+}
+
+/// Each file of a zip, as it's in it (conda's packages: conda/package.rs).
+pub fn each_in_zip(data: &[u8], f: &mut dyn FnMut(&Entry, &mut dyn Read) -> Result<()>) -> Result<()> {
+    each_zip_entry(data, f)
 }
 
 /// What Go's module zips are checked by (vendor.rs).

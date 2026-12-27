@@ -3,6 +3,7 @@
 
 pub(crate) mod files;
 pub(crate) mod packages;
+pub(crate) mod plan_for;
 pub(crate) mod apply;
 pub(crate) mod config;
 pub(crate) mod generations;

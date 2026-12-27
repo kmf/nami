@@ -177,8 +177,9 @@ fn apply_in_language(text: &str, op: &Op) -> Result<String> {
     }
     crate::lang::normal(&mut want);
     let out = crate::lang::put(text, &want).map_err(|m| anyhow!("{m}"))?;
-    let got = read(&out).map_err(|e| anyhow!("the edit wrote what doesn't read: {e}"))?;
-    ensure!(same(&got, &want), "couldn't edit this file's layout in place safely");
+    // (Its own lines are for every computer: what an `on` block for another gives has to agree.)
+    let got = read(&out).map_err(|e| if e.to_string().contains(" has two values on ") { anyhow!("the file can't have both: {e}. Change the on block too") } else { anyhow!("the edit wrote what doesn't read: {e}") })?;
+    ensure!(same(&got, &want) || crate::lang::same_sets(&got, &want), "couldn't edit this file's layout in place safely");
     Ok(out)
 }
 
@@ -938,6 +939,16 @@ pub fn said(op: &Op, file: &str, changed: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edit_that_an_on_block_disagrees_with() {
+        let here = crate::lang::Facts::here();
+        let text = "from nixpkgs import nodejs\n\nuser ada {\n\t// The other's.\n\ton OTHER {\n\t\tpackages {\n\t\t\tnodejs 20\n\t\t}\n\t}\n}\n".replace("OTHER", if here.system == "linux" { "macos" } else { "linux" });
+        let add = |v: &str| apply(&text, &Op::Add { path: vec!["packages".into()], value: v.into() });
+        assert_eq!(add("nodejs").unwrap(), text.replace("\t// The", "\tpackages {\n\t\tnodejs\n\t}\n\t// The"));
+        let e = add("nodejs@22").unwrap_err().to_string();
+        assert!(e.starts_with("the file can't have both: line ") && e.contains("nodejs has two values on ") && e.ends_with("Change the on block too"), "{e}");
+    }
 
     #[test]
     fn says_what_changed() {

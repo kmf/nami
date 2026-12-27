@@ -35,7 +35,7 @@ pub(crate) fn versioned_list(list: Option<&mut Value>, name: &str) -> anyhow::Re
 /// The sources a `packages:` entry can name with a prefix, each without its `:`.
 pub fn sources() -> Vec<&'static str> {
     let mut out = vec!["nixpkgs", "cask", "formula", "appstore", "flathub", "aur", "github"];
-    out.extend(["gitlab", "forgejo"]);
+    out.extend(["gitlab", "forgejo", "conda"]);
     out.extend(crate::langs::Lang::ALL.iter().map(|l| l.prefix().trim_end_matches(':')));
     out
 }

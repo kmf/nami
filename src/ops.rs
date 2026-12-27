@@ -67,6 +67,9 @@ pub fn resolve(builder: &Builder, index: &Index, base: &Path, attr: &str) -> Res
     if crate::langs::is_lang(attr) {
         return Ok(crate::langs::resolve(builder, index, attr, None, &[])?.0);
     }
+    if crate::conda::is_conda(attr) {
+        return crate::conda::resolve(builder, index, attr);
+    }
     if crate::releases::is_release(attr) {
         return crate::releases::resolve(builder, index, attr);
     }

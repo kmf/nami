@@ -32,6 +32,7 @@ mod bundle_trust;
 mod bundle_update;
 mod catalog;
 mod community;
+mod conda;
 mod effects;
 mod cleanup;
 mod complete;
@@ -160,6 +161,7 @@ use cmd::misc::secret_command;
 
 fn main() {
     lang::ours_are(new::is_package, new::sets_up, new::in_nixpkgs);
+    lang::host_is(config::hostname);
     // `nami search | head`: a closed pipe ends nami quietly, as it does other tools.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     // Tab completion comes first, so it stays quick.
@@ -481,7 +483,15 @@ fn run(cli: Parsed) -> Result<()> {
         Command::Config { command, file, system, .. } => return config_command(&root, command, file.or_else(|| system.then(cmd::files::system_config))),
         Command::Propose { edit, reason, by, wait, timeout, json, quiet } => return propose_command(&root, &edit, &reason, by.as_deref(), Waiting { wait, timeout, json, quiet }),
         Command::Proposals { command } => return proposals_command(&root, command),
-        Command::Check { file, base, json } => return cmd::apply::check(&root, file, base, json),
+        Command::Check { file, base, for_kind, for_host, json } => return cmd::apply::check(&root, file, base, cmd::plan_for::computer(for_kind.as_deref(), for_host)?, json),
+        // For another computer: nothing here is looked at but the file and nami.lock.
+        Command::Apply { file, plan: true, for_kind, for_host, system, .. } if for_kind.is_some() || for_host.is_some() => {
+            if let Some(f) = cmd::plan_for::computer(for_kind.as_deref(), for_host)? {
+                f.everywhere();
+            }
+            let file = file.unwrap_or_else(|| if system || profile::is_root() { cmd::files::system_config() } else { cmd::files::personal_config() });
+            return cmd::plan_for::plan(&Store::open_direct_readonly(&root)?, &file);
+        }
         Command::Why { what, json, system, user } => return why::command(&root, &what, why::Look { system: !user, user: !system }, json),
         Command::State { json } => return cmd::misc::state(&root, json),
         Command::Show { file, json, .. } => return cmd::apply::show(&root, file, json),
@@ -771,7 +781,7 @@ mod tests {
         assert!(!changes_system(&Command::Install { packages: strings(&["flathub:a.b"]), system: true, user: false, json: false, yes: false, why: None }));
         assert!(!changes_system(&Command::Remove { packages: strings(&["gimp"]), system: false, user: false, json: false, why: None }));
         // Sudo decides: plain apply and undo are yours; --system or the system's file goes to the daemon.
-        let apply = |file: Option<&str>, system: bool| Command::Apply { file: file.map(std::path::PathBuf::from), locked: false, upgrade: false, dry_run: false, plan: false, plan_hash: None, try_plan: false, tried: false, password_stdin: false, json: false, system, user: false, keep: false, why: None };
+        let apply = |file: Option<&str>, system: bool| Command::Apply { file: file.map(std::path::PathBuf::from), for_kind: None, for_host: None, locked: false, upgrade: false, dry_run: false, plan: false, plan_hash: None, try_plan: false, tried: false, password_stdin: false, json: false, system, user: false, keep: false, why: None };
         assert!(!changes_system(&apply(None, false)));
         assert!(changes_system(&apply(None, true)));
         assert!(!changes_system(&apply(Some("/home/ada/user.nami"), false)));

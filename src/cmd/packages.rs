@@ -286,8 +286,29 @@ pub(crate) fn versions(root: &std::path::Path, packages: Vec<String>, json: bool
             }
             continue;
         }
-        if crate::releases::is_release(a) {
-            let list = crate::releases::versions(a)?;
+        if crate::conda::is_conda(a) {
+            let list = crate::conda::versions(&store, a)?;
+            if json {
+                all_json.insert(a.clone(), serde_json::json!(list.iter().map(|(v, d)| serde_json::json!({ "version": v, "date": d })).collect::<Vec<_>>()));
+                continue;
+            }
+            println!("{}{a}", if n > 0 { "\n" } else { "" });
+            let shown = if all { list.len() } else { 20 };
+            for (v, d) in list.iter().take(shown) {
+                println!("  {v}  {}", style::out().dim(d));
+            }
+            if list.len() > shown {
+                println!("{}", style::out().dim(&format!("  and {} more: --all", list.len() - shown)));
+            }
+            continue;
+        }
+        let swift = crate::langs::parse(a).filter(|s| s.lang == crate::langs::Lang::Swift);
+        if swift.is_some() || crate::releases::is_release(a) {
+            // (A Swift package's are its tags, which have no day.)
+            let list = match &swift {
+                Some(s) => crate::langs::swift::versions(&store, s)?.into_iter().map(|(v, p)| (v, String::new(), p)).collect(),
+                None => crate::releases::versions(a)?,
+            };
             if json {
                 all_json.insert(a.clone(), serde_json::json!(list.iter().map(|(v, d, p)| serde_json::json!({ "version": v, "date": d, "prerelease": p })).collect::<Vec<_>>()));
                 continue;
@@ -295,7 +316,7 @@ pub(crate) fn versions(root: &std::path::Path, packages: Vec<String>, json: bool
             println!("{}{a}", if n > 0 { "\n" } else { "" });
             let shown = if all { list.len() } else { 20 };
             for (v, d, p) in list.iter().take(shown) {
-                println!("  {v}  {}{}", style::out().dim(d), if *p { "  prerelease" } else { "" });
+                println!("{}", format!("  {v}  {}{}", style::out().dim(d), if *p { "  prerelease" } else { "" }).trim_end());
             }
             if list.len() > shown {
                 println!("{}", style::out().dim(&format!("  and {} more: --all", list.len() - shown)));
@@ -357,6 +378,21 @@ pub(crate) fn info(root: &std::path::Path, packages: Vec<String>, json: bool, sc
                         items.push(i);
                     } else {
                         print!("{}", crate::langs::shown(&i, style::out()));
+                    }
+                }
+                Err(e) => eprintln!("{e:#}"),
+            }
+            continue;
+        }
+        // A package of conda-forge: what its newest is, and how much comes with it.
+        if crate::conda::is_conda(a) {
+            match crate::conda::info(&store, &index, a, style::out()) {
+                Ok((mut i, text)) => {
+                    i.installed = installed.iter().any(|e| e.attr == *a);
+                    if json {
+                        items.push(i);
+                    } else {
+                        print!("{text}");
                     }
                 }
                 Err(e) => eprintln!("{e:#}"),
@@ -557,6 +593,17 @@ pub(crate) fn search(root: &std::path::Path, term: String, all: bool, category: 
             Err(e) => eprintln!("{}: {e:#}", f.called()),
         }
     }
+    // conda-forge's: only when asked for (its index is a download of its own).
+    if category.is_none() && source.as_deref() == Some(crate::conda::SOURCE) {
+        match crate::conda::search(&store, &term, 30) {
+            Ok(mut found) => {
+                let listed = listed_in_files(&profiles);
+                found.iter_mut().for_each(|i| i.installed = listed.iter().any(|l| crate::conda::parse(l).is_some_and(|a| i.attr.strip_prefix("conda:") == Some(a.name.as_str()))));
+                items.extend(found);
+            }
+            Err(e) => eprintln!("conda: {e:#}"),
+        }
+    }
     crate::effects::add_to(&mut items);
     if let Some(src) = source.as_deref() {
         items.retain(|i| match src {
@@ -637,6 +684,11 @@ pub(crate) fn install(store: &Store, profiles: &Profiles, packages: Vec<String>)
     let packages: Vec<String> = written.iter().map(|p| index::strip_nixpkgs(p).to_string()).collect();
     for p in packages.iter().filter(|p| crate::releases::is_release(p)) {
         if let Some((message, hint)) = crate::releases::problem(p) {
+            return Err(errors::coded_hint(errors::Code::InvalidFile, format!("{message}; nothing was changed"), hint));
+        }
+    }
+    for p in packages.iter().filter(|p| crate::conda::is_conda(p)) {
+        if let Some((message, hint)) = crate::conda::problem(p) {
             return Err(errors::coded_hint(errors::Code::InvalidFile, format!("{message}; nothing was changed"), hint));
         }
     }
@@ -765,6 +817,9 @@ pub(crate) fn remove(store: &Store, profiles: &Profiles, packages: Vec<String>) 
                 let other = casks::token(&name).map(String::from).unwrap_or_else(|| format!("{}{name}", casks::PREFIX));
                 these = config::remove_package_in(&text, &other, &dir);
             }
+            if let ([(on, line), ..], true) = (config::only_elsewhere(&text, &name).as_slice(), these.is_empty()) {
+                return Err(errors::coded_hint(errors::Code::NotFound, format!("{name} isn't installed here: {} lists it on line {line}, in {on}, which isn't for this computer; nothing was changed", said_file(&file, &profiles)), "Take that line out of the file, or remove the package on a computer the block is for."));
+            }
             if these.is_empty() {
                 return Err(errors::coded_hint(errors::Code::NotFound, format!("{name} isn't installed: {} doesn't list it, so there's nothing to remove", said_file(&file, &profiles)), "`nami list` shows what's installed."));
             }
@@ -823,6 +878,9 @@ pub(crate) fn upgrade(store: &Store, profiles: &Profiles, dry_run: bool, json: b
     // Programs from repositories' releases with a newer one.
     if dry_run && !only_flathub {
         ups.extend(crate::releases::updates(&profiles.current_packages()?).into_iter().map(|(attr, from, to)| query::Update { attr, from, to }));
+    }
+    if dry_run && !only_flathub {
+        ups.extend(crate::conda::updates(store, &profiles.current_packages()?).into_iter().map(|(attr, from, to)| query::Update { attr, from, to }));
     }
     if json && dry_run {
         println!("{}", serde_json::to_string(&ups)?);
@@ -1141,7 +1199,7 @@ fn confirm_lang(root: &std::path::Path, given: &str, listed: &[String], lock: &s
     if !terminal {
         return Err(errors::coded_hint(
             errors::Code::NeedsInput,
-            format!("{p} is built here from its registry's source, which runs as it's built; nothing was changed"),
+            format!("{p} is built here from its source, which runs code as it's built; nothing was changed"),
             format!("Read what it does above, then: nami install --yes {approved}"),
         ));
     }

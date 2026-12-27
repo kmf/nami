@@ -35,7 +35,7 @@ user ada {
 }
 ```
 
-It describes, and has no variables, conditions or loops. A name without an import is an error, whose hint says the import to write. `nami options --json` has every word with an example. Change a file with `nami config` (below) rather than by hand: it writes the imports too. A file in YAML (user.nami.yaml) is from before and keeps working: edit it as YAML (`packages:` with `- name` lines, no imports), or with `nami config`. Converting it is the person's to ask for (`nami migrate`).
+It describes, and has no variables or loops. Its one condition is `on`, directly inside `user`, `system`, `project`, `package` or `setup`: `on macos { ... }`, `on linux arm { ... }`, `on x86 { ... }`, `on host laptop { ... }`. The block only adds to the one it's in: a key with two different values is an error, there's no else, and no `on` in an `on`. Every block is checked on every computer, and a change in one that isn't for this computer is still a change under the person's rules for agents. `nami install` and `nami config` write in the main block; edit an `on` block in the file, then run `nami check`, and `nami check --for macos-arm --json` (or `linux-x86`, `linux-arm`, `macos-x86`) for another system. A name without an import is an error, whose hint says the import to write. `nami options --json` has every word with an example. Change a file with `nami config` (below) rather than by hand: it writes the imports too. A file in YAML (user.nami.yaml) is from before and keeps working: edit it as YAML (`packages:` with `- name` lines, no imports), or with `nami config`. Converting it is the person's to ask for (`nami migrate`).
 
 ## Rules
 
@@ -81,7 +81,7 @@ NAMI_NONINTERACTIVE=1 nami install --user --json gimp ripgrep --why "You asked f
 NAMI_NONINTERACTIVE=1 nami remove --user --json gimp
 ```
 
-Names are what `nami search` gives (`ripgrep`), a version (`nodejs@22`), or one from another source with that in front (`flathub:org.gimp.GIMP`, `npm:prettier`, `github:sharkdp/bat` for a repository's newest release). Each goes into their user.nami, with its import, and is installed at once.
+Names are what `nami search` gives (`ripgrep`), a version (`nodejs@22`), or one from another source with that in front (`flathub:org.gimp.GIMP`, `npm:prettier`, `github:sharkdp/bat` for a repository's newest release, `conda:ffmpeg` from conda-forge, `swift:github.com/nicklockwood/SwiftFormat` for a Swift package). Each goes into their user.nami, with its import, and is installed at once.
 
 - `needs_admin`: it sets up the computer for everyone (a service, files in /etc, a driver: docker, steam, tailscale), or it's one of the system's apps. Propose it instead (below); the error's hint has the edit.
 - `needs_person`: the person's rules for agents don't allow it (a source, a size, software that isn't free). Ask the person.

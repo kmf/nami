@@ -49,7 +49,7 @@ sonames:
   libffi.so.8: libffi
   libpcre2-8.so.0: pcre2
   libexpat.so.1: expat
-  libxml2.so.2: libxml2
+  libxml2.so.2: libxml2_13
   libxml2.so.16: libxml2
   libxslt.so.1: libxslt
   libyaml-0.so.2: libyaml

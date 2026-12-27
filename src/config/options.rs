@@ -14,7 +14,7 @@ pub const OPTIONS: &[Option_] = &[
     Option_ {
         key: "packages",
         kind: "names, one to a line: a name, a name and a version, or a name with its own setup in { }",
-        summary: "What to install, a name to a line, each imported at the top of the file. `from nixpkgs import firefox` is the catalog's (`nami search` finds names); a name alone is the newest. `firefox 150` is the newest 150.x, `python3 3.12.4` exactly that (`nami versions <name>` lists them). A package's own setup goes in `{ }` after its name: its files (`~/.gitconfig` in user.nami, `/etc/...` in system.nami), its desktop settings by schema (`org.gnome.TextEditor`), `login-shell true` (zsh, fish), `version`, and for a Python its packages (`with`). On namiOS, a program that needs the computer set up (`docker`, `steam`, `tailscale`) comes with that in system.nami; `exclude setup` in its `{ }` leaves it out (`nami info docker` lists it). What's no one package's goes in the file's own `files`, `settings`, `environment`...; services are in `services`. The sources to import from: `nixpkgs`; `nami` for what only nami has, such as a set of packages and settings (`namios-base`, `printing`); `flathub`, apps installed with Flatpak for you alone (user.nami); `aur`, built here; `pypi`, `npm`, `crates`, `go`, `gem`, `dotnet`, `hackage` and `luarocks`, a registry's command-line tools, built here; `github` (`from github import sharkdp/bat`), `gitlab` and `forgejo` (`codeberg.org/owner/repo`), prebuilt programs from a repository's releases; `github.com/owner/repo`, community packages; a folder (`./packages`). On a Mac, `cask` is an app from Homebrew's casks, put in Applications, in nami Apps; `formula` a command-line tool from Homebrew's formulae; `appstore` an App Store app, by its name in lowercase with hyphens (`final-cut-pro`) or its id (user.nami). Linux leaves these three out. `as` gives one another name: `from flathub import org.gimp.GIMP as gimp`. `bundle:github:<owner>/<repo>` (or `bundle:https://<folder>`), written as it is, is an app made with `nami bundle`, with the `key` its updates are signed with. An entry ending in .nami is a setup of your own: a file next to this one (`./work.nami`), or one in a git repo (`github:owner/repo/gaming.nami`, `@ref` for a branch or tag; `git+https://host/repo.git@v2#gaming.nami`), pinned in nami.lock the first time (`nami layers --update` moves it). What a setup says goes underneath this file: sets joined, settings merged, and where both say something, this file wins. A file builds on one setup at most. `nami show --flat` prints it all, each line with the file it came from.",
+        summary: "What to install, a name to a line, each imported at the top of the file. `from nixpkgs import firefox` is the catalog's (`nami search` finds names); a name alone is the newest. `firefox 150` is the newest 150.x, `python3 3.12.4` exactly that (`nami versions <name>` lists them). A package's own setup goes in `{ }` after its name: its files (`~/.gitconfig` in user.nami, `/etc/...` in system.nami), its desktop settings by schema (`org.gnome.TextEditor`), `login-shell true` (zsh, fish), `version`, and for a Python its packages (`with`). On namiOS, a program that needs the computer set up (`docker`, `steam`, `tailscale`) comes with that in system.nami; `exclude setup` in its `{ }` leaves it out (`nami info docker` lists it). What's no one package's goes in the file's own `files`, `settings`, `environment`...; services are in `services`. The sources to import from: `nixpkgs`; `nami` for what only nami has, such as a set of packages and settings (`namios-base`, `printing`); `flathub`, apps installed with Flatpak for you alone (user.nami); `aur`, built here; `pypi`, `npm`, `crates`, `go`, `gem`, `dotnet`, `hackage` and `luarocks`, a registry's command-line tools, built here; `swift` (`from swift import github.com/nicklockwood/SwiftFormat as swiftformat`), a Swift package's programs; `conda`, conda-forge's packages; `github` (`from github import sharkdp/bat`), `gitlab` and `forgejo` (`codeberg.org/owner/repo`), prebuilt programs from a repository's releases; `github.com/owner/repo`, community packages; a folder (`./packages`). On a Mac, `cask` is an app from Homebrew's casks, put in Applications, in nami Apps; `formula` a command-line tool from Homebrew's formulae; `appstore` an App Store app, by its name in lowercase with hyphens (`final-cut-pro`) or its id (user.nami). Linux leaves these three out. `as` gives one another name: `from flathub import org.gimp.GIMP as gimp`. `bundle:github:<owner>/<repo>` (or `bundle:https://<folder>`), written as it is, is an app made with `nami bundle`, with the `key` its updates are signed with. An entry ending in .nami is a setup of your own: a file next to this one (`./work.nami`), or one in a git repo (`github:owner/repo/gaming.nami`, `@ref` for a branch or tag; `git+https://host/repo.git@v2#gaming.nami`), pinned in nami.lock the first time (`nami layers --update` moves it). What a setup says goes underneath this file: sets joined, settings merged, and where both say something, this file wins. A file builds on one setup at most. `nami show --flat` prints it all, each line with the file it came from.",
         example: r#"from nixpkgs import {
 	python3
 	openssh
@@ -50,6 +50,37 @@ system {
 	format 1
 	packages {
 		htop
+	}
+}"#,
+    },
+    Option_ {
+        key: "on (user.nami, a block)",
+        kind: "a system (macos, linux), a processor (arm, x86), both, or host and a computer's name; then a block",
+        summary: "Lines for some computers, directly inside `user`, `system`, `project` or `package`: `on macos`, `on linux arm`, `on x86`, `on host laptop`. The block takes the same keys as the block it's in and only adds to it: sets are united, blocks are merged, and a key given two different values, on a computer where both apply, is an error that names both lines. There's no else, and no `on` in an `on`. Every `on` block is checked on every computer.",
+        example: r#"from nixpkgs import {
+	ripgrep
+	wl-clipboard
+}
+from cask import rectangle
+
+user ada {
+	packages {
+		ripgrep
+	}
+	on macos {
+		packages {
+			rectangle
+		}
+	}
+	on linux {
+		packages {
+			wl-clipboard
+		}
+	}
+	on host laptop {
+		environment {
+			SCALE "2"
+		}
 	}
 }"#,
     },

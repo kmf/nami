@@ -125,13 +125,18 @@ winget-thing = { version = "1", os = ["windows"] }
 "ubi:sharkdp/bat" = "0.25"
 "asdf:mise-plugins/mise-x" = "1"
 "github:casey/just" = "ref:main"
+"conda:ffmpeg" = "7"
+"conda:samtools" = { version = "1", channel = "bioconda" }
+"spm:nicklockwood/SwiftFormat" = "0.55"
+"spm:https://github.com/yonaskolb/Mint.git" = "latest"
+"spm:https://example.org/a/b.git" = "latest"
 kontrol = "1"
 [settings]
 disable_tools = ["kontrol"]
 "#,
         )],
     );
-    let mut want = vec!["nodejs@22", "python3@3.13", "corretto21", "cargo@1.90", "rustc@1.90", "clippy@1.90", "rustfmt@1.90", "rust-analyzer", "kubernetes-helm@3", "yq-go@4", "npm:vercel", "terraform@1.9", "npm:@angular/cli@19", "pypi:black@24", "crates:eza", "go:golang.org/x/tools/gopls@v0.17.0", "go:github.com/mikefarah/yq/v4", "gem:rubocop@1.60", "dotnet:csharpier@1.0"];
+    let mut want = vec!["nodejs@22", "python3@3.13", "corretto21", "cargo@1.90", "rustc@1.90", "clippy@1.90", "rustfmt@1.90", "rust-analyzer", "kubernetes-helm@3", "yq-go@4", "npm:vercel", "terraform@1.9", "npm:@angular/cli@19", "pypi:black@24", "crates:eza", "go:golang.org/x/tools/gopls@v0.17.0", "go:github.com/mikefarah/yq/v4", "gem:rubocop@1.60", "dotnet:csharpier@1.0", "conda:ffmpeg@7", "swift:github.com/nicklockwood/SwiftFormat@0.55", "swift:github.com/yonaskolb/Mint"];
     if crate::lang::is_source("github") {
         want.push("github:sharkdp/bat@0.25");
     } else {
@@ -142,7 +147,7 @@ disable_tools = ["kontrol"]
     want.sort();
     assert_eq!(had, want, "{text}");
     assert!(text.contains("yq/v4 as yq"), "{text}");
-    for l in ["node 20", "rust-src", "wasm32-wasip1", "[tools] oc:", "`os = [\"linux\"]`", "winget-thing", "extras", "git repository", "asdf backend", "ref:main", "kontrol"] {
+    for l in ["node 20", "rust-src", "wasm32-wasip1", "[tools] oc:", "`os = [\"linux\"]`", "winget-thing", "extras", "git repository", "asdf backend", "ref:main", "kontrol", "channel bioconda", "not a repository on GitHub or GitLab"] {
         assert!(not.iter().any(|n| n.contains(l)), "{l}: {not:#?}");
     }
 }

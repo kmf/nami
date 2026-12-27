@@ -13,7 +13,11 @@ pub mod all;
 #[path = "lang/edit.rs"]
 mod edit;
 #[allow(unused_imports)] // (nami's apps use some of them.)
-pub use edit::{bare, name, places, put, quote};
+pub use edit::{bare, name, places, put, put_raw, quote};
+#[path = "lang/on.rs"]
+mod on;
+#[allow(unused_imports)] // (nami's apps use some of them.)
+pub use on::{has_on, host_is, is_on, kinds_of_computer, names_its_computer, not_there, on_at, other_computers, other_computers_of, parts, places_elsewhere, raw, raw_places, same_sets, seen_here, Facts};
 
 use serde_yaml::value::{Tag, TaggedValue};
 use serde_yaml::{Mapping, Value};
@@ -85,7 +89,7 @@ const AGENT_SETS: [&str; 2] = ["allow", "sources"];
 const PACKAGES: [&str; 9] = ["packages", "exclude", "requires", "runtime-requires", "desktop", "login-screen", "kernel", "extends", "tools"];
 /// Where a package can come from besides a folder and a repository, by the name it's imported
 /// from: nami's own, nixpkgs, and the others, which YAML has in front (`flathub:org.gimp.GIMP`).
-const SOURCES: [&str; 18] = ["nami", "nixpkgs", "flathub", "aur", "cask", "formula", "appstore", "pypi", "npm", "crates", "go", "gem", "dotnet", "hackage", "luarocks", "github", "gitlab", "forgejo"];
+const SOURCES: [&str; 20] = ["nami", "nixpkgs", "flathub", "aur", "cask", "formula", "appstore", "pypi", "npm", "crates", "go", "gem", "dotnet", "hackage", "luarocks", "swift", "conda", "github", "gitlab", "forgejo"];
 /// Of those, where a program is a repository's releases: `from github import sharkdp/bat`.
 const FORGES: [&str; 3] = ["github", "gitlab", "forgejo"];
 
@@ -415,6 +419,10 @@ struct Item {
 struct Reader {
     tokens: Vec<At>,
     at: usize,
+    /// How many blocks in it is, and whether the file's own can have an `on`; those it had.
+    deep: usize,
+    takes_on: bool,
+    on: Vec<on::Branch>,
 }
 
 impl Reader {
@@ -456,13 +464,22 @@ impl Reader {
         })
     }
     fn rows(&mut self, opened: usize) -> Result<Vec<Row>, Mistake> {
+        self.deep += 1;
         let mut out = Vec::new();
         loop {
             self.skip();
-            let name_to = self.here().to;
+            let (name_from, name_to) = (self.here().from, self.here().to);
             let (t, line) = self.next();
             let name = match t {
-                Token::Mark('}') => return Ok(out),
+                Token::Mark('}') => {
+                    self.deep -= 1;
+                    return Ok(out);
+                }
+                Token::Word(w) if w == "on" && self.deep == 1 && self.takes_on => {
+                    let b = self.on(line, name_from)?;
+                    self.on.push(b);
+                    continue;
+                }
                 Token::Eof => return Err(mistake(opened, "this { is never closed")),
                 Token::Word(w) => Node::Word(w),
                 Token::Text(s) => Node::Text(s),
@@ -769,7 +786,11 @@ fn under(path: &[&str], k: &str, n: &Node, line: usize) -> Result<Value, Mistake
 struct Section {
     kind: String,
     title: String,
+    /// Its own lines, without its `on` blocks.
     body: Node,
+    on: Vec<on::Branch>,
+    /// The names its own lines have by an import.
+    uses: std::collections::HashSet<String>,
     line: usize,
     end: usize,
     /// Where its title is on its line.
@@ -794,7 +815,7 @@ struct File {
 }
 
 fn file(src: &str) -> Result<File, Mistake> {
-    let mut r = Reader { tokens: tokens(src)?, at: 0 };
+    let mut r = Reader { tokens: tokens(src)?, at: 0, deep: 0, takes_on: false, on: Vec::new() };
     let mut out = File { imports: Vec::new(), sections: Vec::new(), direct: Default::default() };
     loop {
         r.skip();
@@ -832,22 +853,30 @@ fn file(src: &str) -> Result<File, Mistake> {
         if out.sections.iter().any(|s| s.title == title) {
             return Err(mistake(line, format!("there's a test {title:?} already")));
         }
+        r.takes_on = on::takes_on(&kind);
         let mut body = r.value()?;
+        let mut on = std::mem::take(&mut r.on);
         if let Node::Rows(rows) = &mut body {
+            on::not_in(&kind, rows)?;
             rows.iter_mut().for_each(by_name);
         }
+        on.iter_mut().for_each(|b| b.rows.iter_mut().for_each(by_name));
         if kind != "test" && !matches!(body, Node::Rows(_)) {
             return Err(mistake(line, format!("{kind} {title} needs a {{ on its line")));
         }
-        out.sections.push(Section { kind, title, body, line, end: r.ended(), title_at });
+        out.sections.push(Section { kind, title, body, on, uses: Default::default(), line, end: r.ended(), title_at });
     }
-    let mut used = std::collections::HashSet::new();
+    let loose = src.starts_with(GENERATED);
     for s in out.sections.iter_mut().filter(|s| s.kind != "test") {
         if let Node::Rows(rows) = &mut s.body {
-            resolve(&s.kind, &s.title, src.starts_with(GENERATED), rows, &out.imports, &mut used, &mut out.direct)?;
+            resolve(&s.kind, &s.title, loose, rows, &out.imports, &mut s.uses, &mut out.direct)?;
+        }
+        for b in &mut s.on {
+            resolve(&s.kind, &s.title, loose, &mut b.rows, &out.imports, &mut b.uses, &mut out.direct)?;
         }
     }
-    match out.imports.iter().find(|i| !used.contains(&i.here)) {
+    let used = |i: &Import| out.sections.iter().any(|s| s.uses.contains(&i.here) || s.on.iter().any(|b| b.uses.contains(&i.here)));
+    match out.imports.iter().find(|i| !used(i)) {
         Some(i) => Err(hinted(i.line, format!("{} is imported and never used", i.here), "List it under packages, or take the import out.")),
         None => Ok(out),
     }
@@ -865,7 +894,8 @@ fn by_name(r: &mut Row) {
     }
 }
 
-/// The file as the value its YAML would be.
+/// The file as the value its YAML would be, on the computer it's read for ([`Facts::now`]). What's
+/// wrong in an `on` block is said on every computer.
 pub fn from_str(src: &str) -> Result<Value, Mistake> {
     let f = file(src)?;
     let mut out = Mapping::new();
@@ -875,25 +905,41 @@ pub fn from_str(src: &str) -> Result<Value, Mistake> {
             continue;
         }
         let Node::Rows(rows) = &s.body else { continue };
-        let (tests, rows) = split_tests(rows)?;
-        if let Some((_, row)) = tests.first().filter(|_| s.kind != "package") {
-            return Err(hinted(row.line, format!("a {} has no tests of its own", s.kind), "What to check on a computer goes in a checks.nami, next to a package."));
+        if s.on.is_empty() {
+            out.extend(mapping_of(&s.kind, &s.title, rows)?);
+            continue;
         }
-        let Value::Mapping(body) = settings(&rows, &|name, n, line| word(&s.kind, name, n, line))? else { continue };
-        if let Some(key) = titled(&s.kind, |k| body.contains_key(k)).filter(|_| !s.title.is_empty()) {
-            out.insert(key.into(), s.title.as_str().into());
+        mapping_of(&s.kind, "", rows)?;
+        for b in &s.on {
+            mapping_of(&s.kind, "", &b.rows)?;
         }
-        for (k, v) in body {
-            out.insert(yaml_key(k.as_str().unwrap_or_default()).into(), v);
-        }
-        if !tests.is_empty() {
-            let tests = tests.iter().map(|(title, r)| Ok((title.as_str().into(), a_test(title, &r.values[1], r.line)?))).collect::<Result<Mapping, Mistake>>()?;
-            out.insert("test".into(), tests.into());
-        }
-        one_list(&mut out);
-        inner_words(&mut out, false);
+        s.agrees()?;
+        out.extend(mapping_of(&s.kind, &s.title, &s.rows_on(&s.facts())?)?);
     }
     Ok(Value::Mapping(out))
+}
+
+/// The lines of a `kind` block named `title`, as YAML would have them.
+fn mapping_of(kind: &str, title: &str, rows: &[Row]) -> Result<Mapping, Mistake> {
+    let mut out = Mapping::new();
+    let (tests, rows) = split_tests(rows)?;
+    if let Some((_, row)) = tests.first().filter(|_| kind != "package") {
+        return Err(hinted(row.line, format!("a {kind} has no tests of its own"), "What to check on a computer goes in a checks.nami, next to a package."));
+    }
+    let Value::Mapping(body) = settings(&rows, &|name, n, line| word(kind, name, n, line))? else { return Ok(out) };
+    if let Some(key) = titled(kind, |k| body.contains_key(k)).filter(|_| !title.is_empty()) {
+        out.insert(key.into(), title.into());
+    }
+    for (k, v) in body {
+        out.insert(yaml_key(k.as_str().unwrap_or_default()).into(), v);
+    }
+    if !tests.is_empty() {
+        let tests = tests.iter().map(|(title, r)| Ok((title.as_str().into(), a_test(title, &r.values[1], r.line)?))).collect::<Result<Mapping, Mistake>>()?;
+        out.insert("test".into(), tests.into());
+    }
+    one_list(&mut out);
+    inner_words(&mut out, false);
+    Ok(out)
 }
 
 /// What a block's title is: the computer's name, or a built package's. (One that only sets things

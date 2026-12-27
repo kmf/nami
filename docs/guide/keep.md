@@ -10,6 +10,8 @@ nami.lock records the exact version of everything your file installs. Packages f
 | Community packages and packages in a GitHub repository (`github:owner/repo#name`) | A commit |
 | The AUR (`aur:`) | A commit; each source and Arch package by its sha256 |
 | PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks (`pypi:`, `npm:`, `crates:`, `go:`, `gem:`, `dotnet:`, `hackage:`, `luarocks:`) | A version; each wheel, tarball, crate, module, gem, package, .cabal revision and rock by its sha256 |
+| Swift packages (`swift:`) | A version; the source archive of each package at its commit, each binary target, or the release's artifact bundle, by its sha256 |
+| conda-forge (`conda:`) | A version, and each archive's address and sha256, including dependencies, for each system |
 | GitHub, GitLab and Forgejo releases (`github:`, `gitlab:`, `forgejo:`) | A release, and its file's address and sha256 for each system |
 | `version latest` | A release, and its file's sha256 |
 | Flathub | The commits of the app, its runtime and their extensions |

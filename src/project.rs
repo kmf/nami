@@ -255,7 +255,20 @@ pub fn read(file: &Path) -> Result<Project> {
 pub fn read_with_layers(file: &Path) -> Result<(Project, Vec<crate::layers::Used>)> {
     let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let base = file.parent().unwrap_or(Path::new("."));
+    // What's wrong in an `on` block is said on every computer.
+    for f in crate::config::other_computers(&text, base) {
+        let read = crate::config::as_if_on(&f, || project_of(crate::config::load_project(&text, &file.display().to_string(), base)?.0, file).map(drop));
+        // (A repository it lists that isn't here is fetched there.)
+        read.or_else(|e| if crate::layers::isnt_here(&format!("{e:#}")) { Ok(()) } else { Err(anyhow!("on {f}: {e:#}")) })?;
+    }
     let (value, used) = crate::config::load_project(&text, &file.display().to_string(), base)?;
+    Ok((project_of(value, file)?, used))
+}
+
+fn project_of(value: serde_yaml::Value, file: &Path) -> Result<Project> {
+    if value.is_null() {
+        return Ok(Project::default());
+    }
     if value.get("files").is_some() {
         bail!("{}: files: writes /etc, so it's for the system file, not a project's", file.display());
     }
@@ -265,7 +278,7 @@ pub fn read_with_layers(file: &Path) -> Result<(Project, Vec<crate::layers::Used
         anyhow!("{}: {msg}{hint}", file.display())
     })?;
     check_env_names(file, &project)?;
-    Ok((project, used))
+    Ok(project)
 }
 
 /// Each env: name is one a shell can export, since they're written into shell code.
@@ -339,7 +352,7 @@ fn all_in_catalog(file: &Path, wanted: &[String], index: &Index, pinned: impl Fn
     let unknown: Vec<&str> = wanted
         .iter()
         .map(String::as_str)
-        .filter(|n| !crate::ops::is_remote(n) && !crate::releases::is_release(n) && !Builder::is_recipe(n) && !pinned(n))
+        .filter(|n| !crate::ops::is_remote(n) && !crate::releases::is_release(n) && !crate::conda::is_conda(n) && !crate::langs::is_lang(n) && !crate::aur::is_aur(n) && !Builder::is_recipe(n) && !pinned(n))
         .filter(|n| index.get(n).is_err())
         .collect();
     if unknown.is_empty() {
@@ -380,7 +393,10 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
     let lock_path = dir.join(lock_for(file).file_name().unwrap_or_default());
     let lock_name = lock_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let file_name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let old_lock = lock::load(&lock_path)?;
+    let mut old_lock = lock::load(&lock_path)?;
+    // (Its `on` blocks for other computers keep their pins.)
+    let others = fs::read_to_string(file).map(|t| crate::config::elsewhere(&t, &file.display().to_string(), file.parent().unwrap_or(Path::new(".")), true)).unwrap_or_default();
+    old_lock.without_others(&others, &wanted.iter().cloned().collect());
     let pinned_catalog = old_lock.catalog.as_ref().filter(|_| !upgrade);
     let index = match pinned_catalog {
         Some(c) => match Index::load_pinned(store, &c.sha256, c.source_for(store).as_deref()) {
@@ -403,6 +419,8 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
     let mut locked_now = BTreeMap::new();
     let mut followed_now = BTreeMap::new();
     let mut releases_now = BTreeMap::new();
+    let mut conda_now = BTreeMap::new();
+    let mut downloads_now = old_lock.downloads.clone();
     for name in &wanted {
         if crate::aur::is_aur(name) {
             // Built as said yes to (its commit, and what it needs, in this lock); anything else is
@@ -430,6 +448,44 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
             };
             locked_now.insert(name.clone(), lock::Locked { name: entry.name.clone(), paths: entry.paths.clone(), rev, inputs });
             entries.push(entry);
+            continue;
+        }
+        if crate::langs::is_lang(name) {
+            // A registry's tool, built again from nami.lock's files where it isn't here.
+            let pinned = old_lock.packages.get(name).filter(|_| !upgrade);
+            let l = match pinned {
+                Some(l) if !l.paths.is_empty() && l.paths.iter().all(|p| store.is_valid(crate::store::base_name(p))) => l.clone(),
+                _ => {
+                    let pins = pinned.and_then(|_| old_lock.downloads.get(name).cloned()).unwrap_or_default();
+                    ensure!(!locked || (pinned.is_some() && !pins.is_empty()), "{name} isn't in {lock_name} with its files; run without --locked to add them");
+                    let index = index.as_ref().ok_or_else(|| anyhow!("no package catalog here yet; run `sudo nami update --from ...`"))?;
+                    let b = { let mut b = Builder::new(store, index); b.allow_unfree = project.unfree.unwrap_or(true); b };
+                    let (e, version) = crate::langs::resolve(&b, index, name, pinned.and_then(|l| l.rev.as_deref()), &pins)?;
+                    downloads_now.insert(name.clone(), crate::keep::take_fetched());
+                    entries.push(e.clone());
+                    // (Made again with another nixpkgs its path differs: --locked leaves the lock.)
+                    let l = match pinned.filter(|_| locked) {
+                        Some(l) => l.clone(),
+                        None => lock::Locked { name: e.name, paths: e.paths, rev: Some(version), inputs: Vec::new() },
+                    };
+                    locked_now.insert(name.clone(), l);
+                    continue;
+                }
+            };
+            entries.push(Entry { attr: name.clone(), name: l.name.clone(), paths: l.paths.clone() });
+            locked_now.insert(name.clone(), l);
+            continue;
+        }
+        if crate::conda::is_conda(name) {
+            let unfree = project.unfree.unwrap_or(true);
+            let builder = |index| { let mut b = Builder::new(store, index); b.allow_unfree = unfree; b };
+            let need_index = || index.as_ref().ok_or_else(|| anyhow!("no package catalog here yet; run `sudo nami update --from ...`"));
+            let got = crate::conda::install(&builder, &need_index, store, name, &old_lock, locked, upgrade)?;
+            if let Some(p) = got.pin {
+                conda_now.insert(name.clone(), p);
+            }
+            locked_now.insert(name.clone(), got.locked);
+            entries.push(got.entry);
             continue;
         }
         if crate::releases::is_release(name) && !crate::releases::was_a_package(old_lock.packages.get(name)) {
@@ -555,7 +611,7 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
         None
     };
 
-    let new_lock = lock::Lock {
+    let mut new_lock = lock::Lock {
         version: 1,
         catalog: if pinned_catalog.is_none() { lock::catalog(&store.var_dir()) } else { old_lock.catalog.clone() },
         packages: locked_now,
@@ -566,12 +622,14 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
         followed: followed_now,
         // A project's lock keeps no Flathub apps; what its packages were made from is kept as it was.
         flathub: old_lock.flathub.clone(),
-        downloads: old_lock.downloads.clone(),
+        downloads: downloads_now,
         opened: old_lock.opened.clone(),
         releases: releases_now,
+        conda: conda_now,
         elsewhere: old_lock.elsewhere.clone(),
         first: old_lock.first.clone(),
     };
+    new_lock.keep_others(&old_lock, &others);
     if locked {
         ensure!(new_lock.packages == old_lock.packages, "{lock_name} would change; run without --locked");
     } else if new_lock != old_lock {

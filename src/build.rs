@@ -64,6 +64,16 @@ pub const FORKED_FROM: &str = "forked-from";
 
 /// How it's built (None: it's the catalog's package of its name) and its setup.
 pub fn split_package(text: &str) -> Result<(Option<serde_yaml::Mapping>, serde_yaml::Mapping)> {
+    // (Its `on` blocks for other computers have to be right too.)
+    for f in crate::lang::other_computers(text) {
+        if let Some(recipe) = f.clone().within(|| split_here(text))?.0 {
+            serde_yaml::from_value::<Recipe>(serde_yaml::Value::Mapping(recipe)).map_err(|e| anyhow!("on {f}: {e}"))?;
+        }
+    }
+    split_here(text)
+}
+
+fn split_here(text: &str) -> Result<(Option<serde_yaml::Mapping>, serde_yaml::Mapping)> {
     crate::lang::ours_are(crate::new::is_package, crate::new::sets_up, crate::new::in_nixpkgs);
     let mut value: serde_yaml::Value = crate::yaml_text::from_str(text)?;
     crate::config::modern_quietly(&mut value, "package.nami")?;

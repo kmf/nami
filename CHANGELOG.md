@@ -3,6 +3,10 @@
 What's new in each release of nami, newest first. Each version links to its
 full notes, the ones the nami app shows in Updates.
 
+## [0.45.0](docs/releases/0.45.0.md) · 2026-12-27
+
+Programs from GitHub, GitLab and Forgejo releases, import of mise projects, and tasks that run only when their inputs change.
+
 ## [0.44.0](docs/releases/0.44.0.md) · 2026-12-27
 
 Builds from source on macOS, repairs of managed files and services, and a Hyprland desktop for namiOS.

@@ -118,6 +118,10 @@ pub struct Lock {
     /// computer it has one for (crate::releases): the same on all of them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub releases: BTreeMap<String, crate::releases::Pin>,
+    /// conda-forge's packages (`conda:ffmpeg`), each with every archive it is for each kind of
+    /// computer (crate::conda).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conda: BTreeMap<String, crate::conda::Pin>,
     /// What the file has for other kinds of computers, kept as it is: one nami.lock serves an
     /// x86_64 computer, an ARM one and a Mac, each with its own packages in it.
     #[serde(skip)]
@@ -148,6 +152,34 @@ pub struct Part {
 impl Lock {
     fn part(&self) -> Part {
         Part { catalog: self.catalog.clone(), packages: self.packages.clone(), runtime: self.runtime.clone(), flathub: self.flathub.clone(), downloads: self.downloads.clone(), opened: self.opened.clone() }
+    }
+
+    /// Without what `load` took from `releases` for this kind of computer that only the file's `on`
+    /// blocks for others list: `mine` is what it lists for this one.
+    pub fn without_others(&mut self, e: &crate::config::Elsewhere, mine: &std::collections::BTreeSet<String>) {
+        let theirs: Vec<String> = self.releases.keys().filter(|n| e.all.contains(*n) && !mine.contains(*n)).cloned().collect();
+        for n in theirs {
+            if self.packages.get(&n).is_some_and(|l| l.paths.is_empty()) {
+                self.packages.remove(&n);
+                self.downloads.remove(&n);
+            }
+        }
+    }
+
+    /// The pins `old` has of what the file lists for other computers, kept: what's the same on every
+    /// kind (repositories, releases), and for one of this kind, `on host tower`, its packages. (Other
+    /// kinds' packages are in [`Lock::elsewhere`], which nothing here changes.)
+    pub fn keep_others(&mut self, old: &Lock, e: &crate::config::Elsewhere) {
+        fn from<T: Clone>(new: &mut BTreeMap<String, T>, old: &BTreeMap<String, T>, of: impl Fn(&str) -> bool) {
+            for (k, v) in old.iter().filter(|(k, _)| of(k)) {
+                new.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
+        from(&mut self.releases, &old.releases, |k| e.all.contains(k));
+        from(&mut self.followed, &old.followed, |k| e.all.contains(k));
+        from(&mut self.packages, &old.packages, |k| e.near.contains(k));
+        from(&mut self.downloads, &old.downloads, |k| e.near.contains(k));
+        from(&mut self.flathub, &old.flathub, |k| e.near.contains(&format!("{}{k}", crate::flathub::PREFIX)));
     }
 
     fn put(&mut self, p: Part) {
@@ -285,6 +317,12 @@ fn read(data: &[u8], system: &str) -> Result<Lock> {
             lock.downloads.insert(entry.clone(), vec![Download { url: f.url.clone(), sha256: f.sha256.clone() }]);
         }
     }
+    for (entry, pin) in &lock.conda {
+        if let Some(e) = pin.get(system).filter(|_| !lock.packages.contains_key(entry)) {
+            lock.packages.insert(entry.clone(), Locked { name: String::new(), paths: Vec::new(), rev: Some(e.version.clone()), inputs: Vec::new() });
+            lock.downloads.insert(entry.clone(), e.packages.clone());
+        }
+    }
     // Older locks named the server: nami's own is its release now.
     if let Some(c) = lock.catalog.as_mut().filter(|c| c.release.is_none())
         && let Some((base, release)) = c.source.as_deref().and_then(release_of)
@@ -316,6 +354,8 @@ pub fn save(path: &Path, lock: &Lock) -> Result<()> {
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         releases: &'a BTreeMap<String, crate::releases::Pin>,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        conda: &'a BTreeMap<String, crate::conda::Pin>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         flathub: &'a BTreeMap<String, FlathubPin>,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         downloads: &'a BTreeMap<String, Vec<Download>>,
@@ -345,6 +385,7 @@ pub fn save(path: &Path, lock: &Lock) -> Result<()> {
         latest: &lock.latest,
         followed: &lock.followed,
         releases: &lock.releases,
+        conda: &lock.conda,
         flathub: &top.flathub,
         downloads: &top.downloads,
         opened: &top.opened,

@@ -407,6 +407,10 @@ fn wrong_key(value: &Value) -> Option<String> {
 
 /// user.nami is a person's file, any other name a computer's.
 pub fn check(text: &str, name: &str, base: &Path, index: Option<&Index>) -> Vec<Diagnostic> {
+    super::elsewhere::everywhere(text, base, index, &|t, index| check_here(t, name, base, index))
+}
+
+fn check_here(text: &str, name: &str, base: &Path, index: Option<&Index>) -> Vec<Diagnostic> {
     let mut out = quietly(|| check_file(text, name, base, index));
     if !out.iter().any(|d| d.message.contains(" is now ")) {
         out.extend(modern_notes(text));
@@ -524,7 +528,8 @@ fn check_file_in(text: &str, name: &str, base: &Path, index: Option<&Index>) -> 
         let msg = e.to_string();
         let msg = msg.strip_prefix(&format!("{file}: ")).unwrap_or(&msg).to_string();
         // A missing folder of its own list is already reported on its line.
-        if !msg.starts_with("no package at ") {
+        // (Nor is a repository's that isn't here, for another computer: it's fetched there.)
+        if !msg.starts_with("no package at ") && !(reading_for_another() && crate::layers::isnt_here(&msg)) {
             let about = super::provides::PARTS.iter().find(|p| msg.starts_with(&format!("{p}: "))).unwrap_or(&"packages");
             out.push(diag(find_line(text, None, about), Severity::Error, msg, None));
         }
@@ -585,7 +590,8 @@ fn check_file_in(text: &str, name: &str, base: &Path, index: Option<&Index>) -> 
                 out.push(diag(line, Severity::Error, format!("settings.{schema}.{key}: {e}"), None));
                 continue;
             }
-            match crate::settings::check_key(schema, key, value) {
+            // (Another kind of computer's apps aren't here to ask.)
+            match if another_kind() { crate::settings::KeyCheck::Unknown } else { crate::settings::check_key(schema, key, value) } {
                 crate::settings::KeyCheck::SchemaMissing => out.push(diag(find_line(text, Some("settings"), schema), Severity::Warning, format!("settings: no schema {schema} on this computer"), Some("it may belong to an app that isn't installed here".into()))),
                 crate::settings::KeyCheck::KeyMissing(keys) => {
                     let names: Vec<&str> = keys.iter().map(String::as_str).collect();
@@ -960,7 +966,9 @@ fn check_packages_in(text: &str, packages: &[String], base: &Path, index: Option
                 out.push(diag(line, Severity::Error, format!("{p}: a Flathub app is named by its id, as flathub:org.gnome.Calculator"), Some("`nami search <word> --flathub` finds them".into())));
             }
         } else if crate::casks::is_cask(p) {
-            if let Some((severity, message, hint)) = crate::casks::check_entry(p) {
+            // (Homebrew's list isn't fetched for a Mac's apps on Linux, and what it can't install is this
+            // kind of computer's.)
+            if let Some((severity, message, hint)) = crate::casks::check_entry(p).filter(|(s, ..)| !reading_for_another() && (*s == Severity::Error || !another_kind())) {
                 out.push(diag(line, severity, message, hint));
             }
         } else if crate::appstore::is_appstore(p) {
@@ -968,7 +976,7 @@ fn check_packages_in(text: &str, packages: &[String], base: &Path, index: Option
                 out.push(diag(line, severity, message, hint));
             }
         } else if crate::formulae::is_formula(p) {
-            if let Some((severity, message, hint)) = crate::formulae::check_entry(p) {
+            if let Some((severity, message, hint)) = crate::formulae::check_entry(p).filter(|(s, ..)| !reading_for_another() && (*s == Severity::Error || !another_kind())) {
                 out.push(diag(line, severity, message, hint));
             }
         } else if crate::bundle_app::is_entry(p) {
@@ -989,7 +997,9 @@ fn check_packages_in(text: &str, packages: &[String], base: &Path, index: Option
         } else if crate::aur::is_aur(p) {
             if crate::aur::name_of(p).is_none() {
                 out.push(diag(line, Severity::Error, format!("{p}: an AUR package is aur:<its name>, as aur:yay"), Some("`nami search <word> --source aur` finds them".into())));
-            } else if let Err(e) = crate::aur::here() {
+            } else if let Some(why) = crate::lang::not_there("aur", &crate::lang::Facts::now()).filter(|_| another_kind()) {
+                out.push(diag(line, Severity::Warning, format!("{p}: left out: {why}"), None));
+            } else if let Err(e) = crate::aur::here().or_else(|e| if another_kind() { Ok(()) } else { Err(e) }) {
                 out.push(diag(line, Severity::Warning, format!("{p}: {e}"), None));
             }
         } else if let Some(lang) = crate::langs::lang_of(p) {
@@ -998,6 +1008,10 @@ fn check_packages_in(text: &str, packages: &[String], base: &Path, index: Option
             }
         } else if crate::releases::is_release(p) {
             if let Some((message, hint)) = crate::releases::problem(p) {
+                out.push(diag(line, Severity::Error, message, Some(hint)));
+            }
+        } else if crate::conda::is_conda(p) {
+            if let Some((message, hint)) = crate::conda::problem(p) {
                 out.push(diag(line, Severity::Error, message, Some(hint)));
             }
         } else if p.starts_with("github:") {
@@ -1020,7 +1034,7 @@ fn check_packages_in(text: &str, packages: &[String], base: &Path, index: Option
 /// A package no binary cache has: say now that it's built here, or left out, not halfway through.
 fn how_its_had(pkg: &crate::index::Package, p: &str, line: usize) -> Option<Diagnostic> {
     // A Mac's catalog says exactly which aren't cached, and which of those it can build.
-    if crate::index::MAC {
+    if crate::lang::Facts::now().system == "macos" {
         return how_a_mac_has_it(pkg, p, line);
     }
     if pkg.cache.is_some() || !(pkg.unfree || pkg.uncached) {
@@ -1080,6 +1094,10 @@ fn check_name_in(index: &Index, p: &str, line: usize, casks: bool) -> Option<Dia
 
 /// A project.nami's problems, with the ways of writing YAML it leaves out.
 pub fn check_project(text: &str, base: &Path, index: Option<&Index>) -> Vec<Diagnostic> {
+    super::elsewhere::everywhere(text, base, index, &|t, index| check_project_here(t, base, index))
+}
+
+fn check_project_here(text: &str, base: &Path, index: Option<&Index>) -> Vec<Diagnostic> {
     let mut out = project_problems(text, base, index);
     out.extend(strict_yaml(text));
     out.sort_by_key(|d| d.line);
@@ -1223,11 +1241,15 @@ pub enum Tier {
 }
 
 pub fn check_tier(text: &str, base: &Path, index: Option<&Index>, tier: Tier) -> Vec<Diagnostic> {
+    super::elsewhere::everywhere(text, base, index, &|t, index| check_tier_here(t, base, index, tier))
+}
+
+fn check_tier_here(text: &str, base: &Path, index: Option<&Index>, tier: Tier) -> Vec<Diagnostic> {
     let name = match tier {
         Tier::System => SYSTEM_FILE,
         Tier::User => USER_FILE,
     };
-    let mut out = check(text, name, base, index);
+    let mut out = check_here(text, name, base, index);
     let Ok(config) = read_config(text, name, base) else { return out };
     if tier == Tier::System {
         for p in config.packages.iter().filter(|p| crate::flathub::is_flathub(p)) {

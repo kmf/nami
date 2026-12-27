@@ -134,8 +134,10 @@ fn tree_key(name: &str, items: &[Item]) -> Option<String> {
 }
 
 /// `url` into `dest`. One that can't be had, or breaks off as it's read, is fetched again twice.
-fn download(store: &Store, url: &str, dest: &Path) -> Result<()> {
-    crate::say!("fetching {url}");
+fn download(store: &Store, url: &str, dest: &Path, say: bool) -> Result<()> {
+    if say {
+        crate::say!("fetching {url}");
+    }
     let mut tries = 0;
     loop {
         let failed = match store.http().get(url).call() {
@@ -160,7 +162,8 @@ fn download(store: &Store, url: &str, dest: &Path) -> Result<()> {
 
 /// One file into `dest`: its local copy, else your keep's by its sha256, else fetched. Held to
 /// its sha256 (or the registry's hash on a first fetch) and kept. Returns its sha256.
-fn get_one(store: &Store, i: &Item, dest: &Path) -> Result<String> {
+/// `say`: a line for each that's fetched.
+fn get_one(store: &Store, i: &Item, dest: &Path, say: bool) -> Result<String> {
     let url = plain_url(&i.file.url);
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
@@ -171,7 +174,7 @@ fn get_one(store: &Store, i: &Item, dest: &Path) -> Result<String> {
     } else if i.file.sha256.as_deref().is_some_and(|s| crate::keep::take_kept(s, dest).is_some()) {
         from_keep = true;
     } else {
-        download(store, url, dest)?;
+        download(store, url, dest, say)?;
     }
     let sha = crate::keep::sha256_file(dest)?;
     match i.file.sha256.as_deref() {
@@ -233,7 +236,7 @@ pub fn fetch_tree(store: &Store, name: &str, items: &[Item], made: &Made) -> Res
                     }
                     let n = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let Some(i) = items.get(n) else { return };
-                    match get_one(store, i, &tmp.join(&i.rel)) {
+                    match get_one(store, i, &tmp.join(&i.rel), true) {
                         Ok(sha) => out.lock().unwrap()[n] = Some(sha),
                         Err(e) => {
                             failed.lock().unwrap().get_or_insert(e);
@@ -265,6 +268,68 @@ pub fn fetch_tree(store: &Store, name: &str, items: &[Item], made: &Made) -> Res
     })();
     let _ = crate::store::remove_tree(&tmp);
     result
+}
+
+/// Each of a set's files on its own in the store, in order: a file that more than one set has, or
+/// that a newer set still has, is fetched once. Those missing are fetched together; each is held
+/// to its sha256, kept, and noted for nami.lock.
+pub fn fetch_each(store: &Store, name: &str, items: &[Item]) -> Result<Vec<String>> {
+    let sources = store.cache_dir().join("sources");
+    fs::create_dir_all(&sources)?;
+    let marker = |i: &Item| -> Result<PathBuf> {
+        ensure!(good_rel(&i.rel) && !i.rel.contains('/'), "{}: {:?} isn't a file's name", i.file.url, i.rel);
+        Ok(sources.join(format!("{}-{}", i.file.sha256.as_deref().with_context(|| format!("{}: no sha256", i.file.url))?, i.rel)))
+    };
+    let mut out: Vec<Option<String>> = Vec::new();
+    for i in items {
+        let had = fs::read_to_string(marker(i)?).ok().map(|p| p.trim().to_string()).filter(|p| store.is_valid(base_name(p)));
+        if let (Some(path), Some(sha)) = (&had, &i.file.sha256)
+            && crate::keep::with_current(|k| k.writable() && !k.has(sha)) == Some(true)
+        {
+            crate::keep::keep_file(&store.phys(path), sha, &i.file.url, "source", &i.file.name);
+        }
+        out.push(had);
+    }
+    let missing: Vec<(usize, &Item)> = items.iter().enumerate().filter(|(n, _)| out[*n].is_none()).collect();
+    if !missing.is_empty() {
+        crate::say!("{name}: fetching {} file{}", missing.len(), if missing.len() == 1 { "" } else { "s" });
+        let tmp = sources.join(format!(".each-{}-{}", std::process::id(), crate::build::sanitize(name)));
+        if tmp.symlink_metadata().is_ok() {
+            crate::store::remove_tree(&tmp)?;
+        }
+        fs::create_dir_all(&tmp)?;
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let failed: std::sync::Mutex<Option<anyhow::Error>> = std::sync::Mutex::new(None);
+        std::thread::scope(|s| {
+            for _ in 0..8.min(missing.len()) {
+                s.spawn(|| {
+                    while failed.lock().unwrap().is_none() {
+                        let Some((n, i)) = missing.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) else { return };
+                        if let Err(e) = get_one(store, i, &tmp.join(n.to_string()), false) {
+                            failed.lock().unwrap().get_or_insert(e);
+                        }
+                    }
+                });
+            }
+        });
+        let added = match failed.into_inner().unwrap() {
+            Some(e) => Err(e),
+            None => missing.iter().try_for_each(|(n, i)| {
+                let at = tmp.join(n.to_string());
+                let path = store.add_path(&at, &i.rel)?;
+                fs::remove_file(&at)?;
+                fs::write(marker(i)?, &path)?;
+                out[*n] = Some(path);
+                Ok(())
+            }),
+        };
+        let _ = crate::store::remove_tree(&tmp);
+        added?;
+    }
+    for i in items {
+        crate::keep::note_fetched(&i.file.url, i.file.sha256.as_deref().unwrap_or_default());
+    }
+    Ok(out.into_iter().map(|p| p.expect("fetched")).collect())
 }
 
 fn good_rel(rel: &str) -> bool {

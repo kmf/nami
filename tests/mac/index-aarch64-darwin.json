@@ -490,5 +490,60 @@
       "out": "/nix/store/00000000000000000000000000000000-nami-test-nowhere-1.0"
     },
     "uncached": true
+  },
+  "zstd": {
+    "name": "zstd-1.6.0",
+    "outputs": {
+      "bin": "/nix/store/mr1mqb3q985k5gssagbsjpg9nifrv0bx-zstd-1.6.0-bin",
+      "dev": "/nix/store/dg9b4lf3llgs512dajbamspfz9x2j7jf-zstd-1.6.0-dev",
+      "doc": "/nix/store/a0lz8bf6x4sp77qncjpccmiwlpdpayyp-zstd-1.6.0-doc",
+      "man": "/nix/store/4710gz98hazq5pbbs3vn6abvpr6j4bwf-zstd-1.6.0-man",
+      "out": "/nix/store/p1c1dgywq86p50z3l9m7hm930p5h5ga0-zstd-1.6.0"
+    },
+    "description": "Zstandard real-time compression algorithm",
+    "homepage": "https://facebook.github.io/zstd/",
+    "mainProgram": "zstd"
+  },
+  "bzip2": {
+    "name": "bzip2-1.0.8",
+    "outputs": {
+      "bin": "/nix/store/4fp73mxnwkb5490affxhk1246nkxk9dq-bzip2-1.0.8-bin",
+      "dev": "/nix/store/qbnplwazhiyplwirfcxph5y21vzyqdqq-bzip2-1.0.8-dev",
+      "man": "/nix/store/cdha4wd2grwfbpv3inxi36slx08lfc94-bzip2-1.0.8-man",
+      "out": "/nix/store/g7w59dg916sr2il5v2m28hvalc8rx505-bzip2-1.0.8"
+    },
+    "description": "High-quality data compression program",
+    "homepage": "https://www.sourceware.org/bzip2",
+    "license": "bzip2-1.0.6"
+  },
+  "swift": {
+    "name": "swift-6.4.2",
+    "outputs": {
+      "doc": "/nix/store/r1rjm4bs2qi85wxkb0ydbwhsynmfpa5a-swift-6.4.2-doc",
+      "man": "/nix/store/np7kv6x1crvk6sh472vn4831v6dzw0f7-swift-6.4.2-man",
+      "out": "/nix/store/ny4a2hsns4qp1813ld3bja7flrcks8hq-swift-6.4.2"
+    },
+    "description": "Swift Programming Language",
+    "homepage": "https://github.com/swiftlang/swift",
+    "mainProgram": "swift",
+    "license": "Apache-2.0"
+  },
+  "swiftpm": {
+    "name": "swiftpm-6.4.2",
+    "outputs": {
+      "dev": "/nix/store/xhxahx15zb79g9nj0c6sicy0n8i1swn1-swiftpm-6.4.2-dev",
+      "out": "/nix/store/zbc9v6spljbpd193vm64c67gc0nwwlrx-swiftpm-6.4.2"
+    },
+    "description": "Package Manager for the Swift Programming Language",
+    "homepage": "https://github.com/swiftlang/swift-package-manager",
+    "license": "Apache-2.0"
+  },
+  "swiftPackages.stdenv": {
+    "name": "stdenv-darwin",
+    "outputs": {
+      "out": "/nix/store/capypcs45hv48ghkh7mjfypy71vlxbd9-stdenv-darwin"
+    },
+    "description": "The default build environment for Unix packages in Nixpkgs",
+    "license": "MIT"
   }
 }

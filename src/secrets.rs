@@ -759,6 +759,16 @@ fn walk(v: &Value, path: &mut Vec<String>, out: &mut Vec<(String, Result<String>
 
 /// [`find`] in a file in nami's language: `secret "..."`.
 fn find_in_language(text: &str) -> Result<Vec<Found>> {
+    // (Those in its `on` blocks too, whichever computers they're for.)
+    let mut out = Vec::new();
+    for part in crate::lang::parts(text) {
+        out.extend(find_in_part(&part)?);
+    }
+    out.sort_by_key(|f| f.start);
+    Ok(out)
+}
+
+fn find_in_part(text: &str) -> Result<Vec<Found>> {
     let spans = crate::lang::secrets(text)?;
     if spans.is_empty() {
         return Ok(Vec::new());
@@ -1474,6 +1484,14 @@ key:
         let mut plain: Value = serde_yaml::from_str("env: { A: { \"!secret\": pw } }").unwrap();
         assert!(mark(&mut plain, "user.nami.yaml", Kind::Nami).unwrap_err().to_string().contains("isn't sealed yet"));
         assert!(written(&serde_yaml::from_str("{ \"!secret\": a, b: c }").unwrap()).is_none() && written(&serde_yaml::from_str("\"!secret\": a").unwrap()).is_some());
+    }
+
+    #[test]
+    fn secrets_in_blocks_for_other_computers() {
+        let text = "user ada {\n\ton macos {\n\t\tenvironment {\n\t\t\tA secret \"mac\"\n\t\t}\n\t}\n\tenvironment {\n\t\tB secret \"all\"\n\t}\n\ton linux {\n\t\tenvironment {\n\t\t\tC secret \"é\"\n\t\t}\n\t}\n}\n";
+        let found = find(text).unwrap();
+        assert_eq!(found.iter().map(|f| (f.line, f.path.as_str(), f.value.as_str())).collect::<Vec<_>>(), [(4, "env.A", "mac"), (8, "env.B", "all"), (12, "env.C", "é")]);
+        assert!(found.iter().all(|f| text[f.start..f.end].starts_with("secret \"")));
     }
 
     #[test]

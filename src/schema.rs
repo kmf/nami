@@ -467,7 +467,8 @@ mod tests {
         for o in crate::config::OPTIONS {
             let (names, scope) = about(o.key);
             // tailscale is a package and a file, not a key of its own.
-            if names == ["tailscale"] || o.key.starts_with("checks.nami") {
+            // (Nor is on: it's the language's, which the schemas' YAML files don't have.)
+            if names == ["tailscale"] || names == ["on"] || o.key.starts_with("checks.nami") {
                 continue;
             }
             let kinds: Vec<&str> = KINDS.iter().copied().filter(|k| *k != "checks" && for_file(scope, k)).collect();

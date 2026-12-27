@@ -5,8 +5,19 @@ use super::*;
 /// [`load_with_layers`]'s value as `nami show` prints it, and the file with its own
 /// sets before nami's package files.
 pub(super) fn load_whole(text: &str, name: &str, base: &Path) -> anyhow::Result<(Value, Value, Vec<crate::layers::Used>)> {
+    // A computer's own file says its name: what it lists is read for that one too.
+    match crate::lang::names_its_computer(text) {
+        Some(f) => f.within(|| load_all(text, name, base)),
+        None => load_all(text, name, base),
+    }
+}
+
+fn load_all(text: &str, name: &str, base: &Path) -> anyhow::Result<(Value, Value, Vec<crate::layers::Used>)> {
     let base = if base.as_os_str().is_empty() { Path::new(".") } else { base };
     let mut layers = crate::layers::Session::new(base);
+    if crate::layers::mode() == crate::layers::Mode::Update {
+        layers.elsewhere = elsewhere(text, name, base, false).layers;
+    }
     let mark = crate::flat::mark();
     SET_ASIDE.with(|o| o.borrow_mut().clear());
     let mut value = load_in(text, name, &top_source(name, base), base, 0, &mut layers, None, Kind::Nami, None);

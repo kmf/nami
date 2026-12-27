@@ -79,13 +79,43 @@ user ada {
 
 | Source | Import |
 |---|---|
-| Catalogs | `nixpkgs`, `cask`, `formula`, `appstore`, `flathub`, `aur`, `pypi`, `npm`, `crates`, `go`, `gem`, `dotnet`, `hackage`, `luarocks` |
+| Catalogs | `nixpkgs`, `cask`, `formula`, `appstore`, `flathub`, `aur`, `pypi`, `npm`, `crates`, `go`, `gem`, `dotnet`, `hackage`, `luarocks`, `conda` ([more](conda.md)) |
+| A Swift package's repository ([more](language-tools.md#swift-packages)) | `from swift import github.com/nicklockwood/SwiftFormat as swiftformat` |
 | A repository's releases ([more](releases.md)) | `from github import sharkdp/bat`, `from gitlab import gitlab-org/cli as glab`, `from forgejo import codeberg.org/mergiraf/mergiraf` |
 | nami's own packages, such as `namios` and `printing` | `nami` |
 | A local folder | `from ./packages import hello` |
 | A GitHub repository | `from github.com/ada/nami-packages import syncthing` |
 
 On the command line, the source is a prefix: `nami install cask:iina` writes the import and lists `iina`. `nami remove iina` removes both.
+
+## Lines for some computers
+
+An `on` block applies to one system, one processor or one computer. The rest of the file applies everywhere:
+
+`~/.config/nami/user.nami`
+
+```hcl
+from nixpkgs import ripgrep
+from cask import rectangle
+
+user ada {
+  packages {
+    ripgrep
+  }
+  on macos {
+    packages {
+      rectangle
+    }
+  }
+  on host laptop {
+    environment {
+      SCALE "2"
+    }
+  }
+}
+```
+
+An `on` block only adds. Every block is checked on every computer. `nami check --for macos-arm` checks the file as on that system. Conditions, conflicts and the lock file: [Conditions](language.md#conditions).
 
 ## Scopes
 

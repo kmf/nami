@@ -76,6 +76,19 @@ user ada {
 
 An included file is a set. A set that is not a `system.nami` or `user.nami` can have any name, and starts with `setup work {`. Sets nest up to eight levels. Each file includes at most one set, so precedence is unambiguous. Paths are relative to the file that contains them.
 
+## Use one file for several computers
+
+An `on` block in a `user.nami` or `system.nami` adds lines for one system, processor or computer ([Conditions](language.md#conditions)). Both ways can be combined:
+
+| Difference between computers | Location |
+|---|---|
+| A few lines | `on macos` or `on host laptop` in `shared/user.nami` or `shared/system.nami`. |
+| A computer's own packages, users, dotfiles or secrets | The computer's folder. |
+
+The files in `shared/` have no name of their own, so `on host` there tests the name of the computer that includes them. A set that starts with `setup` can have `on` blocks too.
+
+`nami check` on the repo checks every `on` block of each file.
+
 ## Dotfiles
 
 Each nami file's `home/` folder mirrors your home, and every file in it is linked ([Dotfiles and program settings](program-settings.md)). A set includes its `home/`: `shared/home/` applies to every computer, `laptop/ada/home/` to the laptop. If both contain a file, the laptop's is linked.

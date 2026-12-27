@@ -45,6 +45,8 @@ nami sync status    # your computers, the last sync, and what came in
 
 Changes are merged by key and by app: apps added on two computers are both kept. If two computers change the same value, the newer change wins. Displays, graphics card, backup drive and sound are per computer and are not synchronized.
 
+`on` blocks are merged like the other settings, also those for other computers ([Conditions](language.md#conditions)).
+
 ## Settings files
 
 Files in `home/` next to `user.nami` ([Dotfiles and program settings](program-settings.md)) are synchronized and linked on each computer.

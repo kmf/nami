@@ -158,6 +158,8 @@ pub fn source_of(entry: &str) -> String {
         "community"
     } else if let Some(f) = entry.split_once(':').and_then(|(s, _)| crate::releases::Forge::by_source(s)).filter(|_| crate::releases::is_release(entry)) {
         f.source()
+    } else if crate::conda::is_conda(entry) {
+        crate::conda::SOURCE
     } else if crate::ops::is_remote(entry) {
         "github"
     } else if crate::build::Builder::is_recipe(entry) {

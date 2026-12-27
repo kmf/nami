@@ -94,7 +94,7 @@ pub fn check_entry(p: &str) -> Option<(crate::config::Severity, String, Option<S
     if !valid_token(tok) {
         return Some((Severity::Error, format!("{p}: a cask is named by its token, as cask:rectangle"), Some("`nami search --source homebrew <word>` finds them".into())));
     }
-    if find(tok).is_some_and(|s| s.mac_only) {
+    if crate::lang::Facts::now().system == "linux" && find(tok).is_some_and(|s| s.mac_only) {
         return Some((Severity::Note, format!("{p}: a Mac app from Homebrew's casks, left out on Linux"), None));
     }
     if version.is_some() {
@@ -111,7 +111,7 @@ pub fn check_entry(p: &str) -> Option<(crate::config::Severity, String, Option<S
 /// but Homebrew has a cask for.
 pub fn check_name(index: &crate::index::Index, p: &str, name: &str, version: Option<&str>) -> Option<(crate::config::Severity, String, Option<String>)> {
     use crate::config::Severity;
-    if !crate::index::MAC || !valid_token(name) {
+    if crate::lang::Facts::now().system != "macos" || crate::config::reading_for_another() || !valid_token(name) {
         return None;
     }
     let pkg = index.get(name).ok();

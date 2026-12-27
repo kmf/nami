@@ -505,7 +505,14 @@ pub(crate) fn arch_catalog(store: &Store, arch: &str) -> Result<(Index, PathBuf,
             (resolved.trim().replace(&here, &format!("index-{system}")), false)
         }
     };
-    let cache = store.cache_dir().join(format!("bundle-index-{system}-{}.json", &format::sha256_hex(from.as_bytes())[..16]));
+    other_catalog(store, &system, &from, own, &store.cache_dir())
+}
+
+/// The catalog at `from`, for the kind of computer `system`. `own`: someone's own, not signed.
+pub(crate) fn other_catalog(store: &Store, system: &str, from: &str, own: bool, dir: &Path) -> Result<(Index, PathBuf, String)> {
+    let arch = system;
+    let from = from.to_string();
+    let cache = dir.join(format!("bundle-index-{system}-{}.json", &format::sha256_hex(from.as_bytes())[..16]));
     if !own
         && let Ok(d) = fs::read(&cache) {
             return Ok((Index::from_json(store, &d)?, cache, from));
@@ -536,6 +543,7 @@ pub(crate) fn arch_catalog(store: &Store, arch: &str) -> Result<(Index, PathBuf,
         data = raw;
     }
     let index = Index::from_json(store, &data)?;
+    fs::create_dir_all(dir)?;
     crate::store::write_atomic(&cache, &data)?;
     Ok((index, cache, from))
 }

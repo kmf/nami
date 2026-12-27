@@ -206,7 +206,7 @@ pub fn check_entry(p: &str, system: bool) -> Option<(crate::config::Severity, St
     if system {
         return Some((Severity::Error, format!("{p}: App Store apps are each person's (their Apple Account's)"), Some("list it in your user.nami".into())));
     }
-    if !crate::index::MAC {
+    if crate::lang::Facts::now().system != "macos" {
         return Some((Severity::Note, format!("{p}: an app from the Mac App Store, left out on Linux"), None));
     }
     None

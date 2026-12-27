@@ -54,7 +54,9 @@ fn said(v: &Option<&Value>) -> Option<String> {
 
 /// An empty file's value is an empty map, like a file of comments.
 pub fn doc(text: &str) -> Result<Value> {
-    let mut said = crate::yaml_text::from_str(text)?;
+    // (With its `on` blocks, each under its condition: another computer's lines are a setting here
+    // like any other.)
+    let mut said = if crate::lang::is(text) { crate::lang::raw(text)? } else { crate::yaml_text::from_str(text)? };
     crate::lang::normal(&mut said);
     Ok(match said {
         Value::Null => Value::Mapping(Mapping::new()),
@@ -90,8 +92,14 @@ fn keyed(s: &[Value]) -> Option<Vec<(String, &Value)>> {
 /// The order of `packages:` means nothing, so a file whose apps are only reordered is the same.
 pub fn norm(v: &Value) -> Value {
     let mut v = v.clone();
-    if let Some(Value::Sequence(s)) = v.as_mapping_mut().and_then(|m| m.get_mut("packages")) {
-        s.sort_by_cached_key(item_key);
+    let sort = |m: &mut Mapping| {
+        if let Some(Value::Sequence(s)) = m.get_mut("packages") {
+            s.sort_by_cached_key(item_key);
+        }
+    };
+    if let Some(m) = v.as_mapping_mut() {
+        sort(m);
+        m.iter_mut().filter(|(k, _)| k.as_str().is_some_and(crate::lang::is_on)).filter_map(|(_, v)| v.as_mapping_mut()).for_each(sort);
     }
     v
 }
@@ -232,6 +240,11 @@ pub fn rewrite(text: &str, to: &Value) -> String {
     if same(&from, to) {
         return text.to_string();
     }
+    // (`nami config`'s edits are of what one computer has.)
+    let on = |v: &Value| v.as_mapping().is_some_and(|m| m.keys().filter_map(Value::as_str).any(crate::lang::is_on));
+    if on(&from) || on(to) {
+        return render(text, to);
+    }
     let mut ops = Vec::new();
     if diff_ops(&from, to, &mut Vec::new(), &mut ops) {
         let mut t = text.to_string();
@@ -265,8 +278,12 @@ pub fn rewrite(text: &str, to: &Value) -> String {
 /// Its first comment lines, then `to`.
 fn render(text: &str, to: &Value) -> String {
     if crate::lang::is(text) {
-        if let Ok(t) = crate::lang::put(text, to) {
+        if let Ok(t) = crate::lang::put_raw(text, to) {
             return t;
+        }
+        // (YAML has no `on` blocks.)
+        if crate::lang::has_on(text) || to.as_mapping().is_some_and(|m| m.keys().filter_map(Value::as_str).any(crate::lang::is_on)) {
+            return text.to_string();
         }
     }
     let head: String = text.lines().take_while(|l| l.trim_start().starts_with('#') || l.trim().is_empty()).filter(|l| !l.trim().is_empty()).map(|l| format!("{l}\n")).collect();
@@ -1689,6 +1706,22 @@ mod tests {
         let out = rewrite(text, &to);
         assert_eq!(doc(&out).unwrap(), to);
         assert!(out.contains("# My setup") && out.contains("- jq # json") && out.contains("# The look"), "{out}");
+    }
+
+    #[test]
+    fn blocks_for_other_computers_are_merged_too() {
+        let file = |on: &str| format!("from nixpkgs import git\nfrom cask import {{\n\trectangle\n{}}}\n\nuser ada {{\n\tpackages {{\n\t\tgit\n\t}}\n\n\t// The Mac's.\n\ton macos {{\n\t\tpackages {{\n\t\t\trectangle // windows\n{on}\t\t}}\n\t}}\n\ton linux {{\n\t\thistory 5\n\t}}\n}}\n", if on.is_empty() { "" } else { "\tzed\n" });
+        // The Mac added zed to its block, and this computer an alias.
+        let (base, theirs) = (file(""), file("\t\t\tzed\n"));
+        let ours = base.replace("\n\t// The Mac", "\taliases {\n\t\tl \"ls\"\n\t}\n\n\t// The Mac");
+        let m = merge(Some(&v(&base)), &v(&ours), &v(&theirs), false);
+        assert!(m.clashes.is_empty(), "{:?}", m.clashes);
+        let out = rewrite(&ours, &m.value);
+        assert_eq!(out, theirs.replace("\n\t// The Mac", "\taliases {\n\t\tl \"ls\"\n\t}\n\n\t// The Mac"));
+        // Both gave one key another value: a clash, by its block.
+        let m = merge(Some(&v(&base)), &v(&base.replace("history 5", "history 6")), &v(&base.replace("history 5", "history 7")), false);
+        assert_eq!(m.clashes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["on linux.history"]);
+        assert!(!summary(&base, &theirs).is_empty());
     }
 
     #[test]

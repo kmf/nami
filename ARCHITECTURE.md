@@ -472,6 +472,7 @@ root.
 - `recipe/` `nami recipe from-url`, `new`, `from-deb`, `update`, and name lookups
 - `push.rs` keygen and push · `replace.rs` `replace` · `flake.rs` flake tools · `python_env.rs` Python with packages
 - `deb.rs` .deb files · `rpm.rs` .rpm files · `elf.rs` ELF dynamic sections
+- `conda/` packages from conda-forge: `repodata.rs` its index and shards, `version.rs` versions and match specs, `solve.rs` which builds fit together, `package.rs` archives made one environment
 - `releases/` programs from GitHub, GitLab and Forgejo releases: `forge.rs` lookups and checksums, `assets.rs` which file is for a computer, `files.rs` unpacking and patching
 
 **Bundles**

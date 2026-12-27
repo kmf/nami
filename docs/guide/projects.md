@@ -89,6 +89,30 @@ project shop {
 
 Commit `project.nami` and `nami.lock`: every clone then gets the same builds. All keys are in [Options](https://namios.dev/docs/reference/options).
 
+Lines for one system or processor go in an `on` block ([more](language.md#conditions)):
+
+`project.nami`
+
+```hcl
+from nixpkgs import {
+  nodejs
+  inotify-tools
+}
+
+project shop {
+  packages {
+    nodejs
+  }
+  on linux {
+    packages {
+      inotify-tools
+    }
+  }
+}
+```
+
+`nami.lock` keeps the packages of each system and processor. `on` blocks can contain tasks and services.
+
 ## Project shell
 
 `nami shell` starts your shell with the project's tools first on `PATH`, its `environment` and the variables its services export.

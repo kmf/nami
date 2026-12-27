@@ -340,6 +340,16 @@ fn sign(top: &Path, programs: &[(String, String)]) -> Result<()> {
 /// The package of the download at `file` (called `asset`): its store path. `what`: as it's said,
 /// `github:sharkdp/bat`.
 pub fn build(cx: &Cx, what: &str, project: &str, version: &str, asset: &str, file: &Path) -> Result<String> {
+    let plain = |n: &str| assets::plain_name(n, project, version);
+    build_from(cx, what, project, version, asset, &|top| {
+        let data = fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+        lay_out(asset, &data, &plain, top, &|| cx.tool("bzip2")).with_context(|| format!("unpacking {asset}"))
+    })
+}
+
+/// The same of files that `lay` puts in the folder it's given (a Swift package's artifact bundle:
+/// langs/swift.rs).
+pub fn build_from(cx: &Cx, what: &str, project: &str, version: &str, asset: &str, lay: &dyn Fn(&Path) -> Result<()>) -> Result<String> {
     let store = cx.store;
     let work = crate::langs::Scratch::new("release")?;
     let tree = work.path().join("tree");
@@ -347,9 +357,7 @@ pub fn build(cx: &Cx, what: &str, project: &str, version: &str, asset: &str, fil
     let own = crate::build::sanitize(&what.replace([':', '/'], "-"));
     let top = tree.join("opt").join(&own);
     let plain = |n: &str| assets::plain_name(n, project, version);
-    let data = fs::read(file).with_context(|| format!("reading {}", file.display()))?;
-    lay_out(asset, &data, &plain, &top, &|| cx.tool("bzip2")).with_context(|| format!("unpacking {asset}"))?;
-    drop(data);
+    lay(&top)?;
     let system = System::here();
     let found = find(&top, asset, project, &plain, system)?;
     for (_, rel) in &found.programs {

@@ -476,5 +476,57 @@
       "out": "/nix/store/00000000000000000000000000000000-nami-test-nowhere-1.0"
     },
     "uncached": true
+  },
+  "zstd": {
+    "name": "zstd-1.5.7",
+    "outputs": {
+      "bin": "/nix/store/98yk459f9vwgmwn1s1nrijzg4fmyw5f8-zstd-1.5.7-bin",
+      "dev": "/nix/store/wx1xigh8i8xbxyjv9q4yjs2acn8f3b5c-zstd-1.5.7-dev",
+      "man": "/nix/store/xp61ddzpv4k7w4p0l7wwhslxlizcpcbm-zstd-1.5.7-man",
+      "out": "/nix/store/6pwgy67ym4p5qkwkhm19giwxg2bhzsy8-zstd-1.5.7"
+    },
+    "description": "Zstandard real-time compression algorithm",
+    "homepage": "https://facebook.github.io/zstd/",
+    "mainProgram": "zstd",
+    "license": "BSD-3-Clause"
+  },
+  "bzip2": {
+    "name": "bzip2-1.0.8",
+    "outputs": {
+      "bin": "/nix/store/s67wl4h89h5i3ih8bcf5icmkx5dqlzhn-bzip2-1.0.8-bin",
+      "dev": "/nix/store/3v9gj76s5baqsn9368sbm2h4q8p19nv4-bzip2-1.0.8-dev",
+      "man": "/nix/store/6fl0ci9rql5a9pymza52xdg6r40sqid5-bzip2-1.0.8-man",
+      "out": "/nix/store/22y9ddfn91wcdmihg627xrqd0ci12ymm-bzip2-1.0.8"
+    },
+    "description": "High-quality data compression program",
+    "homepage": "https://www.sourceware.org/bzip2",
+    "license": "bzip2-1.0.6"
+  },
+  "swift": {
+    "name": "swift-wrapper-5.10.1",
+    "outputs": {
+      "man": "/nix/store/idxpms79svwz65yrggjd1fwfwqr5la2j-swift-wrapper-5.10.1-man",
+      "out": "/nix/store/f828njyllmzrqmxvp0sf5amxr8g6qa1r-swift-wrapper-5.10.1"
+    },
+    "description": "Swift Programming Language",
+    "homepage": "https://github.com/apple/swift",
+    "license": "Apache-2.0"
+  },
+  "swiftpm": {
+    "name": "swiftpm-5.10.1",
+    "outputs": {
+      "out": "/nix/store/0bgbcx5h9vna67v11g0hbbpd4pcch88v-swiftpm-5.10.1"
+    },
+    "description": "Package Manager for the Swift Programming Language",
+    "homepage": "https://github.com/apple/swift-package-manager",
+    "license": "Apache-2.0"
+  },
+  "swiftPackages.stdenv": {
+    "name": "stdenv-darwin",
+    "outputs": {
+      "out": "/nix/store/qxcdzwqd1lpzp92j87ris9g5r3v6a8pi-stdenv-darwin"
+    },
+    "description": "The default build environment for Unix packages in Nixpkgs",
+    "license": "MIT"
   }
 }

@@ -1,4 +1,4 @@
-# Tools from PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage and LuaRocks
+# Tools from PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage, LuaRocks and Swift packages
 
 ## Install a tool
 
@@ -11,6 +11,7 @@ nami install gem:lolcat
 nami install dotnet:csharpier
 nami install hackage:hlint
 nami install luarocks:luacheck
+nami install swift:github.com/nicklockwood/SwiftFormat
 ```
 
 | Entry | Registry | Equivalent command | Built with (from nixpkgs) |
@@ -23,6 +24,7 @@ nami install luarocks:luacheck
 | `dotnet:<id>` | NuGet | `dotnet tool install -g` | the .NET SDK; runs on the .NET runtime |
 | `hackage:<name>` | Hackage | `cabal install` | cabal, GHC |
 | `luarocks:<name>` | LuaRocks | `luarocks install` | LuaRocks, Lua |
+| `swift:<repository>` | None: [a repository](#swift-packages) | `swift build -c release` | Swift |
 
 `@<version>` selects a version: `pypi:ruff@0.8.4`, `npm:@angular/cli@19.0.0`, `go:golang.org/x/tools/cmd/stringer@v0.28.0`, `hackage:ShellCheck@0.11.0`. A LuaRocks version ends in its rockspec's revision: `luarocks:luacheck@1.2.0-1`. In a nami file, the version follows the name in `packages`: `ruff 0.8.4`. Without a version, nami installs the newest.
 
@@ -88,6 +90,46 @@ On a terminal, a plain `nami search` also lists each registry's package with exa
 - **Prebuilt programs.** Wheels and npm packages can contain compiled programs and libraries. nami patches them to use nixpkgs' libraries. If a required library is not found, nothing is installed and nami names it.
 - **Alternatives in nixpkgs.** When nixpkgs has the program too, the install prints its name there: Hackage's hlint is `hlint`, NuGet's csharpier is `csharpier`. `nami install hlint` installs it without a build.
 
+## Swift packages
+
+```sh
+nami install swift:github.com/nicklockwood/SwiftFormat
+nami install swift:github.com/yonaskolb/Mint@0.18
+```
+
+`~/.config/nami/user.nami`
+
+```diff
++ from swift import github.com/nicklockwood/SwiftFormat as swiftformat
+
+  user ada {
+    packages {
++     swiftformat
+    }
+  }
+```
+
+Swift has no registry of tools, so a package is its repository on GitHub or GitLab. Versions are the repository's tags: `1.2.3` or `v1.2.3`. `swiftformat 0.55` is the newest 0.55.x, and a prerelease is installed only when its whole version is given. `nami versions` lists the tags. `nami search <address> --source swift` finds an exact address.
+
+**Artifact bundle.** If the release of the tag contains an artifact bundle (`*.artifactbundle.zip`) with a program for this system, nami installs that program without a build. On Linux it is patched to nixpkgs' libraries, as [programs from releases](releases.md#libraries) are. The SHA-256 is GitHub's, or that of the first download. SwiftFormat and SwiftLint publish such bundles.
+
+**Build from source.** Otherwise nami builds every executable product of the package with nixpkgs' Swift:
+
+- The commit of the tag comes from the repository. The dependencies come from the package's `Package.resolved`, each at its pinned commit. Binary targets are checked against the checksum in the manifest.
+- nami downloads each source archive before the build and records its SHA-256 in `nami.lock`. The archives are not signed.
+- The build runs in nami's build sandbox, without network. The manifests (`Package.swift`), plugins and macros run there, so `nami install` asks first.
+- On Linux, system libraries named in the manifests, such as libxml2 and SQLite, come from nixpkgs.
+
+The first build downloads nixpkgs' Swift compiler and LLVM: about 8 GB unpacked on Linux.
+
+A package is not built if:
+
+- it has dependencies and no `Package.resolved`, or `Package.resolved` does not pin one of them;
+- it depends on a package outside GitHub and GitLab, or from a Swift package registry;
+- it requires a newer Swift than nixpkgs provides. For Intel Macs, nixpkgs provides Swift 5.10;
+- it requires git submodules, which source archives do not contain, or a program outside the sandbox, such as `/usr/bin/env`;
+- it requires Xcode. nami builds with nixpkgs' Swift on macOS too, not with Xcode or the Command Line Tools.
+
 ## Confirmation
 
 If the registry's code runs during the build, `nami install` lists what runs and asks. The default answer is No.
@@ -97,6 +139,7 @@ If the registry's code runs during the build, `nami install` lists what runs and
 | crates.io | Always | The crates' build scripts (`build.rs`) and macros. |
 | RubyGems | For a gem with a native extension | Its `extconf.rb` and Makefile. |
 | Hackage | Always | The packages' Template Haskell; Setup.hs with `build-type: Custom`; the configure script with `build-type: Configure`. |
+| Swift packages | For a build from source, not for an artifact bundle | The package manifests, plugins and macros. |
 | LuaRocks | For a rock that builds with make, cmake, commands or a build backend of its own (its rockspec's `build.type`), or that has install hooks | The rock's build and hooks. |
 
 ```text

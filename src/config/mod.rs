@@ -20,6 +20,7 @@ macro_rules! sealed_example {
 // Must come after sealed_example!, which options.rs and the tests use.
 mod check;
 pub mod computer;
+mod elsewhere;
 mod merge;
 mod options;
 mod packages;
@@ -27,6 +28,7 @@ mod provides;
 mod read;
 
 pub use check::*;
+pub use elsewhere::*;
 pub use merge::*;
 pub use options::*;
 pub use packages::*;
@@ -388,7 +390,7 @@ fn only_on_nami_os_keys(text: &str) -> Vec<String> {
 }
 
 pub fn is_plain_entry(p: &str) -> bool {
-    !(p.starts_with("./") || p.starts_with("../") || p.starts_with('/') || p.starts_with("github:") || crate::releases::is_release(p) || crate::aur::is_aur(p) || crate::langs::is_lang(p) || crate::flathub::is_flathub(p) || crate::casks::is_cask(p) || crate::appstore::is_appstore(p) || crate::formulae::is_formula(p) || crate::bundle_app::is_entry(p) || crate::python_env::parse(p).is_some())
+    !(p.starts_with("./") || p.starts_with("../") || p.starts_with('/') || p.starts_with("github:") || crate::releases::is_release(p) || crate::aur::is_aur(p) || crate::langs::is_lang(p) || crate::conda::is_conda(p) || crate::flathub::is_flathub(p) || crate::casks::is_cask(p) || crate::appstore::is_appstore(p) || crate::formulae::is_formula(p) || crate::bundle_app::is_entry(p) || crate::python_env::parse(p).is_some())
 }
 
 pub const USER_KEYS: &[&str] = &["env", "aliases", "shell", "login-shell", "keep-settings", "namios"];
@@ -615,6 +617,9 @@ pub fn parse_config_in(text: &str, name: &str, base: Option<&Path>) -> anyhow::R
 pub fn load_project(text: &str, name: &str, base: &Path) -> anyhow::Result<(Value, Vec<crate::layers::Used>)> {
     let base = if base.as_os_str().is_empty() { Path::new(".") } else { base };
     let mut layers = crate::layers::Session::project(base);
+    if crate::layers::mode() == crate::layers::Mode::Update {
+        layers.elsewhere = elsewhere(text, name, base, true).layers;
+    }
     let value = load_in(text, name, &top_source(name, base), base, 0, &mut layers, None, Kind::Project, None);
     let used = layers.finish();
     Ok((value?.0, used))

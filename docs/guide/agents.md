@@ -105,12 +105,14 @@ Values of `allow`:
 | `setuid` | Adding a program that runs as root for any user who starts it. |
 | `login` | Changing login (PAM) rules. |
 
-Values of `sources`: `nixpkgs`, `flathub`, `cask`, `formula`, `appstore`, `aur`, `github` (releases, and packages in a GitHub repository, including community packages), `gitlab`, `forgejo`, `folder` (a local package folder), `bundle`, and each registry (`pypi`, `npm`, `crates` and the others).
+Values of `sources`: `nixpkgs`, `flathub`, `cask`, `formula`, `appstore`, `aur`, `github` (releases, and packages in a GitHub repository, including community packages), `gitlab`, `forgejo`, `conda`, `folder` (a local package folder), `bundle`, and each registry (`pypi`, `npm`, `crates`, `swift` and the others).
 
 | File | Owner | Applies to |
 |---|---|---|
 | `~/.config/nami/agents.nami` | You | Your `user.nami`. |
 | `/etc/nami/agents.nami` | Administrators | `system.nami`, and the `user.nami` of any account without its own `agents.nami`. |
+
+The rules also cover changes in [`on` blocks](language.md#conditions) for other computers.
 
 With neither file, the defaults apply: an agent may change `user.nami` from the five default sources. It may not change `system.nami` or add services, setuid programs, login rules or unfree software. `nami check ~/.config/nami/agents.nami` reports errors by line.
 

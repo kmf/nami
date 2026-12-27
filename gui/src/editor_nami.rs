@@ -149,7 +149,16 @@ struct At<'a> {
     inside: bool,
 }
 
+/// Where `at` is. What's in an `on macos {` is as it would be without: the same keys go there.
 fn at(text: &str, at: usize) -> At<'_> {
+    let mut out = as_written(text, at);
+    if out.blocks.len() > 1 && out.blocks[1].0.first() == Some(&"on") && out.blocks[0].0.first().is_some_and(|k| language::kinds().contains(k)) {
+        out.blocks.remove(1);
+    }
+    out
+}
+
+fn as_written(text: &str, at: usize) -> At<'_> {
     let mut out = At { blocks: Vec::new(), row: Vec::new(), inside: false };
     let (mut raw, mut lists, mut start) = (false, 0usize, 0);
     for (n, line) in text.split('\n').enumerate() {
@@ -326,7 +335,7 @@ pub fn block(text: &str, n: usize) -> Option<(usize, usize, usize)> {
     let start: usize = lines[..n].iter().map(|l| l.len() + 1).sum();
     let pad = |l: &str| l.len() - l.trim_start().len();
     // (A closing `}` is still its block's.)
-    let top = at(text, start + pad(line)).blocks.last()?.1;
+    let top = as_written(text, start + pad(line)).blocks.last()?.1;
     let mut depth = 0i32;
     let mut raw = false;
     for (j, l) in lines.iter().enumerate() {
@@ -460,6 +469,9 @@ mod tests {
         assert_eq!(placed("from nixpkgs import fire|\n"), Some((vec![], What::Package, "fire".into())));
         assert_eq!(placed("from nixpkgs import {\n\tfire|\n}\n"), Some((vec![], What::Package, "fire".into())));
         assert_eq!(placed("system x {\n\tusers {\n\t\tada {\n\t\t\tadm|\n"), Some((vec![key("users"), key("ada")], What::Key, "adm".into())));
+        // In an `on` block, what goes in the block it's in.
+        assert_eq!(placed("user x {\n\ton linux arm {\n\t\tpackages {\n\t\t\tfire|\n"), Some((vec![key("packages")], What::Package, "fire".into())));
+        assert_eq!(placed("user x {\n\ton macos {\n\t\talia|\n"), Some((vec![], What::Key, "alia".into())));
         for none in ["system x {\n\t// time|\n", "system x {\n\tkeyboard \"d|\n", "system x {\n\tfiles {\n\t\t/etc/x `\n\t\t\tpack|\n", "from flathub import org|\n", "sys|\n"] {
             assert_eq!(placed(none), None, "{none:?}");
         }

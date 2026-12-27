@@ -49,12 +49,21 @@ pub fn set_mode(m: Mode) {
 }
 
 pub(crate) fn mode() -> Mode {
+    // (What's for another computer is fetched and pinned there.)
+    if crate::config::reading_for_another() {
+        return Mode::Offline;
+    }
     match MODE.load(Ordering::Relaxed) {
         1 => Mode::Locked,
         2 => Mode::Update,
         3 => Mode::Offline,
         _ => Mode::Pin,
     }
+}
+
+/// Whether an error says that a repository isn't pinned or fetched here, and nothing else.
+pub(crate) fn isnt_here(message: &str) -> bool {
+    [" isn't pinned in ", ", but isn't fetched here yet", ", and isn't here yet"].iter().any(|s| message.contains(s))
 }
 
 pub fn is_remote(inc: &str) -> bool {
@@ -338,11 +347,13 @@ pub struct Session {
     pins: Option<BTreeMap<String, Pin>>,
     changed: bool,
     pub used: Vec<Used>,
+    /// The repositories the file has for other computers (its `on` blocks): their pins stay.
+    pub elsewhere: BTreeSet<String>,
 }
 
 impl Session {
     pub fn new(base: &Path) -> Session {
-        Session { lock: Some(crate::lock::path_for(&base.join("x"))), project: false, pins: None, changed: false, used: Vec::new() }
+        Session { lock: Some(crate::lock::path_for(&base.join("x"))), project: false, pins: None, changed: false, used: Vec::new(), elsewhere: BTreeSet::new() }
     }
 
     pub fn project(base: &Path) -> Session {
@@ -441,8 +452,10 @@ impl Session {
     /// Write the pins to nami.lock if they changed; an update keeps only those in use.
     pub fn finish(mut self) -> Vec<Used> {
         let Some(lock_path) = self.lock.clone() else { return self.used };
-        let used: BTreeSet<String> = self.used.iter().map(|u| u.key.clone()).collect();
-        if mode() == Mode::Update && !used.is_empty()
+        let mut used: BTreeSet<String> = self.used.iter().map(|u| u.key.clone()).collect();
+        let any = !used.is_empty();
+        used.append(&mut self.elsewhere);
+        if mode() == Mode::Update && any
             && let Ok(pins) = self.pins() {
                 let before = pins.len();
                 pins.retain(|k, _| used.contains(k));
