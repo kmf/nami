@@ -863,8 +863,16 @@ mod merged_tests {
     #[test]
     fn a_change_for_another_computer_is_one() {
         let file = |on: &str, body: &str| format!("from nixpkgs import {{\n\tgit\n\tjq\n}}\n\nuser ada {{\n\tpackages {{\n\t\tgit\n\t}}\n\ton {on} {{\n\t\tpackages {{\n\t\t\tjq\n\t\t}}\n{body}\t}}\n}}\n");
-        let change = |a: &str, b: &str| change_elsewhere(Some(a), b, "user.nami", Path::new("."), false, &|_| (false, Vec::new())).unwrap();
-        for on in ["macos", "linux arm", "host some-other"] {
+        // As change_in has it: this computer's change, and the others'. (One of these blocks is this
+        // computer's, whichever it is.)
+        let change = |a: &str, b: &str| {
+            let free = |_: &str| (false, Vec::new());
+            let read = |t: &str| crate::config::merged(t, "user.nami", Path::new(".")).unwrap();
+            let mut c = change_of(Some(&read(a)), &read(b), &[], &[], false, &free);
+            c.also(change_elsewhere(Some(a), b, "user.nami", Path::new("."), false, &free).unwrap());
+            c
+        };
+        for on in ["macos", "linux", "linux arm", "arm", "x86", "host some-other"] {
             let old = file(on, "");
             assert!(change(&old, &old).what.is_empty());
             assert_eq!(change(&old, &file(on, "\t\taliases {\n\t\t\tll \"rm -r\"\n\t\t}\n")).what.keys().copied().collect::<Vec<_>>(), [Kind::Settings], "{on}");
