@@ -28,6 +28,10 @@ package greet {
 		# Linked with the installed library, as libtool does: nixpkgs' cc drops an -L it takes for impure.
 		cc main.c -L$out/lib -lgreet -lz -o $out/bin/greet
 		ln $out/bin/greet $out/bin/greet-again
+		# Nothing of nixpkgs' rewrites this one (its strip gives a program with two names one more file).
+		mkdir -p $out/share/greet
+		echo "$out" > $out/share/greet/where
+		ln $out/share/greet/where $out/share/greet/where-again
 		$out/bin/greet
 		`
 

@@ -290,7 +290,10 @@ case $greet in /nix/store/*-greet-1.0) ;; *) fail "nami build greet printed $gre
 otool -L "$greet/bin/greet" | tee "$work/otool.txt"
 grep -q "$greet/lib/libgreet.dylib" "$work/otool.txt" || fail "greet links its library by another path"
 ! grep -rl '/nix/b[0-9a-f][0-9a-f][0-9a-f][0-9a-f]/' "$greet" || fail "the build's folder is named in greet"
-[ "$(stat -f %i "$greet/bin/greet")" = "$(stat -f %i "$greet/bin/greet-again")" ] || fail "greet's hard link is a file of its own"
+[ "$(cat "$greet/share/greet/where-again")" = "$greet" ] || fail "greet's text names another path: $(cat "$greet/share/greet/where-again")"
+[ "$(stat -f %i "$greet/share/greet/where")" = "$(stat -f %i "$greet/share/greet/where-again")" ] || fail "greet's hard link is a file of its own"
+[ "$(stat -f %i "$greet/bin/greet")" = "$(stat -f %i "$greet/bin/greet-again")" ] || echo "NOTE: greet and greet-again are two files (nixpkgs' strip)"
+"$greet/bin/greet-again" || fail "greet-again doesn't run"
 [ "$(uname -m)" != arm64 ] || for f in bin/greet lib/libgreet.dylib; do codesign --verify --verbose "$greet/$f" || fail "greet's $f isn't signed"; done
 ! ls /private/tmp/nami-greet-* 2>/dev/null || fail "what the build left in /tmp is still there"
 ! ls -d /nix/b???? 2>/dev/null || fail "a build folder was left in /nix"
