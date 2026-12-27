@@ -511,6 +511,13 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             }
         }
     }
+    if crate::lang::Facts::now().system != "macos"
+        && let Some(h) = &mut config.home
+        && !h.defaults.is_empty()
+    {
+        eprintln!("{}: leaving out defaults on Linux", file.display());
+        h.defaults.clear();
+    }
     let config = if index::MAC { mac_only(config, file) } else { config };
     let (config, cask_wanted) = casks_of(config, index.as_ref(), file, &left_out, profiles.is_system());
     let (config, appstore_listed, formula_wanted) = mac_sources_of(config, file, &left_out, profiles.is_system());
@@ -932,6 +939,7 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             eprintln!("{}: leaving out {p}: {why}", file.display());
             warnings.push(serde_json::json!({ "reason": "warning", "file": shown_file, "severity": "warning", "message": format!("leaving out {p}: {why}") }));
         }
+        let defaults = profiles.defaults(home.as_ref(), false)?;
         if planning {
             for said in &held {
                 warnings.push(serde_json::json!({ "reason": "warning", "file": shown_file, "severity": "warning", "message": said }));
@@ -962,10 +970,10 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             };
             lock.keep_others(&old_lock, &others);
             let context = PlanContext { file, text: &text, base: &base, sources: &sources, warnings };
-            let plan = plan_of(store, profiles, &context, &wanted, units.as_ref(), etc_files.as_ref())?;
+            let plan = plan_of(store, profiles, &context, &wanted, units.as_ref(), etc_files.as_ref(), defaults)?;
             return Ok(Some((plan, crate::plan_try::Built { wanted, home, units, etc: etc_files, lock, base: base.clone() })));
         }
-        dry_run_report(store, profiles, file, &wanted, units.as_ref(), etc_files.as_ref())?;
+        dry_run_report(store, profiles, file, &wanted, units.as_ref(), etc_files.as_ref(), defaults)?;
         return Ok(None);
     }
     // The file is as it was, or an agent was held to its rules above: but nami.lock may say other
@@ -1158,7 +1166,7 @@ fn service_and_file_lines(store: &Store, profiles: &Profiles, units: Option<&ser
 
 /// The plan: what's added, removed and changed, with where each comes from, what it sets up,
 /// what's downloaded and built, and the hash of it all. It's kept, to say later what changed.
-fn plan_of(store: &Store, profiles: &Profiles, cx: &PlanContext, wanted: &[Entry], units: Option<&services::ServicesState>, etc_files: Option<&etc::EtcState>) -> Result<crate::plan::Plan> {
+fn plan_of(store: &Store, profiles: &Profiles, cx: &PlanContext, wanted: &[Entry], units: Option<&services::ServicesState>, etc_files: Option<&etc::EtcState>, defaults: Vec<String>) -> Result<crate::plan::Plan> {
     use crate::plan::{Change, Downloads, Inputs, Package, Plan, Planned};
     let system = profiles.is_system();
     let have = profiles.current_packages()?;
@@ -1169,7 +1177,7 @@ fn plan_of(store: &Store, profiles: &Profiles, cx: &PlanContext, wanted: &[Entry
     let package = |e: &Entry| Package { entry: e.attr.clone(), name: e.name.clone(), version: tell::name_version(&e.name).1, source: crate::plan::source_of(&e.attr), file: lister(&e.attr), paths: e.paths.clone() };
     // (A deployed file by its place once it's the computer's: the plan is the same wherever it was unpacked.)
     let place = |f: &str| crate::deploy::seen_as(std::path::Path::new(f)).display().to_string();
-    let mut plan = Plan { file: place(&cx.file.display().to_string()), scope: if system { "system" } else { "user" }.into(), ..Default::default() };
+    let mut plan = Plan { defaults, file: place(&cx.file.display().to_string()), scope: if system { "system" } else { "user" }.into(), ..Default::default() };
     for e in &have {
         match wanted.iter().find(|w| w.attr == e.attr) {
             None => plan.packages.remove.push(Package { file: None, ..package(e) }),
@@ -1248,7 +1256,7 @@ fn print_plan(plan: &crate::plan::Plan) -> Result<()> {
     Ok(())
 }
 
-fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wanted: &[Entry], units: Option<&services::ServicesState>, etc_files: Option<&etc::EtcState>) -> Result<()> {
+fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wanted: &[Entry], units: Option<&services::ServicesState>, etc_files: Option<&etc::EtcState>, defaults: Vec<String>) -> Result<()> {
     let have = profiles.current_packages()?;
     let mut lines = Vec::new();
     for e in &have {
@@ -1262,6 +1270,7 @@ fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wa
     let apps = lines.len();
     let (service_lines, files) = service_and_file_lines(store, profiles, units, etc_files);
     lines.extend(service_lines);
+    let n = lines.len() + files.len() + defaults.len();
     if errors::json() {
         let (mut add, mut remove, mut change, mut services) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for l in &lines {
@@ -1276,13 +1285,16 @@ fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wa
                 services.push(serde_json::json!(l));
             }
         }
-        let nothing = lines.is_empty() && files.is_empty();
-        println!("{}", serde_json::json!({ "dry_run": true, "changes": !nothing, "packages": { "add": add, "remove": remove, "change": change }, "services": services, "files": files }));
+        let mut report = serde_json::json!({ "dry_run": true, "changes": n != 0, "packages": { "add": add, "remove": remove, "change": change }, "services": services, "files": files });
+        if !defaults.is_empty() {
+            report["defaults"] = serde_json::json!(defaults);
+        }
+        println!("{report}");
         return Ok(());
     }
     let paint = style::out();
     let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
-    if lines.is_empty() && files.is_empty() {
+    if n == 0 {
         println!("{}", paint.line(&format!("✓ Nothing to change · {name} is in effect")));
         return Ok(());
     }
@@ -1297,8 +1309,7 @@ fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wa
         _ => l.clone(),
     }).collect();
     let (services, notes): (Vec<String>, Vec<String>) = lines[apps..].iter().cloned().partition(|l| !l.starts_with('('));
-    let n = lines.len() + files.len();
-    for l in tell::grouped(&[("Apps", app_lines), ("Services", services), ("Files", files)]) {
+    for l in tell::grouped(&[("Apps", app_lines), ("Services", services), ("Files", files), ("macOS defaults", defaults)]) {
         println!("{}", paint.line(&l));
     }
     for n in notes {

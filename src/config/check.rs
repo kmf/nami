@@ -682,6 +682,14 @@ fn check_file_in(text: &str, name: &str, base: &Path, index: Option<&Index>) -> 
                 out.push(diag(find_line(text, Some("env"), k), Severity::Error, format!("environment: {k:?} isn't a valid variable name"), Some("letters, digits and _ only, not starting with a digit".into())));
             }
         }
+        for (domain, keys) in &h.defaults {
+            for (key, value) in keys {
+                if let Err(e) = crate::mac_defaults::check(domain, key, value) {
+                    let line = find_line(text, Some(domain), key).max(find_line(text, Some("defaults"), domain));
+                    out.push(diag(line, Severity::Error, e.to_string(), None));
+                }
+            }
+        }
         for k in h.aliases.keys() {
             if k.is_empty() || k.contains(|c: char| c.is_whitespace() || "=/'\"$".contains(c)) {
                 out.push(diag(find_line(text, Some("aliases"), k), Severity::Error, format!("aliases: {k:?} can't be an alias name"), None));

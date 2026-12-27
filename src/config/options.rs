@@ -296,6 +296,23 @@ user ada {
 }"#,
     },
     Option_ {
+        key: "defaults (user.nami)",
+        kind: "domain { key value }",
+        summary: "Your macOS preferences. Use a bundle identifier or NSGlobalDomain. Values are text, true/false, integers or decimals. Removing a key restores its original value if it still has the value nami set. Managed preferences are skipped. Some apps need reopening.",
+        example: r#"user ada {
+	defaults {
+		com.apple.dock {
+			autohide true
+			orientation "left"
+			autohide-delay 0.0
+		}
+		NSGlobalDomain {
+			KeyRepeat 2
+		}
+	}
+}"#,
+    },
+    Option_ {
         key: "settings",
         kind: "schema { key value }",
         summary: "Desktop settings (GNOME and other GSettings apps), applied with gsettings. Keys you remove are reset to their defaults; rollback restores earlier values. In system.nami they're what everyone starts with (each person can still change theirs); in user.nami, yours. A tuple or a dictionary is GVariant text, after `gvariant`; a relocatable schema takes its path, `schema:/path/`.",

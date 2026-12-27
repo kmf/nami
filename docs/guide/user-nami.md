@@ -369,6 +369,31 @@ Every apply sets these values again. To manage a value outside nami, remove it f
 
 KDE, niri and sway store settings in files: use [home/](program-settings.md).
 
+## Set macOS preferences
+
+In `user.nami`, group keys by the app's bundle identifier. Use `NSGlobalDomain` for preferences shared across apps.
+
+```hcl
+user ada {
+  defaults {
+    NSGlobalDomain {
+      KeyRepeat 2
+    }
+    com.apple.dock {
+      autohide true
+      autohide-delay 0.0
+      orientation "left"
+    }
+  }
+}
+```
+
+Use quotes for text. Write `0` for an integer and `0.0` for a decimal. Only text, booleans, integers and decimals are supported. Linux ignores this block.
+
+`nami apply --plan` shows which keys already match (`manage`) and which need a write (`set`). Each apply corrects changes made outside nami. Preferences enforced by an administrator are skipped. Some apps need reopening.
+
+On first use, nami saves the previous values privately in `~/.local/state/nami/defaults.json`. Remove a key and apply to restore its original value or clear the override if it was absent. If you changed the key outside nami since the last apply, removing the key preserves your change. Undo uses the same rules.
+
 ## User services
 
 A service in `user.nami` runs as your account, in your session (`systemctl --user`).

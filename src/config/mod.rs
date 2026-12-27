@@ -338,7 +338,7 @@ impl Scope {
             Some(USER_FILE) => Scope::User,
             Some(SYSTEM_FILE | "package.nami") => Scope::System,
             _ => {
-                let personal = ["aliases", "shell", "login-shell"].iter().any(|k| value.get(k).is_some())
+                let personal = ["aliases", "defaults", "shell", "login-shell"].iter().any(|k| value.get(k).is_some())
                     || value.get("files").and_then(Value::as_mapping).is_some_and(|f| f.keys().any(|k| k.as_str().is_some_and(|p| p.starts_with("~/"))));
                 if personal { Scope::User } else { Scope::System }
             }
@@ -393,7 +393,7 @@ pub fn is_plain_entry(p: &str) -> bool {
     !(p.starts_with("./") || p.starts_with("../") || p.starts_with('/') || p.starts_with("github:") || crate::releases::is_release(p) || crate::aur::is_aur(p) || crate::langs::is_lang(p) || crate::conda::is_conda(p) || crate::flathub::is_flathub(p) || crate::casks::is_cask(p) || crate::appstore::is_appstore(p) || crate::formulae::is_formula(p) || crate::bundle_app::is_entry(p) || crate::python_env::parse(p).is_some())
 }
 
-pub const USER_KEYS: &[&str] = &["env", "aliases", "shell", "login-shell", "keep-settings", "namios"];
+pub const USER_KEYS: &[&str] = &["env", "aliases", "defaults", "shell", "login-shell", "keep-settings", "namios"];
 
 /// Keys only a package.nami has: parts of Linux many packages add to.
 pub const PACKAGE_KEYS: &[&str] = &["login", "setuid", "groups", "name-lookup", "drivers", "boot", "secure-boot", "hardware", "libraries", "provides"];
@@ -422,7 +422,7 @@ pub(crate) const FORMER_KEYS: &[(&str, &str)] = &[
 
 pub use crate::format::{FORMAT, NEWER_NAMI, RENAMED_KEYS};
 
-pub const HOME_KEYS: &[&str] = &["env", "aliases", "shell", "login-shell", "files"];
+pub const HOME_KEYS: &[&str] = &["env", "aliases", "defaults", "shell", "login-shell", "files"];
 
 /// A nami file with what it `include:`s. Included files come first and the file wins;
 /// lists are joined, the file's own entries first, and maps merged key by key.
