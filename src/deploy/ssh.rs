@@ -118,10 +118,7 @@ impl Ssh {
             .stderr(std::fs::File::create(&err)?)
             .spawn()
             .context("running ssh: is OpenSSH's client installed?")?;
-        let (mut stdin, input) = (child.stdin.take().context("piped")?, input.to_vec());
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&input);
-        });
+        feed(&mut child, input.to_vec());
         let (send, out) = std::sync::mpsc::channel();
         let stdout = child.stdout.take().context("piped")?;
         std::thread::spawn(move || {
@@ -170,6 +167,15 @@ impl Drop for Ssh {
     }
 }
 
+/// Writes `input` to a command, on a thread of its own. One that ended without reading it (ssh got no
+/// connection) says so by its exit.
+pub fn feed(child: &mut std::process::Child, input: Vec<u8>) -> std::thread::JoinHandle<()> {
+    let mut stdin = crate::pipe::Stdin::of(child);
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    })
+}
+
 /// The child's end, or None once `limit` is over and it's been stopped.
 fn wait(child: &mut Child, limit: Duration) -> Result<Option<std::process::ExitStatus>> {
     let start = Instant::now();
@@ -191,7 +197,9 @@ mod tests {
     use super::*;
 
     fn args(fresh: bool, config: Option<&str>) -> Vec<String> {
-        let ssh = Ssh { config: config.map(PathBuf::from), sockets: Scratch::new(&std::env::temp_dir(), "nami-ssh-test").unwrap() };
+        // (Its folder as a deploy has it: a Mac's own temporary one is too long for a socket.)
+        let mut ssh = Ssh::new(None).unwrap();
+        ssh.config = config.map(PathBuf::from);
         ssh.command("web1", "sh", fresh).get_args().map(|a| a.to_string_lossy().into_owned()).collect()
     }
 

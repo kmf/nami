@@ -119,7 +119,7 @@ fn decompressed(data: &[u8], bzip2: &dyn Fn() -> Result<PathBuf>) -> Result<Vec<
         [0x28, 0xb5, 0x2f, 0xfd, ..] => zstd::stream::read::Decoder::new(data)?.take(PROGRAM_MAX + 1).read_to_end(&mut out)?,
         [b'B', b'Z', b'h', ..] => {
             let mut child = Command::new(bzip2()?.join("bin/bzip2")).arg("-dc").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("running bzip2")?;
-            let mut stdin = child.stdin.take().expect("piped");
+            let mut stdin = crate::pipe::Stdin::of(&mut child);
             let n = std::thread::scope(|s| {
                 s.spawn(move || std::io::Write::write_all(&mut stdin, data));
                 child.stdout.take().expect("piped").take(PROGRAM_MAX + 1).read_to_end(&mut out)

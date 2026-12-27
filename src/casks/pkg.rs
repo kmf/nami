@@ -358,7 +358,7 @@ pub fn remove(rec: &Record, root: bool) -> Result<()> {
                 input.extend_from_slice(p.as_os_str().as_bytes());
                 input.push(0);
             }
-            child.stdin.take().context("sudo's input")?.write_all(&input)?;
+            crate::pipe::Stdin::of(&mut child).write_all(&input)?;
             child.wait()?;
             Ok(())
         };

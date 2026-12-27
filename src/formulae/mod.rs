@@ -581,7 +581,7 @@ fn pour(k: &Keg, before: &[Keg], px: &Prefix, system: bool, linux: Option<&linux
 fn untar(file: &Path, to: &Path) -> Result<bool> {
     let mut tar = Command::new(if crate::index::MAC { "/usr/bin/tar" } else { "tar" }).arg("-xf").arg("-").arg("-C").arg(to).stdin(Stdio::piped()).spawn().context("running tar")?;
     let mut gz = flate2::read::MultiGzDecoder::new(std::io::BufReader::new(std::fs::File::open(file)?));
-    let fed = std::io::copy(&mut gz, &mut tar.stdin.take().context("tar's input")?);
+    let fed = std::io::copy(&mut gz, &mut crate::pipe::Stdin::of(&mut tar));
     let ok = tar.wait()?.success();
     // (tar may stop reading at the archive's end, before the padding after it.)
     Ok(ok && fed.map_or_else(|e| e.kind() == std::io::ErrorKind::BrokenPipe, |_| true))

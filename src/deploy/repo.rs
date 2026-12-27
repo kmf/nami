@@ -113,12 +113,7 @@ fn run(git: &Git, dir: &Path, env: &[(&str, &Path)], args: &[&str], input: Optio
     let mut c = git.cmd(Some(dir));
     c.args(args).envs(env.iter().copied()).env("GIT_TERMINAL_PROMPT", "0").stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().context("running git")?;
-    let writer = input.map(|i| {
-        let (mut stdin, i) = (child.stdin.take().expect("piped"), i.to_vec());
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&i);
-        })
-    });
+    let writer = input.map(|i| super::ssh::feed(&mut child, i.to_vec()));
     let out = child.wait_with_output().context("running git")?;
     if let Some(w) = writer {
         let _ = w.join();

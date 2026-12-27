@@ -208,7 +208,8 @@ fn step(mut c: Command, what: &str, log: &Path, stdin: Option<Vec<u8>>, keep_std
     };
     let out = reader(Box::new(child.stdout.take().expect("piped")), keep_stdout);
     let err = reader(Box::new(child.stderr.take().expect("piped")), false);
-    if let (Some(data), Some(mut w)) = (stdin, child.stdin.take()) {
+    if let (Some(data), Some(w)) = (stdin, child.stdin.take()) {
+        let mut w = crate::pipe::Stdin::new(w);
         std::thread::spawn(move || {
             let _ = w.write_all(&data);
         });

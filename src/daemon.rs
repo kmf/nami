@@ -689,8 +689,8 @@ fn run_for_admin(conn: &UnixStream, writer: &Arc<Mutex<UnixStream>>, args: Vec<S
             return Ok(());
         }
     };
-    if let (Some(text), Some(mut input)) = (stdin, child.stdin.take()) {
-        let _ = input.write_all(text.as_bytes());
+    if let (Some(text), Some(input)) = (stdin, child.stdin.take()) {
+        let _ = crate::pipe::Stdin::new(input).write_all(text.as_bytes());
     }
     let out = child.stdout.take().unwrap();
     let w = writer.clone();

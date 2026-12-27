@@ -109,6 +109,7 @@ mod npm_global;
 mod openpgp;
 mod other_linux;
 mod plan;
+mod pipe;
 mod plan_try;
 mod profile;
 mod proposals;

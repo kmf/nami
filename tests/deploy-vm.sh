@@ -209,7 +209,7 @@ as_before web1 "The network as it was"
 echo "== the power goes: before the change is confirmed"
 version 2
 docker exec -d "$P-desk" su ada -c "cd ~/nami-config && echo \$\$ > /tmp/deploy.pid && PATH=/tmp/dying:\$PATH NAMI_DEPLOY_CONTACT_SECONDS=600 exec nami deploy web1 --yes >/tmp/deploy.out 2>&1"
-check "the change is made, and waits" "until_web web1 2 60 && sleep 2 && job web1 | grep waiting"
+check "the change is made, and waits" "until_web web1 2 60 && { for _ in \$(seq 30); do job web1 | grep waiting && break; sleep 1; done; job web1 | grep waiting; }"
 power_cut web1; sleep 5
 check "web1 starts again" "wait_ssh web1 90 && on web1 'cut -d. -f1 /proc/uptime' | tee $work/uptime && [ \$(cat $work/uptime) -lt 200 ]"
 check "and goes back by itself as it starts" "until_web web1 1 60 && job web1 | grep went_back"

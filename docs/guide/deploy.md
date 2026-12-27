@@ -229,7 +229,7 @@ A server returns to its previous generation by itself in two cases:
 - A service the deployment started or restarted fails, or the server loses its default route ([automatic rollback](changes.md#automatic-rollback)).
 - `nami deploy` cannot open a new SSH connection within 60 seconds of the change. This covers errors in sshd, firewall and network configuration.
 
-The change runs in a process of its own on the server. It finishes, or returns, without the SSH connection and without your computer. If the server restarts before the deployment is confirmed, it returns to the previous generation at startup. 16 MB of its disk are reserved for the return until then; without that space, the deployment is refused.
+The change runs in a process of its own on the server. It finishes, or returns, without the SSH connection and without your computer. If `nami deploy` ends before it has confirmed the change (it was killed, or your computer lost its network), the server returns to its previous generation after those 60 seconds. Until then it refuses another deployment and says how many seconds remain. If the server restarts before the deployment is confirmed, it returns to the previous generation at startup. 16 MB of its disk are reserved for the return until then; without that space, the deployment is refused.
 
 The previous files in `/etc/nami` and the `/etc` files the deployment changed are restored, including edits made by hand. Their `reload` commands and `restarts` run again. An action of a script is not undone: a service that changes the network with commands needs an `ExecStopPost` that reverts it.
 

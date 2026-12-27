@@ -101,7 +101,7 @@ install -m755 /new/nami /usr/local/bin/nami
 useradd -m -s /bin/bash ada
 su ada -c 'mkdir -p -m700 ~/.ssh && ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519 && git config --global user.name Ada && git config --global user.email ada@example.org && git config --global init.defaultBranch main'
 D
-check "the release site is up" "on desk 'sleep 1; curl -fsS $B/releases/latest | grep -x $V'"
+check "the release site is up" "on desk 'curl -fsS --retry 30 --retry-delay 1 --retry-all-errors $B/releases/latest | grep -x $V'"
 
 pub=$(docker exec "$P-desk" cat /home/ada/.ssh/id_ed25519.pub)
 authorize() { on "$1" "h=\$(getent passwd $2 | cut -d: -f6); mkdir -p \$h/.ssh && echo '$pub' >> \$h/.ssh/authorized_keys && chown -R $2 \$h/.ssh && chmod 700 \$h/.ssh && chmod 600 \$h/.ssh/authorized_keys"; }
@@ -259,7 +259,7 @@ on web2 "nami install --system hello" >/dev/null 2>&1
 check_fails "web2 changed since the plan: its hash is refused" "desk 'nami deploy web --plan-hash $H --json 2>/dev/null'"
 check "which server, as data" "grep -q '\"reason\":\"plan_changed\"' $out && grep -q 'web2 itself changed' $out"
 check "and neither was changed" "web web1 | grep 'version two' && web web2 | grep 'version two'"
-check "a server refuses a plan that isn't its own any more" "T=\$(on web2 'ls -t /nami/state/deploy/trees | head -1'); printf '{\"tree\":\"%s\",\"plan_hash\":\"%064d\",\"origin\":{\"repo\":\"x\",\"commit\":\"x\",\"server\":\"web2\",\"tree\":\"%s\"},\"by\":{},\"contact_seconds\":5}' \$T 0 \$T | docker exec -i $P-web2 nami deploy-server apply >$out; id=\$(grep -o '\"id\":\"[0-9a-f]*' $out | cut -d'\"' -f4); echo \"{\\\"id\\\":\\\"\$id\\\",\\\"from\\\":\\\"applying\\\",\\\"seconds\\\":50}\" | docker exec -i $P-web2 nami deploy-server wait | tee $out; said '\"phase\":\"failed\"' && said plan_changed && web web2 | grep 'version two'"
+check "a server refuses a plan that isn't its own any more" "T=\$(on web2 'cat /nami/state/deploy/current.json' | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"origin\"][\"tree\"])'); printf '{\"tree\":\"%s\",\"plan_hash\":\"%064d\",\"origin\":{\"repo\":\"x\",\"commit\":\"x\",\"server\":\"web2\",\"tree\":\"%s\"},\"by\":{},\"contact_seconds\":5}' \$T 0 \$T | docker exec -i $P-web2 nami deploy-server apply >$out; id=\$(grep -o '\"id\":\"[0-9a-f]*' $out | cut -d'\"' -f4); echo \"{\\\"id\\\":\\\"\$id\\\",\\\"from\\\":\\\"applying\\\",\\\"seconds\\\":50}\" | docker exec -i $P-web2 nami deploy-server wait | tee $out; said '\"phase\":\"failed\"' && said plan_changed && web web2 | grep 'version two'"
 check "status says what was changed there" "desk nami deploy status web >$out; said 'is in use, made by' && said 'system.nami was changed'"
 check "deployed anew, web2 is as the repo says" "desk nami deploy web --yes && web web2 | grep 'version three' && ! on web2 'test -e /nami/profiles/default/bin/hello'"
 
@@ -339,9 +339,35 @@ check_fails "a server that went back and still takes no new connection" "desk 'P
 check "isn't said to be as before" "said \"still doesn't take a new connection\" && said \"Couldn't go back all the way: web1\""
 desk "sed -i 's/version four b/version four/' shared/web.nami"; commit "Version four again"
 
+# One that ends without reading what it's given, which is more than a pipe holds: a signal tells nami.
+docker exec -i "$P-desk" su ada -c 'mkdir -p /tmp/deaf && cat > /tmp/deaf/ssh && chmod +x /tmp/deaf/ssh' <<'D'
+#!/bin/sh
+case "$*" in *"deploy-server receive"*) echo "Connection reset by peer" >&2; exit 255 ;; esac
+exec /usr/bin/ssh "$@"
+D
+desk "mkdir web1/big && head -c 400000 /dev/urandom > web1/big/data && sed -i '\$d' web1/system.nami && printf '\tfiles {\n\t\t/etc/big {\n\t\t\tsource \"./big\"\n\t\t}\n\t}\n}\n' >> web1/system.nami"; commit "A larger file"
+check_fails "an ssh that ends before it has read the files" "desk 'PATH=/tmp/deaf:\$PATH nami deploy web1 --plan 2>&1'"
+check "doesn't end nami, which says why, and of which server" "said 'Connection reset by peer' && said 'web1' && desk 'PATH=/tmp/deaf:\$PATH nami deploy web1 --plan >/dev/null 2>&1; [ \$? = 1 ]'"
+check "a reader that ends first still ends nami quietly" "desk 'nami search a 2>&1 | head -1 >/dev/null; nami deploy --help 2>&1 | head -1' >$out && ! grep -i 'broken pipe\|panicked' $out"
+desk "rm -rf web1/* && cp /tmp/web1/* web1/"; commit "Without it"
+
 echo "== the deployer dies, the server's process dies"
-until_web1() { for _ in $(seq "$2"); do web web1 2>/dev/null | grep "$1" && return 0; sleep 1; done; return 1; }
-wait_for() { for _ in $(seq 60); do on web1 "grep -l '\"phase\": \"waiting\"' /nami/state/deploy/jobs/*/state.json" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+# The deploy of web1 begun after before_it: until it's in <phase>, for at most <seconds>; with <version>,
+# until web1 serves that while it's in it.
+before_it() { had=$(on web1 'ls /nami/state/deploy/jobs' | tr '\n' ' '); }
+it_is() { docker exec -i "$P-web1" sh -s -- "$had" "$@" <<'D'
+for i in $(seq "$3"); do
+  for j in $(ls /nami/state/deploy/jobs); do
+    case " $1 " in *" $j "*) continue ;; esac
+    grep -q "\"phase\": \"$2\"" "/nami/state/deploy/jobs/$j/state.json" 2>/dev/null || continue
+    [ -z "${4:-}" ] || curl -fsS -m 3 http://127.0.0.1:8080/ | grep -x "$4" || continue
+    exit 0
+  done
+  sleep 1
+done
+cat /nami/state/deploy/jobs/*/state.json; exit 1
+D
+}
 # An ssh in front of the real one: as the deployer goes to say it reached web1, it's killed instead.
 docker exec -i "$P-desk" su ada -c 'mkdir -p /tmp/dying && cat > /tmp/dying/ssh && chmod +x /tmp/dying/ssh' <<'D'
 #!/bin/sh
@@ -349,13 +375,16 @@ case "$*" in *"deploy-server confirm"*) kill -9 "$(cat /tmp/deploy.pid)"; exit 2
 exec /usr/bin/ssh "$@"
 D
 desk "cp /tmp/web1/* web1/ && sed -i 's/version four/version five/' shared/web.nami"; commit "Version five"
-docker exec -d "$P-desk" su ada -c "cd ~/nami-config && echo \$\$ > /tmp/deploy.pid && PATH=/tmp/dying:\$PATH NAMI_DEPLOY_CONTACT_SECONDS=30 exec nami deploy web1 --yes >/tmp/deploy.out 2>&1"
-check "the change is made without the deployer" "wait_for && web web1 | grep 'version five'"
-check "and goes back without it" "until_web1 'version four' 60"
+before_it
+docker exec -d "$P-desk" su ada -c "cd ~/nami-config && echo \$\$ > /tmp/deploy.pid && PATH=/tmp/dying:\$PATH NAMI_DEPLOY_CONTACT_SECONDS=60 exec nami deploy web1 --yes >/tmp/deploy.out 2>&1"
+check "the change is made without the deployer" "it_is waiting 120 'version five'"
+check "until it's settled another is refused, with how long that takes" "! desk 'nami deploy web1 --yes 2>&1' >$out; said 'another deploy is being made' && grep -q 'goes back by itself in [0-9]* s' $out"
+check "and goes back without it" "it_is went_back 120 && web web1 | grep -x 'version four' && desk nami deploy web1 --plan"
 check "status: the commit before" "desk nami deploy status web1 >$out; said 'behind'"
+before_it
 docker exec -d "$P-desk" su ada -c "cd ~/nami-config && echo \$\$ > /tmp/deploy.pid && PATH=/tmp/dying:\$PATH NAMI_DEPLOY_CONTACT_SECONDS=300 exec nami deploy web1 --yes >/tmp/deploy.out 2>&1"
-wait_for
-check "the server's own process killed: nami's daemon goes back as it starts" "on web1 \"systemctl kill -s KILL 'nami-deploy-*'\"; web web1 | grep 'version five' && on web1 'systemctl restart nami-daemon' && until_web1 'version four' 60"
+check "made again, it waits" "it_is waiting 120 'version five'"
+check "the server's own process killed: nami's daemon goes back as it starts" "on web1 \"systemctl kill -s KILL 'nami-deploy-*'\"; web web1 | grep -x 'version five' && on web1 'systemctl restart nami-daemon' && it_is went_back 120 && web web1 | grep -x 'version four'"
 check "and web1 can be deployed to again" "desk nami deploy web --yes && web web1 | grep 'version five'"
 
 echo "== what's sent: a pinned remote set, a package folder, a file git's filter sealed"
@@ -373,7 +402,7 @@ commit "Again"
 
 echo "== drift, and an undo"
 on web2 "echo 'a hand edit' > /etc/motd; systemctl stop site; systemctl reset-failed; systemd-run --quiet --unit=oops false; true"
-check "status shows a file changed by hand, and a failed unit" "sleep 1; desk nami deploy status web >$out; said '/etc/motd was changed by hand' && said 'oops.service failed'"
+check "status shows a file changed by hand, and a failed unit" "on web2 'for i in \$(seq 30); do systemctl is-failed -q oops && exit 0; sleep 1; done; exit 1' && desk nami deploy status web >$out; said '/etc/motd was changed by hand' && said 'oops.service failed'"
 check "as data" "desk nami deploy status web --json >$out; python3 -c \"import json; s={x['server']:x for x in json.load(open('$out'))['servers']}; assert s['web1']['drift']==[] and s['web1']['current'] is True and s['web1']['reachable'], s['web1']; assert any('/etc/motd' in d for d in s['web2']['drift']), s['web2']; assert s['web2']['failed_units']==['oops.service']; assert s['web1']['deployed']['by']['person']=='ada'\""
 on web2 "systemctl reset-failed; systemctl start site"
 check "a deploy puts it back" "desk nami deploy web2 --yes && on web2 'grep nami-config /etc/motd'"

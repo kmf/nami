@@ -177,7 +177,7 @@ fn info_files(name: &str, data: &[u8], bzip2: &dyn Fn() -> Result<std::path::Pat
         })?;
     } else {
         let mut child = Command::new(bzip2()?.join("bin/bzip2")).arg("-dc").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("running bzip2")?;
-        let mut stdin = child.stdin.take().expect("piped");
+        let mut stdin = crate::pipe::Stdin::of(&mut child);
         std::thread::scope(|s| {
             s.spawn(move || std::io::Write::write_all(&mut stdin, data));
             let mut unpacked = child.stdout.take().expect("piped");

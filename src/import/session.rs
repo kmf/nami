@@ -3,7 +3,7 @@
 //! itself. (`nix eval` starts anew each time, and an error it can't catch loses all it had.)
 
 use std::io::{BufRead, Read, Write};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ const SAME: usize = 6;
 
 pub struct Session {
     child: Child,
-    ask: ChildStdin,
+    ask: crate::pipe::Stdin,
     lines: Receiver<String>,
     said: Arc<Mutex<String>>,
     asked: usize,
@@ -107,7 +107,7 @@ impl Session {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("can't run nix: {e}"))?;
-        let (ask, stdout, mut stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let (ask, stdout, mut stderr) = (crate::pipe::Stdin::of(&mut child), child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let (tell, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for l in std::io::BufReader::new(stdout).split(b'\n').map_while(Result::ok) {

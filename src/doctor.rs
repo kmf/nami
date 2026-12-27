@@ -71,10 +71,8 @@ fn matches(text: &str, expect: &str) -> bool {
         Ok(g) => g,
         Err(_) => return false,
     };
-    if let Some(mut stdin) = grep.stdin.take() {
-        use std::io::Write;
-        let _ = stdin.write_all(text.as_bytes());
-    }
+    // (It stops reading at the first match.)
+    let _ = std::io::Write::write_all(&mut crate::pipe::Stdin::of(&mut grep), text.as_bytes());
     grep.wait().is_ok_and(|s| s.success())
 }
 

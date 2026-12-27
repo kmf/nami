@@ -135,7 +135,7 @@ fn hello(root: &Path) -> Result<Hello> {
         system: crate::index::SYSTEM.into(),
         nami_os: crate::nami_os::here(),
         systemd: root.join("run/systemd/system").is_dir(),
-        busy: running(root).map(|j| j.who()),
+        busy: running(root).map(|j| j.busy()),
     })
 }
 
@@ -463,6 +463,14 @@ impl Job {
         super::clean(by.agent.as_deref().or(by.person.as_deref()).unwrap_or("someone"))
     }
 
+    /// Who makes it. One that waits for a deployer that's gone ends by itself: when.
+    fn busy(&self) -> String {
+        match self.state() {
+            State { phase: Phase::Waiting, seconds_left, .. } => format!("{}: it goes back by itself in {seconds_left} s unless it's confirmed", self.who()),
+            _ => self.who(),
+        }
+    }
+
     fn state(&self) -> State {
         let mut s = self.record.state.clone();
         s.seconds_left = if s.phase == Phase::Waiting { self.record.deadline.saturating_sub(profile::now()) } else { 0 };
@@ -503,7 +511,7 @@ fn start(root: &Path, a: &Apply) -> Result<State> {
     turn.lock()?;
     recover(root);
     if let Some(j) = running(root) {
-        return Err(coded(Code::Conflict, format!("another deploy is being made here, by {}; nothing was changed", j.who())));
+        return Err(coded(Code::Conflict, format!("another deploy is being made here, by {}; nothing was changed", j.busy())));
     }
     let id = new_id()?;
     let dir = jobs_dir.join(&id);
@@ -1061,7 +1069,7 @@ fn status(root: &Path) -> Result<Status> {
     }
     let failed = crate::services::systemctl().args(["list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let failed_units = failed.lines().filter_map(|l| l.split_whitespace().find(|w| w.contains('.')).map(String::from)).collect();
-    Ok(Status { nami: env!("CARGO_PKG_VERSION").into(), system: crate::index::SYSTEM.into(), change, deployed, drift, failed_units, busy: running(root).map(|j| j.who()) })
+    Ok(Status { nami: env!("CARGO_PKG_VERSION").into(), system: crate::index::SYSTEM.into(), change, deployed, drift, failed_units, busy: running(root).map(|j| j.busy()) })
 }
 
 #[cfg(test)]
@@ -1097,6 +1105,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "macos", ignore = "a Mac is no server, and moves no read-only folder")]
     fn only_the_files_that_were_named_are_taken() {
         let (_s, root) = a_root("receive");
         let (tree, data) = pack(&[("repo/web1/system.nami", "system {\n}\n")], &[("repo/web1/x", "../shared/x"), ("layers/a/b", "c")]);

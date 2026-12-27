@@ -119,7 +119,7 @@ impl Nix {
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("running {}", self.bin.display()))?;
-        let mut w = std::io::BufWriter::new(child.stdin.take().unwrap());
+        let mut w = std::io::BufWriter::new(crate::pipe::Stdin::of(&mut child));
         let written = (|| -> Result<()> {
             for (path, dir, refs) in items {
                 export_one(&mut w, path, dir, refs)?;

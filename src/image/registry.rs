@@ -142,7 +142,7 @@ fn ask_helper(helper: &str, server: &str) -> Result<Option<Login>> {
     let program = format!("docker-credential-{helper}");
     let mut child = Command::new(&program).arg("get").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().with_context(|| format!("starting {program}"))?;
     // (One that doesn't read it has closed it.)
-    let _ = child.stdin.take().map(|mut i| i.write_all(server.as_bytes()));
+    let _ = crate::pipe::Stdin::of(&mut child).write_all(server.as_bytes());
     let out = child.wait_with_output()?;
     if !out.status.success() {
         return Ok(None); // It has none for this one.

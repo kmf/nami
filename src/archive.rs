@@ -272,7 +272,7 @@ fn bunzip2(data: &[u8]) -> Result<Vec<u8>> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| anyhow!("a .tar.bz2 needs bzip2 on this computer to look into"))?;
-    let mut stdin = child.stdin.take().unwrap();
+    let mut stdin = crate::pipe::Stdin::of(&mut child);
     let input = data.to_vec();
     let writer = std::thread::spawn(move || std::io::Write::write_all(&mut stdin, &input));
     let mut out = Vec::new();

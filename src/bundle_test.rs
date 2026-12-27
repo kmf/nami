@@ -149,7 +149,7 @@ fn ensure_image(podman: &Path, distro: &str, base: &str, log: &mut dyn FnMut(&st
     let mut build = Command::new(podman);
     build.args(["build", "--quiet", "--pull=never", "-t", &name, "-f", "-", "."]).current_dir(&context);
     let mut child = build.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().context("starting podman build")?;
-    child.stdin.take().unwrap().write_all(file.as_bytes())?;
+    let _ = crate::pipe::Stdin::of(&mut child).write_all(file.as_bytes()); // (Its exit says why it ended.)
     let out = child.wait_with_output()?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
