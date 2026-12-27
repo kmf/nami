@@ -76,6 +76,20 @@ gone_job "$later" "after nami undo"
 [ ! -e "$agents/dev.namios.svc.namitest-mine.plist" ] && [ ! -e "$agents/dev.namios.svc.namitest-later.plist" ] || fail "nami undo left the plists in $agents"
 ! grep -q namitest "$uf" || fail "nami undo didn't put $uf back"
 
+step "a service that takes seconds to quit is started again when it changes"
+slow() { { opened "$work/user.was" "user $me {"; printf '\tservices {\n\t\tnamitest-slow {\n\t\t\tscript `\n\t\t\t\techo "slow $N"\n\t\t\t\ttrap "sleep 4; exit 0" TERM\n\t\t\t\twhile :; do sleep 0.2; done\n\t\t\t\t`\n\t\t\tenvironment {\n\t\t\t\tN "%s"\n\t\t\t}\n\t\t}\n\t}\n}\n' "$1"; } > "$uf"; }
+slow one; nami apply
+slowjob=gui/$uid/dev.namios.svc.namitest-slow
+wait_for "$slowjob"
+slow two; nami apply 2>&1 | tee "$work/slow.log"
+wait_line "$HOME/Library/Logs/nami/namitest-slow.log" "slow two"
+sleep 6
+running "$slowjob" || { cat "$work/print.txt"; fail "the slow service is stopped after its change"; }
+! grep -q "couldn't" "$work/slow.log" || fail "restarting the slow service failed"
+nami undo; nami undo
+gone_job "$slowjob" "after nami undo"
+cp "$work/user.was" "$uf"
+
 step "the computer's: LaunchDaemons, as root and as nobody, with an /etc file"
 sudo cat "$sf" > "$work/system.was"
 ! grep -q '^[[:space:]]services ' "$work/system.was" || fail "$sf has services already"

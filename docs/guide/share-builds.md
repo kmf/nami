@@ -79,7 +79,7 @@ Only an admin can make the computer trust a key: user.nami can use only caches t
 The catalog lists every package nami can install. A computer accepts only a catalog signed by a key it trusts. An admin can change its source.
 
 ```sh
-sudo nami update --from https://example.org/menu/nixos-unstable --trust cat-1:...
+nami update --from https://example.org/menu/nixos-unstable --trust cat-1:...
 ```
 
 | Option | Effect |
@@ -88,7 +88,7 @@ sudo nami update --from https://example.org/menu/nixos-unstable --trust cat-1:..
 | `--trust` | Adds the key the catalog is signed with. The key is valid for catalogs only, never for nami itself. |
 | `--unsigned` | Accepts a catalog without a signature, for one you built yourself. |
 
-Without sudo, each of these asks for an admin's password.
+Each of these asks for an admin's password. As root, none do.
 
 ## Sign a catalog you built
 

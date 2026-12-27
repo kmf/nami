@@ -485,7 +485,11 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
             from.insert(k.clone(), &s.name);
         }
     }
-    env.extend(project.env.clone());
+    for (k, v) in &project.env {
+        // (A secret is sealed here still, and is never read for variables.)
+        let v = if crate::secrets::marked(v).is_some() { v.clone() } else { expand(v, |n| if n == "NAMI_PROJECT" { Some(dir.display().to_string()) } else if LISTS.contains(&n) { None } else { std::env::var(n).ok() }) };
+        env.insert(k.clone(), v);
+    }
     // Secrets go into memory only, never a file: the develop script doesn't get them.
     let mut secret_env = BTreeMap::new();
     if env.values().any(|v| crate::secrets::marked(v).is_some()) {
@@ -592,7 +596,12 @@ fn develop_rc(store: &Store, index: &Index, dir: &Path, project: &Project, env: 
     rc += "export NIX_ENFORCE_PURITY=0\n";
     for (k, v) in env {
         ensure!(crate::up::valid_var(k), "environment: {k:?} isn't a variable name (letters, digits and _)");
-        rc += &format!("export {k}={}\n", quote(v));
+        // (`$PATH` in PATH is the one of this environment.)
+        let v = if LISTS.contains(&k.as_str()) { quote(v).replace(&format!("${{{k}}}"), &format!("'\"${k}\"'")).replace(&format!("${k}"), &format!("'\"${k}\"'")) } else { quote(v) };
+        rc += &format!("export {k}={v}\n");
+    }
+    if let Some(certs) = crate::runtime::mac_certs() {
+        rc += &format!("export NIX_SSL_CERT_FILE=\"${{NIX_SSL_CERT_FILE:-{certs}}}\"\n");
     }
     rc += &format!("export NAMI_PROJECT={}\n", quote(&dir.display().to_string()));
     let path = work.join("develop.sh");
@@ -629,8 +638,43 @@ source() {
 }
 "#;
 
+/// What stdenv sets for a build alone, put back: certificates that aren't there, since a build has
+/// no network, and on a Mac the locale tables of nixpkgs' libc (PATH_LOCALE).
+const BUILD_ONLY: &[&str] = &["SSL_CERT_FILE", "NIX_SSL_CERT_FILE", "PATH_LOCALE"];
+
 fn source_setup() -> String {
-    format!("{HOOKS_ONCE}builtin source \"$stdenv/setup\"\nunset -f source; unset _nami_hooks\n")
+    let (mut keep, mut back) = (String::new(), String::new());
+    for k in BUILD_ONLY {
+        keep += &format!("_nami_{k}=\"${{{k}-}}\"\n");
+        back += &format!("if [ -n \"$_nami_{k}\" ]; then export {k}=\"$_nami_{k}\"; else unset {k}; fi; unset _nami_{k}\n");
+    }
+    format!("{keep}{HOOKS_ONCE}builtin source \"$stdenv/setup\"\nunset -f source; unset _nami_hooks\n{back}")
+}
+
+/// Variables that are lists, where a value can add to the environment's own (`$HOME/bin:$PATH`).
+const LISTS: &[&str] = &["PATH", "XDG_DATA_DIRS", "MANPATH"];
+
+/// `$NAME` and `${NAME}` in a value, as `value_of` has them. One it hasn't stays as written.
+fn expand(text: &str, value_of: impl Fn(&str) -> Option<String>) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(at) = rest.find('$') {
+        out += &rest[..at];
+        let after = &rest[at + 1..];
+        let braced = after.starts_with('{');
+        let name = if braced { after[1..].split_once('}').map_or("", |(n, _)| n) } else { &after[..after.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(after.len())] };
+        let len = 1 + name.len() + if braced { 2 } else { 0 };
+        match Some(name).filter(|n| crate::up::valid_var(n)).and_then(&value_of) {
+            Some(v) => {
+                out += &v;
+                rest = &rest[at + len..];
+            }
+            None => {
+                out.push('$');
+                rest = after;
+            }
+        }
+    }
+    out + rest
 }
 
 pub fn develop_vars(rc: &Path) -> Result<Vec<(String, String)>> {
@@ -664,7 +708,14 @@ fn env_vars(dir: &Path, paths: &[String], env: &BTreeMap<String, String>) -> Vec
         ("MANPATH".to_string(), join("share/man", "MANPATH", "")),
         ("NAMI_PROJECT".to_string(), dir.display().to_string()),
     ];
-    vars.extend(env.iter().map(|(k, v)| (k.clone(), v.clone())));
+    if let Some(certs) = crate::runtime::mac_certs().filter(|_| std::env::var_os("NIX_SSL_CERT_FILE").is_none_or(|v| v.is_empty())) {
+        vars.push(("NIX_SSL_CERT_FILE".to_string(), certs.to_string()));
+    }
+    for (k, v) in env {
+        let own = vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).filter(|_| LISTS.contains(&k.as_str()));
+        let v = expand(v, |n| own.clone().filter(|_| n == k));
+        vars.push((k.clone(), v));
+    }
     vars
 }
 
@@ -1205,6 +1256,35 @@ mod tests {
         fs::set_permissions(dir.join("a"), fs::Permissions::from_mode(0o1777)).unwrap();
         assert!(planted(&file));
         fs::set_permissions(dir.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn variables_in_a_projects_environment() {
+        let of = |n: &str| match n { "HOME" => Some("/home/ada".to_string()), "NAMI_PROJECT" => Some("/src/shop".to_string()), _ => None };
+        for (text, want) in [
+            ("$NAMI_PROJECT/data", "/src/shop/data"),
+            ("${HOME}/bin:$PATH", "/home/ada/bin:$PATH"),
+            ("$HOMEX $HOME", "$HOMEX /home/ada"),
+            ("a$ $$ ${} ${x y} $1 ${HOME", "a$ $$ ${} ${x y} $1 ${HOME"),
+            ("pa$$word", "pa$$word"),
+        ] {
+            assert_eq!(super::expand(text, of), want, "{text}");
+        }
+        let vars = super::env_vars(Path::new("/src/shop"), &[], &BTreeMap::from([("PATH".to_string(), "/mine:$PATH".to_string()), ("X".to_string(), "$PATH".to_string())]));
+        let last = |k: &str| vars.iter().rfind(|(n, _)| n == k).unwrap().1.clone();
+        assert!(last("PATH").starts_with("/mine:/") && !last("PATH").contains('$'), "{}", last("PATH"));
+        assert_eq!(last("X"), "$PATH", "a list is only its own");
+    }
+
+    #[test]
+    fn what_a_build_alone_needs_is_put_back() {
+        let dir = std::env::temp_dir().join(format!("nami-build-only-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("setup"), "export SSL_CERT_FILE=/no-cert-file.crt NIX_SSL_CERT_FILE=/no-cert-file.crt PATH_LOCALE=/nix/store/x\n").unwrap();
+        let script = format!("stdenv={}\n{}\necho \"${{SSL_CERT_FILE-none}} ${{NIX_SSL_CERT_FILE-none}} ${{PATH_LOCALE-none}} ${{_nami_SSL_CERT_FILE-none}}\"", dir.display(), super::source_setup());
+        let out = std::process::Command::new("bash").arg("-c").arg(&script).env_remove("SSL_CERT_FILE").env_remove("PATH_LOCALE").env("NIX_SSL_CERT_FILE", "/mine.pem").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "none /mine.pem none none\n", "{}", String::from_utf8_lossy(&out.stderr));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

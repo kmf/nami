@@ -310,7 +310,9 @@ done
 unset _nami_d _nami_p
 export PATH
 export MANPATH="$HOME/.local/state/nami/profile/share/man:/nix/var/nami/profiles/default/share/man:${MANPATH:-}"
-# env: and aliases: from your user.nami.yaml
+# HTTPS in nixpkgs' programs (git, curl, wget): the Mac's own certificates, unless you chose others.
+if [ -z "${NIX_SSL_CERT_FILE:-}" ] && [ -r /etc/ssl/cert.pem ]; then export NIX_SSL_CERT_FILE=/etc/ssl/cert.pem; fi
+# env: and aliases: from your user.nami
 if [ -r "$HOME/.config/nami/env.sh" ]; then . "$HOME/.config/nami/env.sh"; fi
 EOF
 chmod 644 /nix/var/nami/nami.sh

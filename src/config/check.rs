@@ -996,9 +996,9 @@ fn check_packages_in(text: &str, packages: &[String], base: &Path, index: Option
 
 /// A package no binary cache has: say now that it's built here, or left out, not halfway through.
 fn how_its_had(pkg: &crate::index::Package, p: &str, line: usize) -> Option<Diagnostic> {
-    // Nothing's built on a Mac; its catalog says exactly which aren't cached.
+    // A Mac builds unfree packages alone; its catalog says exactly which aren't cached.
     if crate::index::MAC {
-        return (pkg.cache.is_none() && pkg.uncached).then(|| diag(line, Severity::Warning, format!("{p}: it'll be left out: it isn't ready-built for Mac"), Some(crate::casks::not_built_on_a_mac(p))));
+        return (!crate::casks::ready_built(pkg)).then(|| diag(line, Severity::Warning, format!("{p}: it'll be left out: it isn't ready-built for Mac"), Some(crate::casks::not_built_on_a_mac(p))));
     }
     if pkg.cache.is_some() || !(pkg.unfree || pkg.uncached) {
         return None;

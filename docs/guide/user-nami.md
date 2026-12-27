@@ -98,7 +98,7 @@ nami reads three files. The file determines the scope.
 | Command | Effect |
 |---|---|
 | `nami apply`, `nami undo` | Apply your `user.nami`, or undo your last generation, also for administrators. |
-| `sudo nami apply`, `sudo nami undo` | The same for `system.nami`. |
+| `nami apply --system`, `nami undo --system` | The same for `system.nami`. |
 | `nami apply <file>` | Applies only that file. |
 
 ## Dotfiles
@@ -358,7 +358,7 @@ nami config set environment.EDITOR nvim   # change one value, apply nothing
 | `nami config get packages` | Prints a value. |
 | `nami config set 'files["~/.gitconfig"].user.name' Ada` | Sets a value under a key that contains dots, in brackets. |
 
-With `sudo`, the commands edit `system.nami`. The first `nami install` creates `user.nami`, listing the apps you already had.
+With `--system`, the commands edit `system.nami`. The first `nami install` creates `user.nami`, listing the apps you already had.
 
 ## Validation
 

@@ -520,6 +520,9 @@ pub fn translate(unit_name: &str, service: &str, texts: &[&str], timer: Option<&
         }
     }
     let mut dirs = Vec::new();
+    if let Some(certs) = crate::runtime::mac_certs() {
+        env.entry("NIX_SSL_CERT_FILE".into()).or_insert_with(|| certs.into());
+    }
     for (key, var, root) in [("StateDirectory", "STATE_DIRECTORY", &state), ("CacheDirectory", "CACHE_DIRECTORY", &cache), ("LogsDirectory", "LOGS_DIRECTORY", &logs), ("RuntimeDirectory", "RUNTIME_DIRECTORY", &runtime), ("ConfigurationDirectory", "CONFIGURATION_DIRECTORY", &config)] {
         let mut these = Vec::new();
         for line in u.all("Service", key) {
@@ -983,11 +986,28 @@ fn loaded(target: &Target, label: &str) -> bool {
     launchctl(&["print", &format!("{}/{label}", domain(target))]).is_ok()
 }
 
+/// Out of launchd. `bootout` can return while the job is still quitting, and launchd takes no job
+/// of that label until it has: waited for, as long as launchd gives it before killing it.
 fn stop(target: &Target, label: &str) -> Result<(), String> {
-    match launchctl(&["bootout", &format!("{}/{label}", domain(target))]) {
-        Err(e) if loaded(target, label) => Err(e),
-        _ => Ok(()),
+    let said = launchctl(&["bootout", &format!("{}/{label}", domain(target))]);
+    if gone(|| loaded(target, label), GOING_FOR) {
+        return Ok(());
     }
+    Err(said.err().unwrap_or_else(|| format!("it's still quitting after {} s", GOING_FOR.as_secs())))
+}
+
+/// launchd's ExitTimeOut is 20 s when a job doesn't say; a little more.
+const GOING_FOR: std::time::Duration = std::time::Duration::from_secs(25);
+
+fn gone(loaded: impl Fn() -> bool, within: std::time::Duration) -> bool {
+    let since = std::time::Instant::now();
+    while loaded() {
+        if since.elapsed() >= within {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100).min(within));
+    }
+    true
 }
 
 fn ids(user: Option<&str>, group: Option<&str>) -> (Option<u32>, Option<u32>) {
@@ -1105,7 +1125,7 @@ fn start(target: &Target, label: &str, unit: Option<&Unit>) -> Result<(), String
     let file = file.to_string_lossy();
     let d = domain(target);
     if loaded(target, label) {
-        let _ = launchctl(&["bootout", &format!("{d}/{label}")]);
+        stop(target, label)?;
     }
     // Just booted out, launchd may not take it again for a moment.
     let mut last = String::new();

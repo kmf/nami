@@ -635,6 +635,40 @@ nami remove cask:font-fira-code
 echo "$fonts" | while IFS= read -r f; do [ ! -e "$HOME/Library/Fonts/$f" ] || fail "$f is still in ~/Library/Fonts"; done
 [ ! -e "$HOME/Library/Application Support/nami/fonts" ] || fail "nami's list of fonts is still there"
 
+step "a font from nixpkgs: copied into ~/Library/Fonts, removed and undone with its package"
+nami install fira-code 2>&1 | tee "$work/fonts.log" || fail "nami didn't install fira-code"
+font=$(cd "$HOME/.local/state/nami/profile/share/fonts" && find -L . -type f \( -name '*.ttf' -o -name '*.otf' \) | head -1 | sed 's|.*/||')
+[ -n "$font" ] || fail "fira-code has no font in share/fonts"
+[ -f "$HOME/Library/Fonts/$font" ] && [ ! -L "$HOME/Library/Fonts/$font" ] || fail "$font isn't a file in ~/Library/Fonts"
+nami remove fira-code
+[ ! -e "$HOME/Library/Fonts/$font" ] || fail "$font is still in ~/Library/Fonts"
+nami undo
+[ -f "$HOME/Library/Fonts/$font" ] || fail "undo didn't put $font back"
+nami remove fira-code
+
+step "a zip with bytes before its first entry: cask:steam"
+nami install cask:steam 2>&1 | tail -5 || fail "nami didn't install cask:steam"
+[ -f "$apps/Steam.app/Contents/Info.plist" ] || fail "no Steam.app in $apps"
+nami remove cask:steam
+
+step "a cask with a folder in Homebrew's share: cask:android-commandlinetools"
+nami install cask:android-commandlinetools 2>&1 | tail -5
+sdk=$HOME/.local/state/nami/profile/share/android-commandlinetools/cmdline-tools/latest
+[ -x "$sdk/bin/sdkmanager" ] || fail "no sdkmanager in $sdk"
+[ -x "$HOME/.local/state/nami/profile/bin/sdkmanager" ] || fail "sdkmanager isn't in PATH"
+nami remove cask:android-commandlinetools
+
+step "the plan leaves out a cask nami can't install, with a warning"
+printf 'from cask import {\n\trectangle\n\tvia\n}\n\nuser %s {\n\tpackages {\n\t\trectangle\n\t\tvia\n\t}\n}\n' "$(id -un)" > "$work/plan.nami"
+nami apply "$work/plan.nami" --plan --json > "$work/plan.json" 2>/dev/null || { cat "$work/plan.json"; fail "no plan"; }
+python3 - "$work/plan.json" <<'PY' || fail "the plan and nami check don't agree"
+import json, sys
+p = json.load(open(sys.argv[1])); t = json.dumps(p.get("packages", {}))
+said = json.dumps(p.get("warnings", []))
+print(t[:400], said[:400])
+sys.exit(0 if "cask:via" not in t and "cask:via" in said else 1)
+PY
+
 step "a cask from a tap: asked about, read as data, pinned in nami.lock"
 # (A tap served here: GitHub's API says its commit, its raw files have the cask.)
 tap_commit=0123456789abcdef0123456789abcdef01234567
@@ -798,6 +832,12 @@ nami hook zsh | grep -q add-zsh-hook || fail "no zsh hook"
 command -v node >/dev/null 2>&1 && [ "$(command -v node)" != "${proj}" ] && echo "(node outside the project: $(command -v node))"
 cd "$work"
 
+step "a project's environment: its folder by \$NAMI_PROJECT, the Mac's certificates"
+eproj=$work/env; mkdir -p "$eproj"
+printf 'project envs {\n\tenvironment {\n\t\tDATA_DIR "$NAMI_PROJECT/data"\n\t\tOWN "$HOME/x $NOT_SET"\n\t}\n}\n' > "$eproj/project.nami"
+(cd "$eproj" && nami run -- sh -c 'echo "$DATA_DIR|$OWN|$NIX_SSL_CERT_FILE"') | tee "$work/env.log"
+grep -q "/env/data|$HOME/x \$NOT_SET|/etc/ssl/cert.pem\$" "$work/env.log" || fail "the project's variables aren't as written"
+
 step "a project to build in: go turns on nixpkgs' build environment (stdenv, its clang, nixpkgs' bash)"
 gproj=$work/gotool
 mkdir -p "$gproj"
@@ -818,6 +858,7 @@ nami shell -c 'go version && echo "stdenv: $stdenv" && command -v cc && bash --v
 nami shell -c 'echo $stdenv' | grep -q stdenv-darwin || fail "no stdenv in the build environment"
 nami run -- go build -o hello . || fail "go build failed"
 ./hello | grep -qx 'built with nami' || fail "the program go built doesn't run"
+nami run -- sh -c '[ "${SSL_CERT_FILE-}" != /no-cert-file.crt ] && [ -z "${PATH_LOCALE-}" ] && [ -r "$NIX_SSL_CERT_FILE" ]' || fail "the build environment's own certificates or locale are left in the project's"
 # C, with nixpkgs' clang and macOS's SDK from the cache.
 nami run -- cc -o hi c/hi.c || fail "cc failed"
 

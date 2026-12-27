@@ -30,14 +30,14 @@ ada · only you
 
 | Message | Fix |
 |---|---|
-| `the nami daemon isn't running` | `sudo systemctl enable --now nami-daemon`. If it does not start, see `journalctl -u nami-daemon`. |
+| `the nami daemon isn't running` | As root: `systemctl enable --now nami-daemon`. If it does not start, see `journalctl -u nami-daemon`. |
 | `the nami daemon closed the connection` | The daemon restarted. Run the command again. |
 | `no package catalog here yet` | Run the installer again. |
 | On a Mac: `Restart the Mac, then install nami again` | An empty `/nix` from an earlier Nix or nami installation remains until macOS restarts. Restart, then run the installer again. |
 | `... isn't signed` or `signed by "nami-1", which this computer doesn't trust` | Pass the key with `--trust`, or `--unsigned` for a catalog you built yourself. |
 | `the signature by "nami-1" doesn't match` | The catalog was changed after it was signed. Do not use it; fetch it again from nami's site. |
 
-Without systemd, start the daemon with `sudo rc-service nami-daemon start` (OpenRC) or `sudo ln -s /etc/sv/nami-daemon /var/service/` (runit).
+Without systemd, start the daemon as root with `rc-service nami-daemon start` (OpenRC) or `ln -s /etc/sv/nami-daemon /var/service/` (runit).
 
 ## File errors
 
@@ -66,7 +66,7 @@ nami skips packages it cannot install, sets up the rest and lists the skipped on
 | `` fierfox isn't in the catalog, so it's left out (did you mean `firefox`?) `` | `nami search <word>` finds the current name. |
 | `no binary cache has foo-1.2 (nixpkgs couldn't build it)` | The build failed in nixpkgs. Run `nami update --refresh` later and apply again. |
 | `not a version the catalog has` | `nami versions <name>` lists every version. |
-| `Not changed: that needs an administrator's name and password.` | Install for your own user, or ask an admin. To make ada an admin: `sudo usermod -aG sudo ada` (Ubuntu) or `sudo usermod -aG wheel ada` (Fedora, Arch). |
+| `Not changed: that needs an administrator's name and password.` | Install for your own user, or ask an admin. To make ada an admin, as root: `usermod -aG sudo ada` (Debian, Ubuntu) or `usermod -aG wheel ada` (Arch, Fedora, Gentoo). |
 | `steam isn't free software, and this file says unfree false` | Remove `unfree false`. Unfree apps are built on the computer, which takes longer. |
 | `cache https://... isn't trusted on this machine` | Only an admin can add a cache, in system.nami's `caches` ([Share builds](share-builds.md)). |
 
@@ -98,14 +98,14 @@ error: build failed (exit status: 2); full log: /nami/cache/logs/abc123...-mytoo
 | `couldn't update ~/.config/nami from the repo` | The pull conflicts with uncommitted edits. Resolve it in `~/.config/nami`, starting with `git status`. |
 | `... (it was changed by hand)` | nami restored its own copy and moved the changed file aside. Make the change in your nami file. |
 | `nami's window couldn't open` | The app requires Vulkan. `nami doctor` shows the graphics drivers. The `nami` command does everything the app does. |
-| A device ignores a new udev rule | Run `sudo udevadm trigger` for devices already plugged in. |
+| A device ignores a new udev rule | As root, run `udevadm trigger` for devices already plugged in. |
 
 ## Commands not found on a Mac
 
 A macOS update can replace /etc/zshrc and remove the lines that add nami's programs to PATH. nami restores them when the Mac starts and once a day. `nami doctor` reports if they are missing. To restore them now:
 
 ```sh
-sudo nami os-update --set-up
+nami os-update --set-up     # as root
 ```
 
 Then open a new terminal window.

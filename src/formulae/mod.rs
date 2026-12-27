@@ -877,6 +877,11 @@ pub fn same_bottles(plan: &Plan, pinned: &[crate::lock::Download]) -> bool {
     !pinned.is_empty() && plan.kegs.iter().all(|k| pinned.iter().any(|d| d.sha256 == k.sha256))
 }
 
+/// The formulae nami can't install, with why.
+pub fn refused(wanted: &[Wanted]) -> Vec<(String, String)> {
+    wanted.iter().filter_map(|w| Some((w.listed.clone(), find(w.short())?.refusal.clone()?))).collect()
+}
+
 pub fn entries(wanted: &[Wanted], old: &crate::lock::Lock) -> Vec<Entry> {
     wanted
         .iter()

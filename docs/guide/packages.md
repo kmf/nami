@@ -385,7 +385,7 @@ github: a community package, from someone's GitHub repo; tested automatically, n
 `nami search --source community` lists only community packages. A package is installed by its folder's address. If it does more than install its program, nami lists the effects and asks first. For a community package, the default answer is No:
 
 ```sh
-sudo nami install github:ada/nami-packages/packages/syncthing
+nami install --system github:ada/nami-packages/packages/syncthing
 ```
 
 ```text

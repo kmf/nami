@@ -15,9 +15,9 @@ Open a new terminal to use the `nami` command. Log out and back in once, so that
 
 The installer checks the release against its signed checksums. If a check fails, nothing is installed.
 
-On a computer with a desktop, the installer also adds [the nami app](nami-app.md), which takes about 1.3 GB with the graphics libraries it needs; other graphical apps share them. `curl -fsSL https://namios.dev/install | sh -s -- --no-app` or `NAMI_NO_APP=1` leaves it out. `sudo nami remove nami-gui` removes the app; `sudo nami install nami-gui` adds it.
+On a computer with a desktop, the installer also adds [the nami app](nami-app.md), which takes about 1.3 GB with the graphics libraries it needs; other graphical apps share them. `curl -fsSL https://namios.dev/install | sh -s -- --no-app` or `NAMI_NO_APP=1` leaves it out. `nami remove --system nami-gui` removes the app; `nami install --system nami-gui` adds it.
 
-The commands in this documentation are written with `sudo`. On a computer with `doas`, use `doas`; logged in as root, leave `sudo` out.
+The installer needs root to create `/nix` and to add the daemon's service. It uses `sudo` or `doas`, or neither when run as root. After that, administrators change the computer with `--system`, without `sudo`: see [Permissions](#permissions). Commands marked "as root" run in a root shell, or through `sudo` or `doas`.
 
 nami is alpha software: some features may not work yet. Every change can be undone. `nami report` reports a problem.
 
@@ -32,7 +32,7 @@ Limits on ARM:
 - Bundles made on ARM run on ARM computers. `--update-url` and `--appimage` require an x86_64 bundle. `nami bundle --test` omits Arch Linux and Linux Mint, which have no ARM images.
 - The offline installer and the .deb and .rpm downloads are x86_64 only.
 - A Raspberry Pi requires a 64-bit system, such as Raspberry Pi OS (64-bit) or Ubuntu for Raspberry Pi.
-- Asahi Linux on Apple silicon uses 16 KB memory pages. Some programs from nixpkgs are built for 4 KB pages and do not start there. When the page size is not 4 KB, the installer prints a warning and leaves out the nami app; `sudo nami install nami-gui` adds it. nami is not tested on Asahi Linux.
+- Asahi Linux on Apple silicon uses 16 KB memory pages. Some programs from nixpkgs are built for 4 KB pages and do not start there. When the page size is not 4 KB, the installer prints a warning and leaves out the nami app; `nami install --system nami-gui` adds it. nami is not tested on Asahi Linux.
 
 ## Install on Windows (WSL 2)
 
@@ -53,7 +53,7 @@ curl -fsSL https://namios.dev/install | sh
 | Packages, projects, dotfiles, undo | Supported |
 | Services | Supported. Requires systemd, the default in current WSL distributions. |
 | Graphical apps | Shown as windows in Windows by WSLg |
-| nami app | Not installed by default. `sudo nami install nami-gui` adds it. |
+| nami app | Not installed by default. `nami install --system nami-gui` adds it. |
 | Windows programs | Not managed |
 
 - Without systemd, only root can install. Add `systemd=true` under `[boot]` in `/etc/wsl.conf`, then run `wsl --shutdown` in PowerShell.
@@ -93,8 +93,11 @@ Differences on a Mac:
 - Tools from [language registries](language-tools.md) (PyPI, npm, crates.io, Go and the others) are built on the Mac in the same sandbox.
 - Desktop `settings`, Flathub apps and bundles are Linux only. nami skips them with a message, so one user.nami works on both.
 - The Mac catalog has no earlier versions (`nami install nodejs@22`).
-- Apps for everyone require `sudo`: `sudo nami install --system vlc`. Apps for one user do not.
+- Apps for everyone require an administrator: `nami install --system vlc`. Apps for one user do not.
 - On an Intel Mac, packages come from nixpkgs 26.05, the last release that builds for Intel Macs. It is supported until the end of 2026.
+
+- **Fonts.** Font files of packages in the nami file (`share/fonts`) are copied to `~/Library/Fonts`, or `/Library/Fonts` for everyone's. Removing the package removes the copies.
+- **Certificates.** nami sets `NIX_SSL_CERT_FILE` to `/etc/ssl/cert.pem` in terminals, projects and services, so that programs from nixpkgs verify HTTPS. A value you set is kept.
 
 ### Mac apps from Homebrew's casks
 
@@ -327,7 +330,7 @@ Homebrew builds its Linux bottles for one folder, /home/linuxbrew/.linuxbrew. If
 
 - The bottles run with glibc and GCC's libraries from nami's catalog, so they work on distributions with an older glibc.
 - If Homebrew is installed, nami shares its folder and does not touch Homebrew's own files.
-- `sudo nami install --system formula:<name>` requires the folder to be owned by root. On namiOS, formulae are allowed only in user.nami.
+- `nami install --system formula:<name>` requires the folder to be owned by root. On namiOS, formulae are allowed only in user.nami.
 - Mac-only formulae are not installed. `nami info formula:<name>` gives the reason a formula cannot be installed.
 - `gcc` is installed only for the formulae that need its libraries. For the compiler, use nixpkgs' `gcc`.
 
@@ -390,9 +393,9 @@ sh install-nami.sh
 | Method | Steps |
 |---|---|
 | `.deb` or `.rpm` | Download it from [Download](https://namios.dev/download), when the release has one, and open it. Removing the package removes nami. |
-| Offline | `sudo sh nami-<version>-x86_64-linux.run`. Installing apps still requires a network. |
-| NixOS | The same one-line installer, or import the release's `nixos/nami.nix` and run `sudo nixos-rebuild switch`. |
-| From source | `./build.sh`, `sudo ./install.sh`, then `sudo nami update --from <catalog> --unsigned` for a catalog you built. |
+| Offline | `sh nami-<version>-x86_64-linux.run`, as root. Installing apps still requires a network. |
+| NixOS | The same one-line installer, or import the release's `nixos/nami.nix` and run `nixos-rebuild switch` as root. |
+| From source | `./build.sh`, then as root `./install.sh` and `nami update --from <catalog> --unsigned` for a catalog you built. |
 
 On NixOS, the installer does not change the configuration and needs no rebuild. nami shares the Nix store, and `nix-collect-garbage` does not remove nami's apps.
 
@@ -430,12 +433,12 @@ nami install --system vlc          # admins: for everyone, in /etc/nami/system.n
 nami status                        # says which you are
 ```
 
-Admins install for everyone without `sudo`: the `nami-daemon` service checks who is asking and makes the change as root. For `nami apply` and `nami undo`, `sudo` selects the file: user.nami without it, system.nami with it.
+Admins change the computer without `sudo`. With `--system`, nami sends the command to the `nami-daemon` service, which checks that the user is an admin and runs it as root. Where polkit is installed, `install`, `remove` and `undo` ask for the admin's password. `--system` selects system.nami; without it, `nami apply` and `nami undo` use user.nami. As root, system.nami is the default.
 
 ```sh
-nami apply          # your user.nami
-sudo nami apply     # the computer's, /etc/nami/system.nami
-sudo nami undo      # the computer's last change
+nami apply              # your user.nami
+nami apply --system     # the computer's, /etc/nami/system.nami
+nami undo --system      # the computer's last change
 ```
 
 ## System requirements
@@ -446,7 +449,7 @@ sudo nami undo      # the computer's last change
 | macOS | 14 (Sonoma) or newer |
 | Windows | [WSL 2](#install-on-windows-wsl-2) |
 | Processor | x86_64 or ARM (aarch64) |
-| Programs | `curl` or `wget`, and `sudo` once |
+| Programs | `curl` or `wget`. Installing nami requires root. |
 | Services in nami files | systemd. On Alpine and Void, apps and files work. |
 
 Everything nami installs is under `/nix`. On a read-only system such as Fedora Silverblue or SteamOS, the installer mounts `/var/lib/nami/nix` on `/nix`. [Files on disk](https://namios.dev/docs/reference/files-on-disk) lists every path nami uses.
@@ -458,12 +461,11 @@ nami updates itself once a day, with the apps in /etc/nami/system.nami, and show
 To update now, open the nami app and click **Apps**, then **Installed**, then **Update All**, which updates your apps and nami. In a terminal:
 
 ```sh
-nami self-update            # an admin, without sudo
-sudo nami self-update       # anyone else
+nami self-update            # as an admin, or as root
 nami self-update --check    # only say whether there's a newer version
 ```
 
-`updates manual` in system.nami turns off the daily update. Run `sudo nami apply` after adding it:
+`updates manual` in system.nami turns off the daily update. Run `nami apply --system` after adding it:
 
 ```nami file="/etc/nami/system.nami" diff
   from nixpkgs import vlc
@@ -518,10 +520,10 @@ nami import ~/.config/home-manager/home.nix
 ```
 
 ```sh
-nami import .                                    # a flake's dev shell or shell.nix → project.nami
-sudo nami import /etc/nixos/configuration.nix    # NixOS → /etc/nami/system.nami
-nami import ~/dotfiles --to user --dry-run       # show what it would write
-sudo nami import ~/dotfiles --host laptop --to system        # one computer of a flake with several
+nami import .                                                # a flake's dev shell or shell.nix → project.nami
+nami import /etc/nixos/configuration.nix                     # as root: NixOS → /etc/nami/system.nami
+nami import ~/dotfiles --to user --dry-run                   # show what it would write
+nami import ~/dotfiles --host laptop --to system           # as root: one computer of a flake with several
 nami import ~/dotfiles --host laptop --user ada --to user    # a person's home-manager settings
 ```
 
@@ -568,7 +570,7 @@ On a Mac, dragging nami from Applications to the Trash removes only the app, not
 ### In a terminal
 
 ```sh
-sudo nami self-uninstall
+nami self-uninstall     # as root
 ```
 
 The command lists what it removes and what it keeps, then asks you to type `uninstall`. Any other answer cancels. `--yes` skips the question.
@@ -589,6 +591,6 @@ If nami was installed with Homebrew, `brew uninstall --cask nami` runs the same 
 - The home folder and its contents.
 - Anything in `/nix/store` that is not nami's, such as the packages of a separately installed Nix.
 
-The services and `/etc` files that `nami apply` set up are removed, and files they replaced are restored. If nami was installed from the `.deb` or `.rpm`, `sudo nami self-uninstall` removes the package too.
+The services and `/etc` files that `nami apply` set up are removed, and files they replaced are restored. If nami was installed from the `.deb` or `.rpm`, `nami self-uninstall` removes the package too.
 
 On a Mac, nami's folder for `/nix` and its line in /etc/synthetic.conf (or the Nix Store volume) are also removed, unless Nix uses them. The `/nix` link is removed at the next restart.

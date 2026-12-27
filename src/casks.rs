@@ -423,6 +423,9 @@ pub struct Plan {
     pub programs: Vec<Program>,
     /// Font files in the download.
     pub fonts: Vec<String>,
+    /// Files and folders of the download, by their place in Homebrew's prefix (`share/...`),
+    /// which is theirs in the profile.
+    pub shares: Vec<AppPart>,
     /// Installer packages in the download (pkg.rs).
     pub pkgs: Vec<String>,
     pub auto_updates: bool,
@@ -448,12 +451,12 @@ pub const FILES: &str = "nami-files";
 impl Plan {
     /// Whatever it puts in place besides apps comes from the rest of its download.
     pub fn keeps_files(&self) -> bool {
-        !self.programs.is_empty() || !self.fonts.is_empty() || !self.pkgs.is_empty()
+        !self.programs.is_empty() || !self.fonts.is_empty() || !self.pkgs.is_empty() || !self.shares.is_empty()
     }
 
     /// Where each part is in the download.
     fn sources(&self) -> impl Iterator<Item = &str> {
-        self.apps.iter().chain(&self.suites).chain(self.linux.images.iter().map(|i| &i.file)).map(|a| a.source.as_str()).chain(self.programs.iter().filter(|p| !p.system).map(|p| p.source.as_str())).chain(self.fonts.iter().map(String::as_str)).chain(self.pkgs.iter().map(String::as_str))
+        self.apps.iter().chain(&self.suites).chain(&self.shares).chain(self.linux.images.iter().map(|i| &i.file)).map(|a| a.source.as_str()).chain(self.programs.iter().filter(|p| !p.system).map(|p| p.source.as_str())).chain(self.fonts.iter().map(String::as_str)).chain(self.pkgs.iter().map(String::as_str))
     }
 }
 
@@ -484,6 +487,9 @@ pub fn effects(plan: &Plan, system: bool) -> Vec<String> {
             Some(w) => out.push(format!("puts the command {} in {path}: a script that runs {} from its download{}", p.name, p.source, w.shown())),
             None => out.push(format!("links the program {} into {path}", p.name)),
         }
+    }
+    for s in &plan.shares {
+        out.push(format!("links {} into the profile, at {}", file_name(&s.source), s.target));
     }
     for f in &plan.fonts {
         out.push(format!("copies the font {} into {fonts}", file_name(f)));
@@ -581,7 +587,7 @@ fn needs(kind: &str) -> Option<&'static str> {
         "mdimporter" => "a Spotlight importer",
         "audio_unit_plugin" | "vst_plugin" | "vst3_plugin" => "an audio plug-in",
         "internet_plugin" => "a browser plug-in",
-        "artifact" | "stage_only" => "files put outside Applications",
+        "artifact" | "stage_only" => "files put outside Applications and Homebrew's share folder",
         "app_image" => "an AppImage",
         "preflight" | "postflight" | "preflight_steps" | "postflight_steps" => "steps run as it's installed",
         "generated_script" => "a shell script the cask spells out, written into its download",
@@ -716,6 +722,7 @@ pub fn plan(c: &Cask, here: &Platform) -> std::result::Result<Plan, String> {
     // Wrappers nami doesn't set up, each said: the rest of the cask is installed without them.
     let mut wrappers_left: Vec<String> = Vec::new();
     let mut linux = on_linux::Parts::default();
+    let mut shares: Vec<AppPart> = Vec::new();
     let named = |source: &str, target: Option<&str>| -> String {
         target.and_then(|t| Path::new(t).file_name()).or_else(|| Path::new(source).file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     };
@@ -828,6 +835,11 @@ pub fn plan(c: &Cask, here: &Platform) -> std::result::Result<Plan, String> {
                         }
                     }
                 }
+                // A folder in Homebrew's own share/: the profile's share/ has it instead.
+                "artifact" if list.first().and_then(Value::as_str).is_some_and(inside) && option(&list, "target").and_then(|t| t.strip_prefix("$HOMEBREW_PREFIX/")).is_some_and(|t| t.starts_with("share/") && inside(t)) => {
+                    let (source, target) = (list[0].as_str().unwrap_or_default(), option(&list, "target").unwrap_or_default());
+                    shares.push(AppPart { source: source.into(), target: target["$HOMEBREW_PREFIX/".len()..].into() });
+                }
                 k if IGNORED.contains(&k) => {}
                 k => wants.push(match needs(k) { Some(n) => format!("{n} ({k})"), None => format!("what Homebrew calls {k}") }),
             }
@@ -843,6 +855,8 @@ pub fn plan(c: &Cask, here: &Platform) -> std::result::Result<Plan, String> {
     let (mut links, mut outside) = (Vec::new(), Vec::new());
     for (exe, target, wrapper) in programs {
         let source = exe.strip_prefix(&staged).unwrap_or(&exe).to_string();
+        // One in a folder put in share/ is in the download's folder.
+        let source = shares.iter().find_map(|s| Some(format!("{}/{}", s.source, source.strip_prefix("$HOMEBREW_PREFIX/")?.strip_prefix(&s.target)?.strip_prefix('/')?))).unwrap_or(source);
         // A wrapper's words: as written, or a file in the download. One that names any other
         // place of Homebrew's (`$APPDIR`, `$HOMEBREW_PREFIX/etc`) leaves the wrapper out.
         let wrap = match &wrapper {
@@ -930,7 +944,7 @@ pub fn plan(c: &Cask, here: &Platform) -> std::result::Result<Plan, String> {
     if here.linux {
         linux.name_images(&c.token, &mut outside);
     }
-    if linux.images.is_empty() && apps.is_empty() && suites.is_empty() && links.is_empty() && outside.is_empty() && fonts.is_empty() && pkgs.is_empty() {
+    if linux.images.is_empty() && apps.is_empty() && suites.is_empty() && links.is_empty() && outside.is_empty() && fonts.is_empty() && pkgs.is_empty() && shares.is_empty() {
         if !wrappers_left.is_empty() {
             return Err(format!("nami can't install {name} yet: {}", crate::tell::and_list(&wrappers_left)));
         }
@@ -941,7 +955,7 @@ pub fn plan(c: &Cask, here: &Platform) -> std::result::Result<Plan, String> {
     }
     // Without a checksum, only an app Apple has notarized vouches for the download; programs and
     // fonts beside it have nothing to vouch for them.
-    if sha256.is_none() && (!outside.is_empty() || !fonts.is_empty()) {
+    if sha256.is_none() && (!outside.is_empty() || !fonts.is_empty() || !shares.is_empty()) {
         return Err(format!("Homebrew's cask of {name} has no checksum, and its programs or fonts aren't an app Apple's notarization vouches for, so nami doesn't install it"));
     }
     let mut notes = Vec::new();
@@ -952,7 +966,7 @@ pub fn plan(c: &Cask, here: &Platform) -> std::result::Result<Plan, String> {
     for w in &wrappers_left {
         notes.push(format!("{name} is installed without one of its commands: {w}"));
     }
-    Ok(Plan { token: c.token.clone(), name, version, url, sha256, headers, nested, apps, links, suites, programs: outside, fonts, pkgs, auto_updates: c.auto_updates == Some(true) && !here.linux, notes, flights, steps: step_lists, own, linux, on_linux: here.linux })
+    Ok(Plan { token: c.token.clone(), name, version, url, sha256, headers, nested, apps, links, suites, programs: outside, fonts, shares, pkgs, auto_updates: c.auto_updates == Some(true) && !here.linux, notes, flights, steps: step_lists, own, linux, on_linux: here.linux })
 }
 
 fn macos_needed(v: &Value, here: &Platform) -> Option<String> {
@@ -1042,7 +1056,7 @@ pub fn summarize(v: &Value, here: &Platform, installs: &BTreeMap<String, u64>) -
         mac_only: here.linux && on_linux::has_version(&c, here).is_err(),
         apps: plan.as_ref().map(|p| p.apps.iter().chain(&p.suites).chain(p.linux.images.iter().map(|i| &i.file)).map(|a| a.target.clone()).collect()).unwrap_or_default(),
         no_check: c.sha256.as_deref() == Some("no_check"),
-        effects: plan.as_ref().map(|p| if p.suites.is_empty() && p.programs.is_empty() && p.fonts.is_empty() && p.pkgs.is_empty() && !asks { Vec::new() } else { effects(p, false) }).unwrap_or_default(),
+        effects: plan.as_ref().map(|p| if p.suites.is_empty() && p.programs.is_empty() && p.shares.is_empty() && p.fonts.is_empty() && p.pkgs.is_empty() && !asks { Vec::new() } else { effects(p, false) }).unwrap_or_default(),
         refusal: plan.err(),
         token: c.token,
     })
@@ -1916,6 +1930,11 @@ fn kept(version: &str, newest: Option<&Summary>, upgrade: Upgrade, open: impl Fn
     }
 }
 
+/// The casks nami can't install, with why: an apply leaves them out, so its plan does too.
+pub fn refused(wanted: &[Wanted]) -> Vec<(String, String)> {
+    wanted.iter().filter_map(|w| Some((w.listed.clone(), find(&w.token)?.refusal.clone()?))).collect()
+}
+
 pub fn entries(wanted: &[Wanted], old: &crate::lock::Lock) -> Vec<Entry> {
     wanted.iter().map(|w| match old.packages.get(&w.listed).filter(|l| l.name.starts_with(PREFIX)) {
         Some(l) => Entry { attr: w.listed.clone(), name: l.name.clone(), paths: l.paths.clone() },
@@ -2296,6 +2315,8 @@ fn download(plan: &Plan, dest: &Path) -> Result<(PathBuf, String)> {
 #[derive(Debug, PartialEq)]
 enum Kind {
     Zip,
+    /// A zip with something before its first entry, which Finder's `ditto` doesn't read.
+    ZipAfter,
     Tar,
     Dmg,
     Pkg,
@@ -2325,6 +2346,20 @@ fn kind_of(file: &Path) -> Result<Kind> {
             return Ok(Kind::Dmg);
         }
     }
+    // A zip is read from its end: its first bytes can be something else's (Steam's has 22 more).
+    f.seek(SeekFrom::Start(len.saturating_sub(65_557)))?;
+    let mut end = Vec::new();
+    f.read_to_end(&mut end)?;
+    let u32_at = |at: usize| end.get(at..at + 4).map(|b| u64::from(u32::from_le_bytes(b.try_into().unwrap())));
+    if let Some(at) = end.windows(4).rposition(|w| w == b"PK\x05\x06")
+        && let (Some(size), Some(from)) = (u32_at(at + 12), u32_at(at + 16))
+        && from + size == len - end.len() as u64 + at as u64 {
+            let mut first = [0u8; 4];
+            f.seek(SeekFrom::Start(from))?;
+            if f.read_exact(&mut first).is_ok() && &first == b"PK\x01\x02" {
+                return Ok(Kind::ZipAfter);
+            }
+        }
     if head.starts_with(&[0x1f, 0x8b]) || head.starts_with(b"BZh") || head.starts_with(&[0xfd, b'7', b'z', b'X', b'Z', 0]) || head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) || head.get(257..262) == Some(b"ustar") {
         return Ok(Kind::Tar);
     }
@@ -2343,7 +2378,7 @@ fn unpack(file: &Path, dest: &Path, work: &Path) -> Result<()> {
     match kind {
         Kind::Zip if crate::index::MAC => run(Command::new("/usr/bin/ditto").arg("-x").arg("-k").arg(file).arg(dest), "ditto"),
         Kind::Tar if crate::index::MAC => run(Command::new("/usr/bin/tar").arg("-xf").arg(file).arg("-C").arg(dest), "tar"),
-        Kind::Zip | Kind::Tar => crate::archive::unpack_bytes(&std::fs::read(file)?, dest, false),
+        Kind::Zip | Kind::ZipAfter | Kind::Tar => crate::archive::unpack_bytes(&std::fs::read(file)?, dest, false),
         Kind::Dmg if crate::index::MAC => from_disk_image(file, dest, work),
         Kind::Dmg => bail!("a disk image is unpacked on a Mac"),
         Kind::Pkg => bail!("the download is an installer package (.pkg), and the cask doesn't say to run it"),
@@ -2478,6 +2513,9 @@ fn stage_apps(plan: &Plan, root: &Path, stage: &Path, folder: &Path) -> Result<(
                     std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode | 0o555))?;
                 }
             }
+        }
+        for s in &plan.shares {
+            ensure!(within_download(root, &s.source).is_some(), "{}'s download has no {} (or it leads out of the download)", plan.name, s.source);
         }
         // A font and an installer package are files of their own, not links.
         for f in plan.fonts.iter().chain(&plan.pkgs) {
@@ -2827,6 +2865,11 @@ fn link_apps(plan: &Plan, stage: &Path, kept: &Path) -> Result<()> {
             }
         }
     }
+    for s in &plan.shares {
+        let to = stage.join(&s.target);
+        std::fs::create_dir_all(to.parent().unwrap_or(stage))?;
+        std::os::unix::fs::symlink(files.join(&s.source), &to)?;
+    }
     if !plan.fonts.is_empty() {
         let fonts = stage.join("Library/Fonts");
         std::fs::create_dir_all(&fonts)?;
@@ -2843,12 +2886,42 @@ pub fn follow(store: &crate::store::Store, system: bool, packages: &[Entry]) {
     let dirs: Vec<PathBuf> = packages.iter().filter(|e| is_cask_entry(e)).flat_map(|e| e.paths.iter().map(|p| store.phys(p))).collect();
     let root = store.root();
     if let (Some(folder), Some(list)) = (crate::mac_apps::fonts_folder(system, root), crate::mac_apps::fonts_list(system, root))
-        && let Err(e) = crate::mac_apps::sync_fonts(&folder, &list, &fonts_in(&dirs)) {
+        && let Err(e) = crate::mac_apps::sync_fonts(&folder, &list, &fonts_of(store, packages, &dirs)) {
             crate::say!("warning: couldn't update the fonts in {}: {e:#}", folder.display());
         }
     if let Some(list) = pkgs_list(system, root) {
         pkg::sync(&list, &pkg::records_in(&dirs), crate::profile::is_root());
     }
+}
+
+/// The fonts of a profile's packages: its casks', then what the others have in share/fonts.
+fn fonts_of(store: &crate::store::Store, packages: &[Entry], casks: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    fn within(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let mut names: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        names.sort();
+        for p in names {
+            if p.is_dir() {
+                if depth > 0 {
+                    within(&p, depth - 1, out);
+                }
+            } else if p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["ttf", "otf", "ttc", "otc"].contains(&e.to_ascii_lowercase().as_str())) {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = fonts_in(casks);
+    let mut have: std::collections::HashSet<String> = out.iter().map(|(n, _)| n.clone()).collect();
+    for p in packages.iter().filter(|e| !is_cask_entry(e)).flat_map(|e| &e.paths) {
+        let mut found = Vec::new();
+        within(&store.phys(p).join("share/fonts"), 5, &mut found);
+        for f in found {
+            let name = file_name(&f.to_string_lossy());
+            if have.insert(name.clone()) {
+                out.push((name, f));
+            }
+        }
+    }
+    out
 }
 
 /// The fonts of casks' store paths (on disk at `dirs`), by file name, and the kept file each is.
@@ -2899,9 +2972,12 @@ pub fn sweep(store: &crate::store::Store) -> (usize, u64) {
         let name = e.file_name().to_string_lossy().into_owned();
         let Some(base) = name.strip_suffix(".json").filter(|b| b.contains("-cask-")) else { continue };
         // Its apps, programs and fonts link into its folder.
-        for part in ["Applications", "bin", "Library/Fonts"] {
-            let links = store.phys(&format!("{}/{base}/{part}", crate::store::STORE_DIR));
+        let mut folders: Vec<(PathBuf, usize)> = [("Applications", 0), ("bin", 0), ("Library/Fonts", 0), ("share", 6)].map(|(part, deep)| (store.phys(&format!("{}/{base}/{part}", crate::store::STORE_DIR)), deep)).into();
+        while let Some((links, deep)) = folders.pop() {
             for a in std::fs::read_dir(&links).into_iter().flatten().flatten() {
+                if deep > 0 && a.file_type().is_ok_and(|t| t.is_dir()) {
+                    folders.push((a.path(), deep - 1));
+                }
                 if let Ok(to) = std::fs::read_link(a.path())
                     && let Some(folder) = to.strip_prefix(&dir).ok().and_then(|r| r.components().next()) {
                         live.insert(folder.as_os_str().to_os_string());
@@ -4504,5 +4580,71 @@ echo agy
         std::fs::remove_dir_all(&d).unwrap();
         assert!(here, "Slack runs from nami Apps");
         assert!(!there && !not);
+    }
+
+    #[test]
+    fn a_zip_with_something_before_it() {
+        let dir = std::env::temp_dir().join(format!("nami-zip-after-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // One stored file, `a` with `hi`, after 22 bytes the offsets count.
+        let name = b"a";
+        let mut z = vec![0u8; 22];
+        let local = z.len() as u32;
+        z.extend(b"PK\x03\x04");
+        z.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        z.extend(2u32.to_le_bytes());
+        z.extend(2u32.to_le_bytes());
+        z.extend([1, 0, 0, 0]);
+        z.extend(name);
+        z.extend(b"hi");
+        let central = z.len() as u32;
+        z.extend(b"PK\x01\x02");
+        z.extend([20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        z.extend(2u32.to_le_bytes());
+        z.extend(2u32.to_le_bytes());
+        z.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        z.extend(0u32.to_le_bytes());
+        z.extend(local.to_le_bytes());
+        z.extend(name);
+        let size = z.len() as u32 - central;
+        z.extend(b"PK\x05\x06");
+        z.extend([0, 0, 0, 0, 1, 0, 1, 0]);
+        z.extend(size.to_le_bytes());
+        z.extend(central.to_le_bytes());
+        z.extend([0, 0]);
+        let file = dir.join("x.zip");
+        std::fs::write(&file, &z).unwrap();
+        assert_eq!(kind_of(&file).unwrap(), Kind::ZipAfter);
+        unpack(&file, &dir.join("out"), &dir).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("out/a")).unwrap(), "hi");
+        std::fs::write(&file, b"no archive PK\x05\x06 at all, whatever it says here").unwrap();
+        assert_eq!(kind_of(&file).unwrap(), Kind::Other);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_in_homebrews_share() {
+        let c: Cask = serde_json::from_value(serde_json::json!({
+            "token": "android-commandlinetools", "name": ["Android SDK Command-line Tools"], "version": "1", "url": "https://dl.example/x.zip", "sha256": "a".repeat(64),
+            "artifacts": [
+                { "artifact": ["cmdline-tools", { "target": "$HOMEBREW_PREFIX/share/android-commandlinetools/cmdline-tools/latest" }] },
+                { "binary": ["$HOMEBREW_PREFIX/share/android-commandlinetools/cmdline-tools/latest/bin/sdkmanager"], "target": "$HOMEBREW_PREFIX/bin/sdkmanager" },
+            ],
+        })).unwrap();
+        let p = plan(&c, &Platform { arm: true, macos: (15, 0), linux: false, ..Platform::here() }).unwrap();
+        assert_eq!(p.shares, [AppPart { source: "cmdline-tools".into(), target: "share/android-commandlinetools/cmdline-tools/latest".into() }]);
+        assert_eq!((p.programs[0].name.as_str(), p.programs[0].source.as_str()), ("sdkmanager", "cmdline-tools/bin/sdkmanager"));
+        assert!(p.keeps_files() && effects(&p, false).iter().any(|e| e == "links cmdline-tools into the profile, at share/android-commandlinetools/cmdline-tools/latest"));
+        let stage = std::env::temp_dir().join(format!("nami-share-{}", std::process::id()));
+        std::fs::create_dir_all(stage.join("Applications")).unwrap();
+        link_apps(&p, &stage, Path::new("/kept")).unwrap();
+        assert_eq!(std::fs::read_link(stage.join("share/android-commandlinetools/cmdline-tools/latest")).unwrap(), Path::new("/kept").join(FILES).join("cmdline-tools"));
+        crate::store::remove_tree(&stage).unwrap();
+        // Anywhere else of Homebrew's, or out of it, is refused.
+        for to in ["$HOMEBREW_PREFIX/etc/x", "$HOMEBREW_PREFIX/share/../x", "/usr/local/x"] {
+            let mut bad = c.clone();
+            bad.artifacts = vec![serde_json::json!({ "artifact": ["cmdline-tools", { "target": to }] })];
+            assert!(plan(&bad, &Platform { arm: true, macos: (15, 0), linux: false, ..Platform::here() }).unwrap_err().contains("files put outside"), "{to}");
+        }
     }
 }

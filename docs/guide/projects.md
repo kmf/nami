@@ -53,6 +53,17 @@ project shop {
 }
 ```
 
+`$NAME` and `${NAME}` in a value are replaced with that variable. `$NAMI_PROJECT` is the project's folder. A variable that is not set stays as written.
+
+```nami file="project.nami"
+project shop {
+	environment {
+		DATA_DIR "$NAMI_PROJECT/data"
+		PATH "$NAMI_PROJECT/scripts:$PATH"
+	}
+}
+```
+
 A Python interpreter and its packages are one entry, with the packages under `with` ([more](first-apps.md#python-packages)):
 
 ```nami file="project.nami"

@@ -216,6 +216,13 @@ pub fn describe(root: &Path) -> Vec<(String, String)> {
     out
 }
 
+/// On a Mac, its certificate file, for nixpkgs' programs (NIX_SSL_CERT_FILE): they look for one
+/// where Linux keeps it, and a Mac has none there. None: elsewhere, or where it's missing.
+pub fn mac_certs() -> Option<&'static str> {
+    const FILE: &str = "/etc/ssl/cert.pem";
+    (crate::index::MAC && std::path::Path::new(FILE).is_file()).then_some(FILE)
+}
+
 /// For programs from the store, which look where NixOS keeps it.
 pub fn ca_bundle() -> Option<&'static str> {
     ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"].into_iter().find(|f| std::path::Path::new(f).is_file())

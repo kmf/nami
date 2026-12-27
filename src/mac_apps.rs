@@ -494,10 +494,10 @@ fn quarantine(app: &Path) {
     let _ = app;
 }
 
-// ---------- A cask's fonts ----------
+// ---------- Fonts ----------
 //
 // macOS reads fonts from ~/Library/Fonts (a person's) and /Library/Fonts (everyone's), not
-// through links, so a cask's fonts are copied there, as Homebrew does. `list` says which of the
+// through links, so the fonts of casks and packages are copied there. `list` says which of the
 // folder's fonts are nami's and where each came from; nothing else there is touched.
 
 pub fn fonts_folder(system: bool, root: &Path) -> Option<PathBuf> {
@@ -541,6 +541,7 @@ pub fn sync_fonts(folder: &Path, list: &Path, fonts: &[(String, PathBuf)]) -> Re
         return Ok(());
     }
     let mut now = had.clone();
+    let (mut added, mut removed) = (Vec::new(), Vec::new());
     for (name, source) in fonts {
         if !font_name_ok(name) {
             continue;
@@ -567,7 +568,7 @@ pub fn sync_fonts(folder: &Path, list: &Path, fonts: &[(String, PathBuf)]) -> Re
         let copied = fs::copy(source, &new).and_then(|_| fs::set_permissions(&new, fs::Permissions::from_mode(0o644))).and_then(|_| fs::rename(&new, &dest));
         match copied {
             Ok(()) => {
-                crate::say!("Added the font {name} to {}.", folder.display());
+                added.push(name.clone());
                 now.insert(name.clone(), from);
             }
             Err(e) => {
@@ -591,10 +592,18 @@ pub fn sync_fonts(folder: &Path, list: &Path, fonts: &[(String, PathBuf)]) -> Re
             Ok(_) => match fs::remove_file(&dest) {
                 Ok(()) => {
                     now.remove(name);
-                    crate::say!("Removed the font {name} from {}.", folder.display());
+                    removed.push(name.clone());
                 }
                 Err(e) => crate::say!("warning: couldn't remove the font {name} from {}: {e}", folder.display()),
             },
+        }
+    }
+    // (A font package can have thousands.)
+    for (did, names, to) in [("Added", &added, "to"), ("Removed", &removed, "from")] {
+        match names.as_slice() {
+            [] => {}
+            few if few.len() <= 12 => few.iter().for_each(|n| crate::say!("{did} the font {n} {to} {}.", folder.display())),
+            many => crate::say!("{did} {} fonts {to} {}.", many.len(), folder.display()),
         }
     }
     if now != had {

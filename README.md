@@ -33,7 +33,7 @@ Linux on x86_64 or ARM. macOS 14 (Sonoma) or later on Apple silicon or Intel. [W
 
 <img src="docs/readme/distros.png" width="100%" alt="Tested on Ubuntu, Debian, Fedora, Arch, openSUSE, Alpine and Void, runs on NixOS, and on macOS.">
 
-On a Linux desktop or a Mac, the script also installs the nami app. `sh -s -- --no-app` omits it. To remove the app: `sudo nami remove nami-gui` on Linux, or move nami from Applications to the Trash on a Mac.
+On a Linux desktop or a Mac, the script also installs the nami app. `sh -s -- --no-app` omits it. To remove the app: `nami remove --system nami-gui` on Linux, or move nami from Applications to the Trash on a Mac.
 
 With Homebrew: `brew trust --cask shiolabs/tap/nami && brew install shiolabs/tap/nami`. nami checks for updates to itself daily.
 
@@ -128,7 +128,7 @@ Every install, removal, upgrade and apply creates a generation. A rollback switc
 
 The file sets the scope. All three use the same language.
 
-<img src="docs/readme/files.png" width="100%" alt="File scopes. User: ~/.config/nami/user.nami, with firefox, ripgrep and an alias; nami apply. System: /etc/nami/system.nami, with htop from nixpkgs, google-chrome from the AUR and the service cups.socket; sudo nami apply. Project: project.nami, with nodejs 22 and the tasks dev and test; nami shell.">
+<img src="docs/readme/files.png" width="100%" alt="File scopes. User: ~/.config/nami/user.nami, with firefox, ripgrep and an alias; nami apply. System: /etc/nami/system.nami, with htop from nixpkgs, google-chrome from the AUR and the service cups.socket; nami apply --system. Project: project.nami, with nodejs 22 and the tasks dev and test; nami shell.">
 
 | File | Scope |
 |---|---|
@@ -136,7 +136,7 @@ The file sets the scope. All three use the same language.
 | `/etc/nami/system.nami` | The computer: packages, services, `/etc` |
 | `project.nami` | A directory: tools, tasks, services |
 
-`nami apply` applies `user.nami`, `sudo nami apply` applies `system.nami`. `nami shell`, `nami run` and `nami up` read `project.nami`.
+`nami apply` applies `user.nami`, `nami apply --system` applies `system.nami`. `nami shell`, `nami run` and `nami up` read `project.nami`.
 
 See [Scopes](docs/guide/user-nami.md#scopes).
 
@@ -321,7 +321,7 @@ See the [privacy page](https://namios.dev/privacy).
 <summary><b>How is nami removed?</b></summary>
 
 - In the nami app: **Uninstall nami…** at the bottom of **Installed** (on a Mac, also in the **nami** menu).
-- In a terminal: `sudo nami self-uninstall`, or `curl -fsSL https://namios.dev/uninstall | sh` if the `nami` command does not work.
+- In a terminal: as root, `nami self-uninstall`, or `curl -fsSL https://namios.dev/uninstall | sh` if the `nami` command does not work.
 
 This removes nami, every package installed with it and the store, after a confirmation. Your nami files and home directory are kept. See [Uninstall nami](docs/guide/install.md#uninstall-nami).
 </details>

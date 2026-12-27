@@ -257,6 +257,8 @@ fn each_file_in(data: &[u8], f: &mut dyn FnMut(&Entry, &mut dyn Read) -> Result<
         [b'B', b'Z', b'h', ..] => each_entry(Cursor::new(bunzip2(data)?), f),
         [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] => each_zip_entry(data, f),
         _ if data.get(257..262) == Some(b"ustar") => each_entry(data, f),
+        // (A zip is read from its end, whatever comes before its first entry.)
+        _ if data[data.len().saturating_sub(65_557)..].windows(4).any(|w| w == b"PK\x05\x06") => each_zip_entry(data, f),
         _ => bail!("not an archive nami knows (tar, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 or .zip)"),
     }
 }

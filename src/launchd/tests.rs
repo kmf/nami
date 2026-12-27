@@ -327,3 +327,11 @@ fn recipes() {
         }
     }
 }
+
+#[test]
+fn a_job_thats_still_quitting_is_waited_for() {
+    let left = std::cell::Cell::new(3);
+    let quitting = || { left.set(left.get() - 1); left.get() > 0 };
+    assert!(gone(quitting, std::time::Duration::from_secs(5)) && left.get() == 0);
+    assert!(!gone(|| true, std::time::Duration::from_millis(5)));
+}

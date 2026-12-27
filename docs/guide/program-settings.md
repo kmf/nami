@@ -139,7 +139,7 @@ A computer that cannot decrypt a secret keeps its own version of the file unchan
 
 In a [config repo](config-repos.md#dotfiles), `shared/home/` applies to every computer and `<computer>/<login>/home/` to one. If both contain a file, the computer's own is linked. `nami home adopt` writes to `shared/home/`, or with `--this-computer` to the computer's `home/`.
 
-An `etc/` folder next to `system.nami` mirrors `/etc`: `sudo nami apply` writes `etc/ssh/sshd_config.d/10-mine.conf` to `/etc/ssh/sshd_config.d/10-mine.conf`.
+An `etc/` folder next to `system.nami` mirrors `/etc`: `nami apply --system` writes `etc/ssh/sshd_config.d/10-mine.conf` to `/etc/ssh/sshd_config.d/10-mine.conf`.
 
 ## Import a dotfiles repo
 

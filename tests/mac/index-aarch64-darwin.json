@@ -1,4 +1,13 @@
 {
+  "fira-code": {
+    "name": "fira-code-6.2",
+    "outputs": {
+      "out": "/nix/store/pfn7dzhn6kavylky26n60j8s17c2nlil-fira-code-6.2"
+    },
+    "description": "Monospace font with programming ligatures",
+    "homepage": "https://github.com/tonsky/FiraCode",
+    "license": "OFL-1.1"
+  },
   "bashInteractive": {
     "name": "bash-interactive-5.3p20",
     "outputs": {

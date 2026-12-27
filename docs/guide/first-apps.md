@@ -100,7 +100,7 @@ Removing a package also removes its settings from the file. If an install fails,
 
 ## Install for all users
 
-An administrator can install a package for all users, without `sudo`. The package is listed in `/etc/nami/system.nami`. `sudo nami undo` reverts the install.
+An administrator can install a package for all users, without `sudo`. The package is listed in `/etc/nami/system.nami`. `nami undo --system` reverts the install.
 
 ```sh
 nami install --system vlc
@@ -191,7 +191,7 @@ nami upgrade --dry-run      # see what would get newer
 nami upgrade
 ```
 
-Upgrades stay within version constraints, and `nami undo` reverts one. `sudo nami upgrade` upgrades the packages for all users. The daily update does this automatically. To update nami itself, see [Update nami](install.md#update-nami).
+Upgrades stay within version constraints, and `nami undo` reverts one. `nami upgrade --system` upgrades the packages for all users. The daily update does this automatically. To update nami itself, see [Update nami](install.md#update-nami).
 
 ## Flathub apps
 

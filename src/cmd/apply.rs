@@ -796,8 +796,16 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
     if dry_run {
         wanted.extend(flathub::entries(&from_flathub));
         wanted.extend(bundle_app::entries(&foreign::Places::here(), &bundles));
-        wanted.extend(casks::entries(&cask_wanted, &old_lock));
-        wanted.extend(formulae::entries(&formula_wanted, &old_lock));
+        // (One installed before it was refused stays, as an apply keeps it.)
+        let mut refused: Vec<(String, String)> = casks::refused(&cask_wanted).into_iter().chain(formulae::refused(&formula_wanted)).collect();
+        refused.retain(|(p, _)| !old_lock.packages.contains_key(p));
+        for (p, why) in &refused {
+            eprintln!("{}: leaving out {p}: {why}", file.display());
+            warnings.push(serde_json::json!({ "reason": "warning", "file": shown_file, "severity": "warning", "message": format!("leaving out {p}: {why}") }));
+        }
+        let kept = |e: &Entry| !refused.iter().any(|(p, _)| *p == e.attr);
+        wanted.extend(casks::entries(&cask_wanted, &old_lock).into_iter().filter(kept));
+        wanted.extend(formulae::entries(&formula_wanted, &old_lock).into_iter().filter(kept));
         wanted.extend(appstore::entries(&appstore_wanted, &old_lock));
         for (p, why) in &appstore_unfound {
             eprintln!("{}: leaving out {p}: {why}", file.display());

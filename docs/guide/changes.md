@@ -221,4 +221,4 @@ The copies from outside are still there. To remove them:
   npm uninstall -g prettier
 ```
 
-`nami adopt htop` adopts one program. `nami undo` reverts the adoption. With `sudo`, programs are added to `system.nami`. For apt, only packages you installed by name count, not preinstalled packages or dependencies. Programs that no source has are listed and not changed.
+`nami adopt htop` adopts one program. `nami undo` reverts the adoption. As root, programs are added to `system.nami`. For apt, only packages you installed by name count, not preinstalled packages or dependencies. Programs that no source has are listed and not changed.
