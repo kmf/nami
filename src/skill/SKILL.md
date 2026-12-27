@@ -143,6 +143,7 @@ nami config --file project.nami add packages protobuf
 nami check project.nami --json
 nami run -- protoc --version                                 # any command with the project's tools
 nami project tasks --json                                    # its tasks; `nami run <task>` runs one
+nami image --json --dry-run                                  # what a container image of it would have; without --dry-run it writes <project>.tar, --push sends it to a registry
 nami run --force build                                       # even if it's up to date (a task with `inputs` runs only when they changed)
 nami import .                                                # a mise.toml, .tool-versions or flake here -> project.nami; lists what isn't converted
 nami try --package cowsay cowsay hi                          # once, installing nothing

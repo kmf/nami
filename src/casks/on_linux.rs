@@ -411,7 +411,7 @@ pub fn evaluate(store: &Store, text: &str, token: &str) -> Result<Value> {
 }
 
 /// `file`: the sha256 of its file, when that ran (`evaluate`): nami.lock keeps the yes to it.
-pub fn install(store: &Store, w: &Wanted, _system: bool, v: Value, rev: Option<String>, file: Option<String>) -> Result<Installed> {
+pub fn install(store: &Store, w: &Wanted, _system: bool, v: Value, mut rev: Option<String>, file: Option<String>, pin: Option<&super::git_fonts::Pin>) -> Result<Installed> {
     let here = Platform::here();
     let cask = Cask::read(&v, &here)?;
     let mut plan = super::plan(&cask, &here).map_err(anyhow::Error::msg)?;
@@ -427,13 +427,20 @@ pub fn install(store: &Store, w: &Wanted, _system: bool, v: Value, rev: Option<S
     std::fs::create_dir_all(&work).with_context(|| format!("can't make {}", work.display()))?;
     let index = Index::load(store).context("a cask's programs run with libraries from nami's catalog")?;
     let builder = Builder::new(store, &index);
-    let made = (|| -> Result<(String, String)> {
+    let made = (|| -> Result<(String, Vec<crate::lock::Download>)> {
+        let cx = crate::langs::Cx::new(&builder, &index);
+        if plan.git.is_some() {
+            super::git_fonts::only_homebrews(&plan)?;
+            let (commit, files) = super::git_fonts::fetch(&plan, &work.join("files"), pin)?;
+            rev = Some(commit);
+            return Ok((build(&cx, &plan, naked, None, &work)?, files));
+        }
         let (file, sha) = super::download(&plan, &work.join("download"))?;
-        let path = build(&crate::langs::Cx::new(&builder, &index), &plan, naked, &file, &work)?;
-        Ok((path, sha))
+        let path = build(&cx, &plan, naked, Some(&file), &work)?;
+        Ok((path, vec![crate::lock::Download { url: plan.url.clone(), sha256: sha }]))
     })();
     // For nami.lock and the keep: the download, and the cask as it was.
-    let made = made.map(|(path, sha)| (path, vec![crate::lock::Download { url: plan.url.clone(), sha256: sha }], super::keep_definition(&plan, &v, &work)));
+    let made = made.map(|(path, sha)| (path, sha, super::keep_definition(&plan, &v, &work)));
     let _ = crate::store::remove_tree(&work);
     let (path, mut downloads, definition) = made?;
     downloads.extend(definition);
@@ -442,12 +449,15 @@ pub fn install(store: &Store, w: &Wanted, _system: bool, v: Value, rev: Option<S
     Ok(Installed { entry, lock: crate::lock::Locked { name, paths: vec![path], rev, inputs: file.map(|f| format!("{}{f}", super::CASK_FILE)).into_iter().collect() }, downloads })
 }
 
-fn build(cx: &crate::langs::Cx, plan: &Plan, naked: bool, file: &Path, work: &Path) -> Result<String> {
+/// `file`: the download; none when its files are in `work` already.
+fn build(cx: &crate::langs::Cx, plan: &Plan, naked: bool, file: Option<&Path>, work: &Path) -> Result<String> {
     let store = cx.store;
     let top = work.join("files");
     let own = crate::build::sanitize(&file_name(&plan.token));
-    lay_out(plan, naked, file, &top)?;
-    let _ = std::fs::remove_file(file);
+    if let Some(file) = file {
+        lay_out(plan, naked, file, &top)?;
+        let _ = std::fs::remove_file(file);
+    }
     if let Some(n) = &plan.nested {
         let inner = work.join("nested");
         lay_out(plan, false, &top.join(n), &inner).with_context(|| format!("unpacking {n}, in {}'s download", plan.name))?;

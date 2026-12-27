@@ -1,0 +1,16 @@
+from nixpkgs import {
+	cargo
+	rustc
+	clippy
+}
+
+project shop {
+	packages {
+		cargo
+		rustc
+		clippy
+	}
+	tasks {
+		lint "cargo clippy"
+	}
+}

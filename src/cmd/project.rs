@@ -196,7 +196,7 @@ pub(crate) fn shell(store: &Store, dir: Option<String>, p: Option<String>, locke
 
 /// Dependencies first, each once; only the task itself gets the extra arguments. One that's up to
 /// date (uptodate.rs) isn't run, unless `force`. The exit code.
-fn run_task(env: &project::Env, tasks: &BTreeMap<String, project::Task>, wanted: &str, args: &[String], force: bool) -> Result<i32> {
+pub(crate) fn run_task(env: &project::Env, tasks: &BTreeMap<String, project::Task>, wanted: &str, args: &[String], force: bool) -> Result<i32> {
     let cwd = std::env::current_dir().and_then(|d| d.canonicalize()).unwrap_or_else(|_| env.dir.clone());
     let mut tools: Vec<String> = env.entries.iter().flat_map(|e| e.paths.clone()).collect();
     tools.extend(env.rc.is_some().then(|| "develop".to_string()));

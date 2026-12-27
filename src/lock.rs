@@ -48,15 +48,21 @@ impl Catalog {
         match &self.release {
             Some(release) => {
                 let base = crate::selfupdate::base(store).unwrap_or_else(|_| crate::site::SERVED_FROM.to_string());
-                Some(release_index(&base, release))
+                Some(release_index(&base, release, crate::index::SYSTEM))
             }
             None => self.source.clone(),
         }
     }
+
+    /// The same release's catalog for another kind of computer. None: this one isn't a release's.
+    pub fn beside(&self, store: &crate::store::Store, system: &str) -> Option<String> {
+        let base = crate::selfupdate::base(store).unwrap_or_else(|_| crate::site::SERVED_FROM.to_string());
+        self.release.as_ref().map(|r| release_index(&base, r, system))
+    }
 }
 
-fn release_index(base: &str, release: &str) -> String {
-    format!("{base}/menu/{release}/index-{}.json.xz", crate::index::SYSTEM)
+fn release_index(base: &str, release: &str, system: &str) -> String {
+    format!("{base}/menu/{release}/index-{system}.json.xz")
 }
 
 fn release_of(url: &str) -> Option<(&str, &str)> {
@@ -554,7 +560,7 @@ mod tests {
         let old = lock_text("\"catalog\": { \"source\": \"https://namios.dev/menu/55bfb4d7437b/index-x86_64-linux.json.xz\", \"sha256\": \"ab\" },");
         let c = read(old.as_bytes(), "x86_64-linux").unwrap().catalog.unwrap();
         assert_eq!((c.release.as_deref(), c.source.as_deref(), c.sha256.as_str()), (Some("55bfb4d7437b"), None, "ab"));
-        assert_eq!(release_index("https://namios.dev", "55bfb4d7437b"), format!("https://namios.dev/menu/55bfb4d7437b/index-{}.json.xz", crate::index::SYSTEM));
+        assert_eq!(release_index("https://namios.dev", "55bfb4d7437b", crate::index::SYSTEM), format!("https://namios.dev/menu/55bfb4d7437b/index-{}.json.xz", crate::index::SYSTEM));
         // A server of your own stays as it was.
         let own = lock_text("\"catalog\": { \"source\": \"https://catalog.example.org/menu/r1/index-x86_64-linux.json.xz\", \"sha256\": \"ab\" },");
         let c = read(own.as_bytes(), "x86_64-linux").unwrap().catalog.unwrap();

@@ -92,17 +92,8 @@ fn dump_node(path: &Path, w: &mut impl Write, hack: bool) -> Result<()> {
         w.write_all(&[0u8; 8][..((8 - meta.len() % 8) % 8) as usize])?;
     } else if meta.is_dir() {
         write_str(w, b"directory")?;
-        let on_disk: Vec<_> = fs::read_dir(path)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<_>>()?;
         // Archive name and on-disk name, in the archive's order.
-        let mut names: Vec<(Vec<u8>, std::ffi::OsString)> = Vec::new();
-        for name in on_disk {
-            let bytes = name.as_encoded_bytes();
-            let archived = match hack.then(|| find(bytes, CASE_HACK_SUFFIX.as_bytes())).flatten() {
-                Some(at) => bytes[..at].to_vec(),
-                None => bytes.to_vec(),
-            };
-            names.push((archived, name));
-        }
+        let mut names = names_with(path, hack)?;
         names.sort_by(|a, b| a.0.cmp(&b.0));
         if let Some(twice) = names.windows(2).find(|p| p[0].0 == p[1].0) {
             bail!("{}: two files named {:?}", path.display(), String::from_utf8_lossy(&twice[0].0));
@@ -120,6 +111,24 @@ fn dump_node(path: &Path, w: &mut impl Write, hack: bool) -> Result<()> {
         bail!("{}: can't archive special files", path.display());
     }
     write_str(w, b")")
+}
+
+/// What's in a folder of a store path: each one's own name, and the one it has on this disk (on a
+/// Mac, two that differ in case alone).
+pub fn names_in(folder: &Path) -> Result<Vec<(Vec<u8>, std::ffi::OsString)>> {
+    names_with(folder, CASE_HACK)
+}
+
+fn names_with(folder: &Path, hack: bool) -> Result<Vec<(Vec<u8>, std::ffi::OsString)>> {
+    let on_disk: Vec<_> = fs::read_dir(folder)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<_>>()?;
+    let own = |name: &std::ffi::OsString| {
+        let bytes = name.as_encoded_bytes();
+        match hack.then(|| find(bytes, CASE_HACK_SUFFIX.as_bytes())).flatten() {
+            Some(at) => bytes[..at].to_vec(),
+            None => bytes.to_vec(),
+        }
+    };
+    Ok(on_disk.into_iter().map(|name| (own(&name), name)).collect())
 }
 
 fn write_str(w: &mut impl Write, s: &[u8]) -> Result<()> {

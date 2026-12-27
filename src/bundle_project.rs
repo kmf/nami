@@ -178,6 +178,9 @@ impl Found {
     fn add(&mut self, what: &str, value: &str, from: &str) {
         self.lines.push((what.into(), value.into(), from.into()));
     }
+    fn miss(&mut self, if_so: bool, what: String) {
+        self.missing.extend(if_so.then_some(what));
+    }
     fn say(&self, kind: Kind) {
         crate::say!("project: {}", kind.about());
         for (what, value, from) in &self.lines {
@@ -225,8 +228,54 @@ pub(super) fn plan(store: &Store, index: &Index, opts: &super::Options) -> Resul
             crate::site::docs_url("nami/packages")
         );
     };
-    let p = Project { store, index, dir: dir.clone(), kind, settings, hints: hints.clone(), program, from_archive, archive: from_archive.then(|| path.to_path_buf()) };
+    let p = Project { store, index, dir: dir.clone(), kind, settings, hints: hints.clone(), program, from_archive, archive: from_archive.then(|| path.to_path_buf()), image: None };
     p.plan().map(Some)
+}
+
+/// A project's app as `nami image` puts it in a container, at [`APP`].
+pub(crate) struct App {
+    pub kind: &'static str,
+    pub version: Option<String>,
+    /// What's in its folder.
+    pub tree: PathBuf,
+    /// What starts it. Empty: its files name no program.
+    pub entry: Vec<String>,
+    /// The catalog's packages it runs on.
+    pub runtime: Vec<String>,
+    pub environment: Vec<(String, String)>,
+}
+
+/// Where an app is in a container.
+pub(crate) const APP: &str = "/app";
+
+/// What kind of project `src` is, a copy of the one at `home` (or itself): None where nami builds
+/// none of it, and an error where it can't make it for `system` here.
+pub(crate) fn buildable_for(src: &Path, home: &Path, system: &str) -> Result<Option<Kind>> {
+    let settings = settings_in(home)?;
+    let kind = match detect(src, &settings, settings.program.as_deref()) {
+        None | Some(Kind::Prebuilt) => return Ok(None),
+        Some(Kind::Electron | Kind::Flutter) => bail!("{} is an app with a window, which a container has no place for: `nami bundle .` makes it one file", home.display()),
+        Some(k) => k,
+    };
+    if kind != Kind::Node && system != crate::index::SYSTEM {
+        let (arch, runner) = if system.starts_with("aarch64") { ("ARM", "ubuntu-24.04-arm") } else { ("x86_64", "ubuntu-24.04") };
+        bail!(
+            "{}: this project is {}, which nami builds on the kind of computer it's for: run `nami image` on Linux on {arch}, or in CI (GitHub's {runner}). If its own build makes programs for Linux on {arch}, list them in `outputs` of a task named build: nami image takes those",
+            home.display(),
+            kind.about()
+        );
+    }
+    Ok(Some(kind))
+}
+
+/// `src`, a copy of the project at `home`, built as `nami bundle` does. None: it's of no kind nami
+/// builds. `index` is the catalog the project's nami.lock names.
+pub(crate) fn app(store: &Store, index: &Index, src: &Path, home: &Path, system: &'static str) -> Result<Option<App>> {
+    let Some(kind) = buildable_for(src, home, system)? else { return Ok(None) };
+    let settings = settings_in(home)?;
+    let program = settings.program.clone();
+    let p = Project { store, index, dir: src.to_path_buf(), kind, settings, hints: Hints::default(), program, from_archive: false, archive: None, image: Some(ForImage { home: home.to_path_buf(), system }) };
+    p.app().map(Some)
 }
 
 struct Project<'a> {
@@ -239,6 +288,14 @@ struct Project<'a> {
     program: Option<String>,
     from_archive: bool,
     archive: Option<PathBuf>,
+    image: Option<ForImage>,
+}
+
+/// Built for `nami image`: from a copy of the project, with nothing of this computer in the result.
+struct ForImage {
+    /// The project's own folder: its project.nami and nami.lock.
+    home: PathBuf,
+    system: &'static str,
 }
 
 struct Built {
@@ -262,6 +319,19 @@ const CERTS: &str = "if [ \"${SSL_CERT_FILE:-}\" = /no-cert-file.crt ]; then uns
      for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do \
      if [ -e \"$f\" ]; then export SSL_CERT_FILE=\"$f\" NIX_SSL_CERT_FILE=\"$f\"; break; fi; done; fi";
 
+/// nixpkgs' build environment has a program look for libraries in the folder it would be installed
+/// to, which here is one in the person's cache.
+const NO_CACHE_IN_RPATH: &str = "export NIX_LDFLAGS=\"${NIX_LDFLAGS:-}\"; NIX_LDFLAGS=\"${NIX_LDFLAGS//-rpath $out\\/lib/}\"\n";
+
+/// The build's folder and Cargo's name no computer in what's compiled, and Python orders its sets
+/// the same each time: the same project comes out the same on every computer.
+const SAME_EVERYWHERE: &str = "export PYTHONHASHSEED=0 NIX_CFLAGS_COMPILE=\"${NIX_CFLAGS_COMPILE:-} -g0 -ffile-prefix-map=$NAMI_BUNDLE_DIR=/app\"\n";
+
+/// The same for Rust, beside the flags the project's Cargo configuration has: RUSTFLAGS would
+/// replace those, so it's only added to where it's set.
+const CARGO_SAME_EVERYWHERE: &str = "[ -z \"${RUSTFLAGS:-}\" ] || export RUSTFLAGS=\"$RUSTFLAGS --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$NAMI_BUNDLE_DIR=/app\"\n\
+     cargo() { command cargo \"$@\" --config \"build.rustflags=['--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo', '--remap-path-prefix=$NAMI_BUNDLE_DIR=/app']\"; }\n";
+
 fn work_dir(store: &Store, dir: &Path) -> Result<PathBuf> {
     let w = store.cache_dir().join("bundle-projects").join(crate::project::key(dir));
     fs::create_dir_all(&w).with_context(|| format!("making {}", w.display()))?;
@@ -269,6 +339,62 @@ fn work_dir(store: &Store, dir: &Path) -> Result<PathBuf> {
 }
 
 impl Project<'_> {
+    /// Where its project.nami is.
+    fn home(&self) -> &Path {
+        self.image.as_ref().map_or(&self.dir, |i| &i.home)
+    }
+
+    fn app(&self) -> Result<App> {
+        let mut found = Found::new();
+        let work = work_dir(self.store, &self.dir)?;
+        let meta = self.metadata(&mut found)?;
+        let destdir = work.join("destdir");
+        let _ = fs::remove_dir_all(&destdir);
+        let tree = destdir.join(APP.trim_start_matches('/'));
+        fs::create_dir_all(&tree)?;
+        let in_app = |b: Built| vec![format!("{APP}/{}", b.entry)];
+        let (mut runtime, mut environment) = (Vec::new(), Vec::new());
+        let entry = match self.kind {
+            Kind::Rust => in_app(self.build_rust(&meta, &tree, &mut found)?),
+            Kind::Go => in_app(self.build_go(&meta, &tree, &work, &mut found)?),
+            Kind::Meson | Kind::CMake => in_app(self.build_c(&meta, &tree, APP, &work, &destdir, &mut found)?),
+            Kind::Custom => in_app(self.build_custom(&meta, &tree, APP, &work, &destdir, &mut found)?),
+            Kind::Zig => in_app(self.build_zig(&meta, &tree, &work, &mut found)?),
+            Kind::DotNet => in_app(self.build_dotnet(&meta, &tree, APP, &work, &mut found)?),
+            Kind::Node => {
+                let (entry, node) = self.node_app(&meta, &tree, &mut found)?;
+                runtime.push(node);
+                entry
+            }
+            Kind::Python => {
+                let (entry, python) = self.python_app(&meta, &tree, &work, &mut found)?;
+                runtime.push(python);
+                environment.push(("PYTHONPATH".to_string(), format!("{APP}/lib/app")));
+                entry
+            }
+            Kind::Electron | Kind::Flutter | Kind::Prebuilt => unreachable!("app() refuses them"),
+        };
+        if let Some((locks, asks)) = self.unlocked() {
+            found.missing.push(format!("no {locks}: its dependencies are the newest {asks} allows, and the image can differ another day"));
+        }
+        found.say(self.kind);
+        Ok(App { kind: self.kind.about(), version: meta.version, tree, entry, runtime, environment })
+    }
+
+    /// The lock file a project with dependencies doesn't have, and the file that names them.
+    fn unlocked(&self) -> Option<(&'static str, &'static str)> {
+        let (locks, asks, dependencies): (&[&'static str], _, _) = match self.kind {
+            Kind::Rust => (&["Cargo.lock"], "Cargo.toml", "[dependencies"),
+            Kind::Python => (&["uv.lock"], "pyproject.toml", "dependencies"),
+            Kind::Node => (&["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"], "package.json", "\"dependencies\""),
+            _ => return None,
+        };
+        // (The build writes one into its copy: the project's own folder says.)
+        let has = locks.iter().any(|l| self.home().ancestors().take(4).any(|d| d.join(l).is_file()));
+        let asked = fs::read_to_string(self.dir.join(asks)).is_ok_and(|t| t.contains(dependencies));
+        (!has && asked).then_some((locks[0], asks))
+    }
+
     fn plan(&self) -> Result<Plan> {
         let mut found = Found::new();
         let work = work_dir(self.store, &self.dir)?;
@@ -335,15 +461,15 @@ impl Project<'_> {
                 n
             }
             None => {
-                let n = self.dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let n = self.home().file_name().unwrap_or_default().to_string_lossy().into_owned();
                 found.add("name", &n, "the folder's name");
-                found.missing.push("no name found: the folder's is used. Say it with --name, or `name` in `bundle` in project.nami".into());
+                found.miss(self.image.is_none(), "no name found: the folder's is used. Say it with --name, or `name` in `bundle` in project.nami".into());
                 n
             }
         };
         let mut version = pick(&self.hints.version, &self.settings.version, &own.version);
         if version.is_none() && !self.from_archive {
-            version = git_version(&self.dir).map(|v| (v, "git describe".into()));
+            version = git_version(self.home()).map(|v| (v, "git describe".into()));
         }
         let version = match version {
             Some((v, from)) => {
@@ -351,7 +477,7 @@ impl Project<'_> {
                 Some(v)
             }
             None => {
-                found.missing.push("no version found (none in its files, and no git tag): it has none. Say it with --app-version, or `version` in `bundle` in project.nami".into());
+                found.miss(self.image.is_none(), "no version found (none in its files, and no git tag): it has none. Say it with --app-version, or `version` in `bundle` in project.nami".into());
                 None
             }
         };
@@ -379,13 +505,14 @@ impl Project<'_> {
         let mut packages: Vec<String> = Vec::new();
         let mut env = serde_yaml::Mapping::new();
         let mut develop = None;
-        if let Some(file) = crate::project::file_in(&self.dir) {
+        if let Some(file) = crate::project::file_in(self.home()) {
             let p = crate::project::read(&file)?;
             for name in p.packages {
-                let name = if name.starts_with("./") || name.starts_with("../") { self.dir.join(&name).display().to_string() } else { name };
+                let name = if name.starts_with("./") || name.starts_with("../") { self.home().join(&name).display().to_string() } else { name };
                 packages.push(name);
             }
-            for (k, v) in p.env {
+            // (An image's build gets no secret: it could end up in what's built.)
+            for (k, v) in p.env.into_iter().filter(|(k, v)| self.image.is_none() || !(v.starts_with(crate::secrets::MARK) || crate::image::secret_variable(k, v))) {
                 env.insert(Value::from(k), Value::from(v));
             }
             develop = p.develop;
@@ -407,20 +534,32 @@ impl Project<'_> {
         fs::create_dir_all(&work)?;
         let file = work.join(crate::project::FILE);
         fs::write(&file, serde_yaml::to_string(&Value::Mapping(m))?)?;
+        if self.image.is_some() {
+            // The versions the project's own nami.lock has, and its catalog for the rest.
+            let lock = work.join("nami.lock");
+            let _ = fs::remove_file(&lock);
+            fs::copy(crate::lock::path_for(&self.home().join(crate::project::FILE)), &lock).context("reading the project's nami.lock")?;
+        }
         crate::project::prepare(self.store, &crate::profile::Profiles::personal(self.store)?, &file, false, false)
     }
 
     fn sh(&self, env: &crate::project::Env, script: &str, vars: &[(&str, String)], capture: bool) -> Result<String> {
-        crate::say!("$ {}", script.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("; "));
+        // (Go's -trimpath does it, and cgo reads the debug information this leaves out.)
+        let same_everywhere = match &self.image {
+            Some(_) if self.kind == Kind::Go => NO_CACHE_IN_RPATH.to_string(),
+            Some(_) => format!("{NO_CACHE_IN_RPATH}{SAME_EVERYWHERE}"),
+            None => String::new(),
+        };
+        crate::say!("$ {}", script.trim_start_matches(CARGO_SAME_EVERYWHERE).lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("; "));
         let mut cmd = match &env.rc {
             Some(rc) => {
                 let mut c = Command::new("bash");
-                c.arg("-c").arg(format!("source \"$NAMI_RC\" >/dev/null 2>&1; {CERTS}; cd \"$NAMI_BUNDLE_DIR\" && set -e\n{script}", CERTS = CERTS)).env("NAMI_RC", rc).envs(env.secrets.iter().cloned());
+                c.arg("-c").arg(format!("source \"$NAMI_RC\" >/dev/null 2>&1; {CERTS}; cd \"$NAMI_BUNDLE_DIR\" && set -e\n{same_everywhere}{script}", CERTS = CERTS)).env("NAMI_RC", rc).envs(env.secrets.iter().cloned());
                 c
             }
             None => {
                 let mut c = Command::new("bash");
-                c.arg("-c").arg(format!("set -e\n{script}")).envs(env.vars.iter().cloned());
+                c.arg("-c").arg(format!("set -e\n{same_everywhere}{script}")).envs(env.vars.iter().cloned());
                 c
             }
         };
@@ -451,13 +590,15 @@ impl Project<'_> {
 
     fn build_rust(&self, meta: &Meta, tree: &Path, found: &mut Found) -> Result<Built> {
         let env = self.env(&["patchelf".to_string()])?;
+        // (An image's is built from a copy made anew each time: what was compiled is kept beside it.)
+        let target: Vec<(&str, String)> = if self.image.is_some() { vec![("CARGO_TARGET_DIR", work_dir(self.store, &self.dir)?.join("target").display().to_string())] } else { Vec::new() };
         let json = self.sh(&env, "cargo metadata --no-deps --format-version 1", &[], true)?;
         let m: serde_json::Value = serde_json::from_str(&json).context("reading cargo metadata")?;
         let (package, bin) = pick_cargo_bin(&m, &self.dir, self.program.as_deref())?;
         if meta.cargo.as_ref().is_some_and(|c| c.package != package) {
             found.missing.push(format!("built {package}'s {bin}"));
         }
-        let out = self.sh(&env, &format!("cargo build --release --package '{package}' --bin '{bin}' --message-format=json-render-diagnostics"), &[], true)?;
+        let out = self.sh(&env, &format!("{}cargo build --release --package '{package}' --bin '{bin}' --message-format=json-render-diagnostics", if self.image.is_some() { CARGO_SAME_EVERYWHERE } else { "" }), &target, true)?;
         let exe = out
             .lines()
             .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())

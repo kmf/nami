@@ -1,0 +1,7 @@
+from nixpkgs import go
+
+project shop {
+	packages {
+		go
+	}
+}

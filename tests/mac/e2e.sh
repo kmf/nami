@@ -147,6 +147,11 @@ xz -k "$site/menu/test/index-$system.json"
 sign "$site/menu/test/index-$system.json.xz"
 sign "$site/menu/test/index-$system.json"
 rm "$site/menu/test/index-$system.json"
+# Linux's catalogs of the same release, a few packages each: what `nami image` makes images from.
+for linux in aarch64-linux x86_64-linux; do
+  xz -kc "$here/index-$linux.json" > "$site/menu/test/index-$linux.json.xz"
+  sign "$site/menu/test/index-$linux.json.xz"
+done
 # What a Mac builds itself, beside its catalog, as packaging/publish.sh puts it there: unfree
 # packages' closures as files, the other build definitions in shards (index/defs.py).
 mkdir -p "$work/defs"
@@ -824,6 +829,24 @@ nami remove cask:font-fira-code
 echo "$fonts" | while IFS= read -r f; do [ ! -e "$HOME/Library/Fonts/$f" ] || fail "$f is still in ~/Library/Fonts"; done
 [ ! -e "$HOME/Library/Application Support/nami/fonts" ] || fail "nami's list of fonts is still there"
 
+# (The network's: a download that fails once is tried again.)
+again() { "$@" 2>&1 | tee "$work/again.log" || { echo "(once more in 20 seconds)"; sleep 20; "$@" 2>&1 | tee "$work/again.log"; }; }
+
+step "a font cask from a git repo: cask:font-im-fell-english, its commit and files in nami.lock"
+again nami install cask:font-im-fell-english || fail "nami didn't install font-im-fell-english"
+[ -f "$HOME/Library/Fonts/IMFeENrm28P.ttf" ] || fail "no IM Fell English in ~/Library/Fonts"
+grep -qE '"rev": *"[0-9a-f]{40}"' "$HOME/.config/nami/nami.lock" || fail "nami.lock has no commit of the fonts"
+grep -qE 'https://raw\.githubusercontent\.com/google/fonts/[0-9a-f]{40}/ofl/imfellenglish/IMFeENrm28P\.ttf' "$HOME/.config/nami/nami.lock" || fail "nami.lock doesn't have the font's address at a commit"
+nami remove cask:font-im-fell-english
+[ ! -e "$HOME/Library/Fonts/IMFeENrm28P.ttf" ] || fail "IM Fell English is still in ~/Library/Fonts"
+
+step "an installer package Apple signed itself, with no checksum: cask:font-sf-mono"
+again nami install --yes cask:font-sf-mono || fail "nami didn't install font-sf-mono"
+grep -q "Signed by: Apple (" "$work/again.log" || fail "nami didn't say Apple signed the installer"
+/usr/sbin/pkgutil --pkgs | grep -qx com.apple.pkg.SFMonoFonts || fail "no receipt of SF Mono's installer"
+nami remove cask:font-sf-mono
+! /usr/sbin/pkgutil --pkgs | grep -qx com.apple.pkg.SFMonoFonts || fail "the receipt of SF Mono's installer is still there"
+
 step "a font from nixpkgs: copied into ~/Library/Fonts, removed and undone with its package"
 nami install fira-code 2>&1 | tee "$work/fonts.log" || fail "nami didn't install fira-code"
 font=$(cd "$HOME/.local/state/nami/profile/share/fonts" && find -L . -type f \( -name '*.ttf' -o -name '*.otf' \) | head -1 | sed 's|.*/||')
@@ -1025,7 +1048,27 @@ step "a project's environment: its folder by \$NAMI_PROJECT, the Mac's certifica
 eproj=$work/env; mkdir -p "$eproj"
 printf 'project envs {\n\tenvironment {\n\t\tDATA_DIR "$NAMI_PROJECT/data"\n\t\tOWN "$HOME/x $NOT_SET"\n\t}\n}\n' > "$eproj/project.nami"
 (cd "$eproj" && nami run -- sh -c 'echo "$DATA_DIR|$OWN|$NIX_SSL_CERT_FILE"') | tee "$work/env.log"
-grep -q "/env/data|$HOME/x \$NOT_SET|/etc/ssl/cert.pem\$" "$work/env.log" || fail "the project's variables aren't as written"
+grep -q "/env/data|$HOME/x \$NOT_SET|/nix/var/nami/ca-certificates.pem\$" "$work/env.log" || fail "the project's variables aren't as written"
+
+step "nixpkgs' programs verify HTTPS with macOS's root certificates"
+certs=/nix/var/nami/ca-certificates.pem
+[ "$(stat -f '%Su %Lp' "$certs")" = "root 644" ] || fail "$certs is $(stat -f '%Su %Lp' "$certs")"
+echo "$(grep -c 'BEGIN CERTIFICATE' /etc/ssl/cert.pem) in /etc/ssl/cert.pem, $(grep -c 'BEGIN CERTIFICATE' "$certs") in $certs"
+[ "$(grep -c 'BEGIN CERTIFICATE' "$certs")" -gt "$(grep -c 'BEGIN CERTIFICATE' /etc/ssl/cert.pem)" ] || fail "$certs has no more certificates than /etc/ssl/cert.pem"
+env -i HOME="$HOME" /bin/sh -c '. /nix/var/nami/nami.sh; echo "$NIX_SSL_CERT_FILE"' | grep -qx "$certs" || fail "nami.sh doesn't set NIX_SSL_CERT_FILE to $certs"
+env -i HOME="$HOME" NIX_SSL_CERT_FILE=/mine /bin/sh -c '. /nix/var/nami/nami.sh; echo "$NIX_SSL_CERT_FILE"' | grep -qx /mine || fail "nami.sh changed the person's NIX_SSL_CERT_FILE"
+# (example.com's chain needs roots that /etc/ssl/cert.pem lacks. It's no git repo: git says so once
+# it has verified the certificate.)
+hproj=$work/https; mkdir -p "$hproj"
+printf 'from nixpkgs import git\n\nproject https {\n\tpackages {\n\t\tgit\n\t}\n}\n' > "$hproj/project.nami"
+i=0
+until (cd "$hproj" && GIT_TERMINAL_PROMPT=0 nami run -- git ls-remote https://example.com/ > "$work/https.log" 2>&1; grep -qiE 'not found|not valid|not a git repo' "$work/https.log"); do
+  cat "$work/https.log"
+  ! grep -qi certificate "$work/https.log" || fail "nixpkgs' git doesn't verify example.com's certificate"
+  i=$((i + 1)); [ $i -lt 4 ] || fail "git didn't reach example.com"
+  sleep 15
+done
+cat "$work/https.log"
 
 step "a project to build in: go turns on nixpkgs' build environment (stdenv, its clang, nixpkgs' bash)"
 gproj=$work/gotool
@@ -1055,6 +1098,9 @@ nami run -- cc -o hi c/hi.c || fail "cc failed"
 otool -L hi
 nami env | grep -q '^export stdenv=' || fail "nami env has no stdenv"
 cd "$work"
+
+step "nami image: Linux container images, made on a Mac (tests/mac/image.sh)"
+(cd "$work" && sh "$here/image.sh" "$work/image") || fail "nami image"
 
 step "what a copy costs: a copy, a clone into Applications (with /nix as a folder: the same volume), a clone within /nix"
 # (go's store path, a few hundred MB: as a big app would be. Said, not checked.)

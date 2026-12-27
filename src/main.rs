@@ -68,6 +68,7 @@ mod format;
 mod hardware;
 mod help;
 mod home;
+mod image;
 mod import;
 mod index;
 mod index_file;
@@ -81,6 +82,7 @@ mod lock;
 mod log;
 mod machine;
 mod mac_apps;
+mod mac_certs;
 mod mac_shells;
 mod mac_store;
 mod new;
@@ -296,7 +298,7 @@ fn run(cli: Parsed) -> Result<()> {
     // make files run anywhere, so they skip it.
     let makes_only = matches!(
         &cli,
-        Parsed::Nami(Cli { command: Command::AttachBundleRuntime { .. } | Command::Options { .. } | Command::Keygen { .. } | Command::Catalog { .. } | Command::Build { .. } | Command::Bundle { .. } | Command::Recipe { .. }, .. })
+        Parsed::Nami(Cli { command: Command::AttachBundleRuntime { .. } | Command::Options { .. } | Command::Keygen { .. } | Command::Catalog { .. } | Command::Build { .. } | Command::Bundle { .. } | Command::Image { .. } | Command::Recipe { .. }, .. })
     );
     if root == std::path::Path::new("/") && !makes_only {
         migrate::computer(&root);
@@ -609,6 +611,7 @@ fn run(cli: Parsed) -> Result<()> {
             cmd::apply::apply(&store, &profiles, file, locked, upgrade, mode, password_stdin)?
         }
         Command::Bundle { what, out, program, mesa, desktop, level, exclude, appimage, thin, name, app_version, icon, desktop_file, update_url, publish_dir, previous, developer, sandbox, test, test_on, test_args, json, arch, .. } => cmd::bundle::bundle(&store, what, out, program, mesa, desktop, level, exclude, appimage, thin, name, app_version, icon, desktop_file, update_url, publish_dir, previous, developer, sandbox, test, test_on, test_args, json, arch.unwrap_or_else(|| crate::arch::ARCH.to_string()))?,
+        Command::Image { project, tag, output, load, push, run, shell, env, files, with, without, arch, sbom, locked, dry_run, json } => return cmd::image::image(&store, image::Options { project, run, shell, environment: env, files, with, without, locked, arch }, cmd::image::Where { tag, output, load, push, sbom, dry_run, json }),
         Command::Build { recipe, keep_failed, plan, json, compare, check } => cmd::catalog::build(&store, recipe, cmd::catalog::How { keep_failed, plan, json, compare, check })?,
         Command::Recipe { command: RecipeCommand::FromDeb { what, out, release } } => cmd::catalog::recipe_from_deb(&store, what, out, release)?,
         Command::Recipe { command: RecipeCommand::FromUrl { url, version, out } } => cmd::catalog::recipe_from_source(&store, "from-url", url, version, out)?,

@@ -675,9 +675,17 @@ mod tests {
     fn a_big_file_is_quick() {
         let before: String = (0..6000).map(|i| format!("k{i}: {i}\n")).collect();
         let after = before.replace("k3000: 3000", "k3000: changed");
-        let t = std::time::Instant::now();
+        // (This thread's processor time: a busy computer doesn't make it slower.)
+        let cpu = || {
+            // SAFETY: the struct clock_gettime fills.
+            let mut s: libc::timespec = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut s) }, 0);
+            s.tv_sec as f64 + s.tv_nsec as f64 / 1e9
+        };
+        let t = cpu();
         let d = file("system.nami", &before, &after, "a", "b");
-        assert!(t.elapsed().as_secs() < 2);
+        let took = cpu() - t;
+        assert!(took < 2.0, "{took} s");
         assert_eq!(d.sections[0].rows.len(), 1);
         assert!(d.raw.contains("-k3000: 3000\n+k3000: changed\n"), "{}", d.raw);
     }

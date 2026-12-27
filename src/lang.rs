@@ -239,6 +239,15 @@ pub fn kind(text: &str) -> Option<&'static str> {
     file(text).ok()?.sections.first().and_then(|s| KINDS.into_iter().find(|k| *k == s.kind))
 }
 
+/// The name after the block's word: `project shop {` is shop.
+#[allow(dead_code)] // (nami's commands.)
+pub fn title(text: &str) -> Option<String> {
+    if !is(text) {
+        return None;
+    }
+    file(text).ok()?.sections.into_iter().next().map(|s| s.title).filter(|t| !t.is_empty())
+}
+
 /// The words further in with another name in YAML: a service's `environment` (env), in each of
 /// `services` and for a Mac alone; and what a person does without, `exclude` as everywhere.
 fn inner_words(top: &mut Mapping, here: bool) {

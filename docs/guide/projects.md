@@ -385,6 +385,15 @@ service redis {
 
 To override a setting for one project, add a block to the entry, such as `port 6380` in `redis { ... }`. The other keys are in [Options](https://namios.dev/docs/reference/options#services-project-your-own).
 
+## Container image
+
+`nami image` makes a container image of the project, with the versions in `nami.lock`. It starts the task named `start` ([more](images.md)).
+
+```sh
+nami image --tag shop:1.2 --load             # into the local Docker or Podman
+nami image --push ghcr.io/ada/shop:1.2       # to a registry
+```
+
 ## Provide packages
 
 `provides` in a public repository's `project.nami` lists packages that others can install.

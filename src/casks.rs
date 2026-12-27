@@ -9,12 +9,14 @@
 //! only after a question that shows what runs (pkg.rs). Removing the cask removes each of them.
 //! One that needs another installer, steps run as it's installed, other casks or formulae is
 //! refused, saying why (`plan`). A cask without a sha256 (`no_check`) is installed only if
-//! Gatekeeper accepts its apps as notarized by Apple. `cask:owner/tap/token` is a cask from
+//! Gatekeeper accepts its apps as notarized by Apple, its installer package is Apple's own, or it's
+//! fonts in a GitHub repo, pinned in nami.lock (git_fonts.rs). `cask:owner/tap/token` is a cask from
 //! someone's tap (tap.rs); one nami can't read as data is installed by running its file, as
 //! Homebrew does, once someone said yes to that file (ruby.rs). On Linux, cask entries are left
 //! out so one user.nami does for both.
 
 pub mod brewfile;
+mod git_fonts;
 pub mod on_linux;
 pub mod pkg;
 pub mod ruby;
@@ -413,6 +415,8 @@ pub struct Plan {
     pub url: String,
     /// None: `no_check`.
     pub sha256: Option<String>,
+    /// Its fonts are files of a git repo (git_fonts.rs): nami.lock pins the commit and each file.
+    pub git: Option<git_fonts::Source>,
     /// Headers from url_specs (a browser's User-Agent, a Referer).
     pub headers: Vec<(String, String)>,
     pub nested: Option<String>,
@@ -674,8 +678,9 @@ pub fn plan(c: &Cask, here: &Platform) -> std::result::Result<Plan, String> {
             }
         }
     }
+    let git = git_fonts::source(&name, &url, c.url_specs.as_ref())?;
     let mut headers = Vec::new();
-    if let Some(specs) = c.url_specs.as_ref().and_then(Value::as_object) {
+    if let Some(specs) = c.url_specs.as_ref().and_then(Value::as_object).filter(|_| git.is_none()) {
         for (k, v) in specs {
             match (k.as_str(), v) {
                 ("user_agent", Value::String(ua)) => headers.push(("User-Agent".to_string(), match ua.as_str() { ":curl" => "curl/8.7.1".to_string(), u if u.starts_with(':') => BROWSER.to_string(), u => u.to_string() })),
@@ -950,12 +955,12 @@ pub fn plan(c: &Cask, here: &Platform) -> std::result::Result<Plan, String> {
         }
         return Err(format!("nami can't install {name} yet: it has nothing nami puts in place. {APP_ONLY}"));
     }
-    if here.linux && sha256.is_none() {
+    if here.linux && sha256.is_none() && git.is_none() {
         return Err(format!("Homebrew's cask of {name} has no checksum, so nothing vouches for its download and nami doesn't install it"));
     }
     // Without a checksum, only an app Apple has notarized vouches for the download; programs and
     // fonts beside it have nothing to vouch for them.
-    if sha256.is_none() && (!outside.is_empty() || !fonts.is_empty() || !shares.is_empty()) {
+    if sha256.is_none() && git.is_none() && (!outside.is_empty() || !fonts.is_empty() || !shares.is_empty()) {
         return Err(format!("Homebrew's cask of {name} has no checksum, and its programs or fonts aren't an app Apple's notarization vouches for, so nami doesn't install it"));
     }
     let mut notes = Vec::new();
@@ -966,7 +971,11 @@ pub fn plan(c: &Cask, here: &Platform) -> std::result::Result<Plan, String> {
     for w in &wrappers_left {
         notes.push(format!("{name} is installed without one of its commands: {w}"));
     }
-    Ok(Plan { token: c.token.clone(), name, version, url, sha256, headers, nested, apps, links, suites, programs: outside, fonts, shares, pkgs, auto_updates: c.auto_updates == Some(true) && !here.linux, notes, flights, steps: step_lists, own, linux, on_linux: here.linux })
+    let plan = Plan { token: c.token.clone(), name, version, url, sha256, git, headers, nested, apps, links, suites, programs: outside, fonts, shares, pkgs, auto_updates: c.auto_updates == Some(true) && !here.linux, notes, flights, steps: step_lists, own, linux, on_linux: here.linux };
+    if plan.git.is_some() {
+        git_fonts::check(&plan)?;
+    }
+    Ok(plan)
 }
 
 fn macos_needed(v: &Value, here: &Platform) -> Option<String> {
@@ -1284,6 +1293,12 @@ fn cask_json_of(token: &str, version: &str) -> String {
     format!("{PREFIX}{token}@{version}")
 }
 
+/// A font cask from a git repo is set up from its files alone (git_fonts.rs): its definition, which
+/// Homebrew serves only the newest of, can be missing.
+pub fn not_needed(d: &crate::lock::Download, files: &[crate::lock::Download]) -> bool {
+    d.url.starts_with(PREFIX) && files.iter().any(|f| f.url.starts_with(git_fonts::RAW))
+}
+
 /// The cask at nami.lock's version, from the keep: its definition kept as it was installed
 /// (Homebrew's has only the newest), its download kept by its sha256.
 fn kept_cask(old: &crate::lock::Lock, w: &Wanted) -> Option<Value> {
@@ -1318,6 +1333,8 @@ pub fn install(store: &crate::store::Store, wanted: &[Wanted], old: &crate::lock
         let other = if w.listed == w.token { format!("{PREFIX}{}", w.token) } else { w.token.clone() };
         let had = [&w.listed, &other].into_iter().filter_map(|n| old.packages.get(n)).find(|l| l.name.starts_with(&format!("{PREFIX}{}-", w.token)) && !l.paths.is_empty() && l.paths.iter().all(|p| store.is_valid(crate::store::base_name(p))));
         let from_tap = tap::parse(&w.token);
+        // A font cask from a git repo: nami.lock has its commit and files.
+        let pin = if from_tap.is_none() { git_fonts::pinned(old, &[&w.listed, &other]) } else { None };
         // A tap's cask: at the commit said yes to, else at nami.lock's.
         let pinned = approved_commit(&w.token).or_else(|| [&w.listed, &other].into_iter().filter_map(|n| old.packages.get(n)).find_map(|l| l.rev.clone()));
         // The cask file nami.lock says yes to, for a tap's cask whose file runs.
@@ -1328,7 +1345,7 @@ pub fn install(store: &crate::store::Store, wanted: &[Wanted], old: &crate::lock
             let said = approved_commit(&w.token).filter(|c| l.rev.as_deref().is_none_or(|r| !r.eq_ignore_ascii_case(c)));
             let newer = if said.is_some() { said } else if upgrade == Upgrade::Newest { tap_moved(t, l.rev.as_deref()) } else { None };
             match newer {
-                Some(commit) => match install_one(store, w, system, Some(&commit), locked_sha.as_deref()) {
+                Some(commit) => match install_one(store, w, system, Some(&commit), locked_sha.as_deref(), None) {
                     Ok(i) => done.push(i),
                     Err(e) => {
                         crate::say!("warning: {} stays unchanged: {e:#}", w.listed);
@@ -1341,6 +1358,23 @@ pub fn install(store: &crate::store::Store, wanted: &[Wanted], old: &crate::lock
         }
         if let Some(l) = had {
             let version = l.name.strip_prefix(&format!("{PREFIX}{}-", w.token)).unwrap_or_default().to_string();
+            let as_is = || Installed { entry: Entry { attr: w.listed.clone(), name: l.name.clone(), paths: l.paths.clone() }, lock: l.clone(), downloads: Vec::new() };
+            // Its version is always `latest`: `nami upgrade` alone asks the repo, as a tap's.
+            if let Some(p) = &pin {
+                let new = match upgrade {
+                    Upgrade::Newest => git_fonts::changed(&w.token, p).and_then(|c| if c { install_one(store, w, system, None, None, None).map(Some) } else { Ok(None) }),
+                    _ => Ok(None),
+                };
+                done.push(match new {
+                    Ok(Some(i)) => i,
+                    Ok(None) => as_is(),
+                    Err(e) => {
+                        crate::say!("warning: {} stays unchanged: {e:#}", w.listed);
+                        as_is()
+                    }
+                });
+                continue;
+            }
             let newest = find(&w.token);
             let mut keep = kept(&version, newest, upgrade, || newest.zip(folder.as_deref()).is_some_and(|(s, f)| is_open(s, f)));
             // An installer that runs as root is run only when someone's there to ask.
@@ -1358,7 +1392,7 @@ pub fn install(store: &crate::store::Store, wanted: &[Wanted], old: &crate::lock
                 continue;
             }
             // The newer one can't be had: the one there stays, rather than going.
-            match install_one(store, w, system, None, None) {
+            match install_one(store, w, system, None, None, None) {
                 Ok(i) => done.push(i),
                 Err(e) => {
                     crate::say!("warning: {} stays at {version}: {e:#}", w.listed);
@@ -1373,7 +1407,7 @@ pub fn install(store: &crate::store::Store, wanted: &[Wanted], old: &crate::lock
             && locked_sha.is_none()
             && let Some(v) = kept_cask(old, w) {
                 let rev = [&w.listed, &other].into_iter().filter_map(|n| old.packages.get(n)).find_map(|l| l.rev.clone());
-                match install_from(store, w, system, v, rev, None) {
+                match install_from(store, w, system, v, rev, None, pin.as_ref()) {
                     Ok(i) => {
                         done.push(i);
                         continue;
@@ -1382,11 +1416,12 @@ pub fn install(store: &crate::store::Store, wanted: &[Wanted], old: &crate::lock
                 }
             }
         // A tap's cask pinned at a commit is the same cask again; Homebrew's has only its newest.
-        if locked && !(from_tap.is_some() && pinned.is_some()) {
+        // So is a font cask pinned at a repo's commit.
+        if locked && pin.is_none() && !(from_tap.is_some() && pinned.is_some()) {
             left.push((w.listed.clone(), format!("nami.lock's {} isn't here, and {}", w.token, newest_only(&w.token))));
             continue;
         }
-        match install_one(store, w, system, pinned.as_deref(), locked_sha.as_deref()) {
+        match install_one(store, w, system, pinned.as_deref(), locked_sha.as_deref(), pin.as_ref().filter(|_| locked || upgrade == Upgrade::No)) {
             Ok(i) => done.push(i),
             Err(e) => left.push((w.listed.clone(), format!("{e:#}"))),
         }
@@ -1972,10 +2007,13 @@ impl Code {
 
 /// A cask from Homebrew's API, with what it runs as it's installed said yes to first (`api_runs`):
 /// its steps, or its file from Homebrew/homebrew-cask. `locked`: nami.lock's sha256 of them.
-fn install_api(store: &crate::store::Store, w: &Wanted, system: bool, locked: Option<&str>) -> Result<Installed> {
+fn install_api(store: &crate::store::Store, w: &Wanted, system: bool, locked: Option<&str>, pin: Option<&git_fonts::Pin>) -> Result<Installed> {
     let v = page(&w.token)?;
+    if pin.is_some() {
+        return install_from(store, w, system, v, None, None, pin);
+    }
     let here = Platform::here();
-    let Some(runs) = api_runs(&v, &here) else { return install_from(store, w, system, v, None, None) };
+    let Some(runs) = api_runs(&v, &here) else { return install_from(store, w, system, v, None, None, None) };
     let p = format!("{PREFIX}{}", w.token);
     let commit = api_commit(&v);
     let (file, sha) = match &runs {
@@ -2000,14 +2038,14 @@ fn install_api(store: &crate::store::Store, w: &Wanted, system: bool, locked: Op
     } else {
         None
     };
-    install_from(store, w, system, v, None, Some(Code { tools, file, sha }))
+    install_from(store, w, system, v, None, Some(Code { tools, file, sha }), None)
 }
 
 /// `locked`: the sha256 of the cask file (or steps) nami.lock says yes to (`locked_file`).
-fn install_one(store: &crate::store::Store, w: &Wanted, system: bool, commit: Option<&str>, locked: Option<&str>) -> Result<Installed> {
+fn install_one(store: &crate::store::Store, w: &Wanted, system: bool, commit: Option<&str>, locked: Option<&str>, pin: Option<&git_fonts::Pin>) -> Result<Installed> {
     let Some(t) = tap::parse(&w.token) else {
         ensure!(valid_token(&w.token), "{:?} isn't a cask's name", w.token);
-        return install_api(store, w, system, locked);
+        return install_api(store, w, system, locked, pin);
     };
     let commit = match commit {
         Some(c) => c.to_string(),
@@ -2016,7 +2054,7 @@ fn install_one(store: &crate::store::Store, w: &Wanted, system: bool, commit: Op
     let file = tap::fetch(&t, &commit)?;
     let at = || format!("reading {}'s cask {} (at {})", t.name(), t.token, &commit[..12]);
     if let Some(v) = read_tap(&file, &t.token, &Platform::here()).with_context(at)? {
-        return install_from(store, w, system, v, Some(commit), None);
+        return install_from(store, w, system, v, Some(commit), None, None);
     }
     // nami can't read it as data: its file runs, once it's said yes to, as you.
     let p = format!("{PREFIX}{}", w.token);
@@ -2030,7 +2068,7 @@ fn install_one(store: &crate::store::Store, w: &Wanted, system: bool, commit: Op
     }
     if linux {
         let v = on_linux::evaluate(store, &file, &t.token).with_context(at)?;
-        return install_from(store, w, system, v, Some(commit), Some(Code { tools: None, file: Some(file), sha }));
+        return install_from(store, w, system, v, Some(commit), Some(Code { tools: None, file: Some(file), sha }), None);
     }
     ruby::as_person()?;
     let tools = ruby::tools()?;
@@ -2039,15 +2077,16 @@ fn install_one(store: &crate::store::Store, w: &Wanted, system: bool, commit: Op
     std::fs::create_dir_all(&dir)?;
     let v = ruby::evaluate(&tools, &file, &t.token, &dir).with_context(at);
     let _ = crate::store::remove_tree(&dir);
-    install_from(store, w, system, v?, Some(commit), Some(Code { tools: Some(tools), file: Some(file), sha }))
+    install_from(store, w, system, v?, Some(commit), Some(Code { tools: Some(tools), file: Some(file), sha }), None)
 }
 
 /// Installs the cask `v` defines (Homebrew's, a tap's at `rev`, or one kept); `code`: a tap's
 /// cask file that runs, whose preflight and postflight run here too.
-fn install_from(store: &crate::store::Store, w: &Wanted, system: bool, v: Value, rev: Option<String>, code: Option<Code>) -> Result<Installed> {
+fn install_from(store: &crate::store::Store, w: &Wanted, system: bool, v: Value, mut rev: Option<String>, code: Option<Code>, pin: Option<&git_fonts::Pin>) -> Result<Installed> {
     let here = Platform::here();
+    let v = pin.map(|p| p.apply(&v)).unwrap_or(v);
     if here.linux {
-        return on_linux::install(store, w, system, v, rev, code.map(|c| c.sha));
+        return on_linux::install(store, w, system, v, rev, code.map(|c| c.sha), pin);
     }
     let mut cask = Cask::read(&v, &here)?;
     cask.runs_code = code.is_some();
@@ -2072,18 +2111,26 @@ fn install_from(store: &crate::store::Store, w: &Wanted, system: bool, v: Value,
         crate::store::remove_tree(&work)?;
     }
     std::fs::create_dir_all(&work).with_context(|| format!("can't make {}", work.display()))?;
-    let mut downloaded = None;
+    let mut downloaded = Vec::new();
     let made = (|| -> Result<String> {
-        let (file, sha) = download(&plan, &work.join("download"))?;
-        downloaded = Some(sha);
         let unpacked = work.join("unpacked");
-        // An installer package downloaded as it is: it's the download's one file.
-        if kind_of(&file)? == Kind::Pkg && let [pkg] = plan.pkgs.as_slice() && !pkg.contains('/') {
-            std::fs::create_dir_all(&unpacked)?;
-            std::fs::rename(&file, unpacked.join(pkg))?;
+        let file = if plan.git.is_some() {
+            git_fonts::only_homebrews(&plan)?;
+            let (commit, files) = git_fonts::fetch(&plan, &unpacked, pin)?;
+            (rev, downloaded) = (Some(commit), files);
+            None
         } else {
-            unpack(&file, &unpacked, &work)?;
-            let _ = std::fs::remove_file(&file);
+            let (file, sha) = download(&plan, &work.join("download"))?;
+            downloaded = vec![crate::lock::Download { url: plan.url.clone(), sha256: sha }];
+            Some(file)
+        };
+        // An installer package downloaded as it is: it's the download's one file.
+        if let Some(file) = &file && kind_of(file)? == Kind::Pkg && let [pkg] = plan.pkgs.as_slice() && !pkg.contains('/') {
+            std::fs::create_dir_all(&unpacked)?;
+            std::fs::rename(file, unpacked.join(pkg))?;
+        } else if let Some(file) = &file {
+            unpack(file, &unpacked, &work)?;
+            let _ = std::fs::remove_file(file);
         }
         let root = match &plan.nested {
             Some(n) => {
@@ -2188,8 +2235,8 @@ fn install_from(store: &crate::store::Store, w: &Wanted, system: bool, v: Value,
     })();
     // What it was made from, for nami.lock and the keep: the download, and the cask as it was.
     let mut downloads = Vec::new();
-    if let (Ok(_), Some(sha)) = (&made, downloaded) {
-        downloads.push(crate::lock::Download { url: plan.url.clone(), sha256: sha });
+    if made.is_ok() && !downloaded.is_empty() {
+        downloads = downloaded;
         downloads.extend(keep_definition(&plan, &v, &work));
     }
     let _ = crate::store::remove_tree(&work);
@@ -2228,22 +2275,30 @@ fn bundles_of(plan: &Plan, apps: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Whether an installer package is Apple's own, which Apple signs and doesn't notarize: both
+/// Gatekeeper and the package's signature say so.
+fn apples_own(verdict: &Verdict, signed: &pkg::Signed) -> bool {
+    signed.apple && matches!(verdict, Verdict::Accepted(s) if s == "Apple Installer")
+}
+
 /// An installer package: checked by Gatekeeper, shown, asked about, then run as root.
 fn run_pkg(plan: &Plan, cask: &str, pkg: &Path, work: &Path, system: bool) -> Result<pkg::Record> {
     let root = crate::profile::is_root();
     let verdict = assess_as(pkg, "install");
     let notarized = verdict == Verdict::Notarized;
+    let signed = pkg::check_signature(pkg);
     match (&verdict, plan.sha256.is_some()) {
         (Verdict::Notarized, _) | (Verdict::Accepted(_), true) => {}
+        (v, false) if apples_own(v, &signed) => {}
         (Verdict::Accepted(s), false) => bail!("{}'s installer package isn't notarized by Apple (Gatekeeper: {s}), and the cask has no checksum; it runs as root, so nami doesn't run it", plan.name),
         (Verdict::Rejected(why), _) => bail!("Gatekeeper doesn't accept {}'s installer package ({why}); it runs as root, so nami doesn't run it", plan.name),
     }
     let shown = pkg::expand(pkg, &work.join("pkg-expanded")).unwrap_or_default();
-    let signer = pkg::check_signature(pkg);
+    let by = if apples_own(&verdict, &signed) { signed.by.as_ref().map(|b| format!("Apple ({b})")) } else { signed.by.clone() };
     if system && !root {
         crate::say!("(For everyone's apps, the installer runs as it would for anyone.)");
     }
-    pkg::ask(&pkg::question(&plan.name, pkg, signer.as_deref(), notarized, &shown, root), cask)?;
+    pkg::ask(&pkg::question(&plan.name, pkg, by.as_deref(), notarized, &shown, root), cask)?;
     pkg::run(cask, pkg, &shown, root)
 }
 
@@ -2315,7 +2370,7 @@ fn download(plan: &Plan, dest: &Path) -> Result<(PathBuf, String)> {
     file.flush()?;
     let got: String = sha2::Digest::finalize(hasher).iter().map(|b| format!("{b:02x}")).collect();
     if let Some(want) = &plan.sha256 {
-        ensure!(got == *want, "{}'s download isn't what Homebrew's cask says it is (its sha256 is {got}, the cask's {want}), so nami didn't install it", plan.name);
+        ensure!(got == *want, "{}'s download isn't what {} says it is (its sha256 is {got}, not {want}), so nami didn't install it", plan.name, if plan.url.starts_with(git_fonts::RAW) && plan.fonts.is_empty() { "nami.lock" } else { "Homebrew's cask" });
     }
     crate::keep::keep_file(dest, &got, &plan.url, "cask", &plan.name);
     Ok((dest.to_path_buf(), got))
@@ -4374,6 +4429,13 @@ echo agy
         assert_eq!(read_assessment(true, "/x/Rectangle.app: accepted\nsource=Developer ID\n", app), Some(Verdict::Accepted("Developer ID".into())));
         assert_eq!(read_assessment(false, "/x/Rectangle.app: rejected\nsource=Unnotarized Developer ID\n", app), Some(Verdict::Rejected("rejected".into())));
         assert_eq!(read_assessment(true, "/x/Rectangle.app: accepted\noverride=security disabled\n", app), None);
+        // Apple's own installer package: both Gatekeeper and its signature say so.
+        let gate = |s: &str| read_assessment(true, &format!("/x/SF Mono Fonts.pkg: accepted\nsource={s}\norigin=Software Update\n"), app).unwrap();
+        let signed = |apple| pkg::Signed { by: Some("Software Update".into()), apple };
+        assert!(apples_own(&gate("Apple Installer"), &signed(true)));
+        assert!(!apples_own(&gate("Apple Installer"), &signed(false)));
+        assert!(!apples_own(&gate("Developer ID"), &signed(true)) && !apples_own(&gate("Mac App Store"), &signed(true)));
+        assert!(!apples_own(&Verdict::Rejected("rejected".into()), &signed(true)));
         let plist = "<dict>\n<key>mount-point</key>\n<string>/private/tmp/m/dmg.Ab12</string>\n</dict><dict><key>mount-point</key><string>/tmp/m/R &amp; D</string></dict>";
         assert_eq!(mount_points(plist), vec![PathBuf::from("/private/tmp/m/dmg.Ab12"), PathBuf::from("/tmp/m/R & D")]);
     }

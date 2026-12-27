@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shop"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = ["numpy"]
+
+[project.scripts]
+shop = "shop.server:main"
+
+[tool.setuptools]
+packages = ["shop"]
+ext-modules = [{ name = "shop._fast", sources = ["shop/fast.c"] }]

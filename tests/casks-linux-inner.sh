@@ -36,6 +36,19 @@ check "an AppImage: its command, entry and icon" "as 'nami install cask:neovide-
 check "an Electron app's AppImage" "as 'nami install cask:affine' && ls $BIN/share/applications/*.desktop && grep -h '^Exec=affine' $BIN/share/applications/*.desktop && ls $BIN/share/pixmaps $BIN/share/icons"
 check "it starts" "as 'timeout 20 xvfb-run -a affine --no-sandbox --disable-gpu' > /tmp/a 2>&1; c=\$?; tail -20 /tmp/a; [ \$c = 124 ] && ! grep -i 'error while loading' /tmp/a"
 check "a font" "as 'nami install cask:font-3270' && ls $BIN/share/fonts/font-3270/3270-Regular.otf"
+check "fonts from a git repo's branch, at a commit" "as 'nami install cask:font-im-fell-english cask:font-afacad' && ls $BIN/share/fonts/font-im-fell-english/IMFeENrm28P.ttf '$BIN/share/fonts/font-afacad/Afacad[wght].ttf'"
+check "nami.lock has the commit and each file's address and sha256" "python3 /src/tests/git-fonts-lock.py $LOCK"
+check "nami upgrade leaves unchanged fonts" "cp $LOCK /tmp/lock && as 'nami upgrade' > /tmp/i 2>&1 && cmp $LOCK /tmp/lock"
+# Another person's computer: the same lock, its packages not there yet.
+useradd -m -s /bin/bash bob
+asbob() { su - bob -c "$1"; }
+B=/home/bob/.config/nami
+mkdir -p $B && printf 'from cask import font-afacad\n\nuser bob {\n\tpackages {\n\t\tfont-afacad\n\t}\n}\n' > $B/user.nami
+python3 /src/tests/git-fonts-lock.py $LOCK $B/nami.lock good; chown -R bob: /home/bob/.config
+check "the same lock gets the same fonts" "asbob 'nami apply --locked' > /tmp/i 2>&1; cat /tmp/i; ls '/home/bob/.local/state/nami/profile/share/fonts/font-afacad/Afacad[wght].ttf' && python3 /src/tests/git-fonts-lock.py $LOCK $B/nami.lock same"
+asbob 'nami undo' >/dev/null 2>&1
+python3 /src/tests/git-fonts-lock.py $LOCK $B/nami.lock other; chown -R bob: /home/bob/.config
+check "and refuses another file at that address" "asbob 'nami apply --locked' > /tmp/i 2>&1; cat /tmp/i; grep -q \"isn't what nami.lock says\" /tmp/i"
 check "the file lists them" "grep -q 'cask:claude-code' $FILE && as 'nami check'"
 check "nami list has them" "as 'nami list' | grep -qi 'claude'"
 

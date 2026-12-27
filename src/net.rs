@@ -82,6 +82,11 @@ impl Agent {
         self.request("POST", url)
     }
 
+    #[allow(dead_code)] // (nami's own: a registry's uploads.)
+    pub fn put(&self, url: &str) -> Request {
+        self.request("PUT", url)
+    }
+
     fn request(&self, method: &'static str, url: &str) -> Request {
         Request { agent: self.0.clone(), method, url: url.to_string(), headers: Vec::new(), timeout: None }
     }
@@ -133,6 +138,16 @@ impl Request {
     pub fn send_string(self, body: &str) -> Result<Response, Error> {
         let body = body.to_string();
         self.go(body)
+    }
+
+    /// A file as the body, with its size said first.
+    #[allow(dead_code)]
+    pub fn send_file(self, file: &std::fs::File) -> Result<Response, Error> {
+        let size = match file.metadata() {
+            Ok(m) => m.len(),
+            Err(e) => return Err(Error::transport(&self.url, ErrorKind::Io, None, Some(e))),
+        };
+        self.set("content-length", &size.to_string()).go(file)
     }
 
     fn go(self, body: impl ureq::AsSendBody) -> Result<Response, Error> {

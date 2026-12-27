@@ -618,6 +618,65 @@ pub(crate) enum Command {
         #[arg(long, value_parser = ["x86_64", "aarch64"])]
         arch: Option<String>,
     },
+    /// Make a container image of a project
+    ///
+    /// Make a container image (OCI) of a project, with the versions in its nami.lock
+    ///
+    /// It has the project's packages with everything they need, its environment and its app: what
+    /// `bundle { build }` or the task build (its `outputs`) makes, else what `nami bundle` builds from
+    /// its Cargo.toml, go.mod, package.json or pyproject.toml, else the files git tracks. It starts the
+    /// task start, or --run, as an unprivileged user. Secrets are left out. No container runtime is
+    /// needed to make it. The same project gives the same digest on every computer.
+    #[command(verbatim_doc_comment)]
+    Image {
+        /// A directory or a project's project.nami (default: the nearest project)
+        #[arg(long)]
+        project: Option<String>,
+        /// Its name and tag where it's loaded (default: the project's name, and latest)
+        #[arg(long, value_name = "NAME:TAG")]
+        tag: Option<String>,
+        /// The OCI archive to write (default: ./<project>.tar, unless it's loaded or pushed)
+        #[arg(long, short, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// Load it into this computer's Docker, or Podman where there's no Docker
+        #[arg(long)]
+        load: bool,
+        /// Send it to a registry, signed in with `docker login` or `podman login`
+        #[arg(long, value_name = "NAME:TAG")]
+        push: Option<String>,
+        /// The command it starts (default: the task start, else the app's program)
+        #[arg(long, value_name = "COMMAND")]
+        run: Option<String>,
+        /// Put a shell in it (bash and coreutils), and read the command with it
+        #[arg(long)]
+        shell: bool,
+        /// Set a variable in it, over the project's `environment`
+        #[arg(long, value_name = "NAME=VALUE")]
+        env: Vec<String>,
+        /// Add files of the project: a path, or a pattern like templates/**
+        #[arg(long, value_name = "PATTERN")]
+        files: Vec<String>,
+        /// Keep a package nami leaves out as a tool for development
+        #[arg(long, value_name = "PACKAGE")]
+        with: Vec<String>,
+        /// Leave out one of the project's packages
+        #[arg(long, value_name = "PACKAGE")]
+        without: Vec<String>,
+        /// The processors it's for, x86 or arm: several make one image for all of them (default: this computer's)
+        #[arg(long, value_name = "ARCH", value_delimiter = ',')]
+        arch: Vec<String>,
+        /// Also write a list of the packages in it, as SPDX JSON
+        #[arg(long, value_name = "FILE")]
+        sbom: Option<PathBuf>,
+        /// Fail instead of changing nami.lock
+        #[arg(long)]
+        locked: bool,
+        /// Build the app and list everything the image would have, and write none
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Put the bundle runtime in a nami binary
     ///
     /// Put the bundle runtime in a nami binary (build.sh does, after building)

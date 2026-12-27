@@ -77,6 +77,7 @@ pub const ADMIN_COMMANDS: &[&str] = &["install", "remove", "apply", "layers", "u
 pub fn serve(root: &Path) -> Result<()> {
     let store = Store::open_direct(root, false)?;
     crate::mac_shells::mend_here(root);
+    crate::mac_certs::make_here(root);
     // In /run/nami (layout.rs), and at its old place in nami's folder a link to it, for
     // older programs (an older namiOS generation's).
     let socket = crate::layout::daemon_socket_at(root);

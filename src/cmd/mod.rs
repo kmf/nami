@@ -7,6 +7,7 @@ pub(crate) mod plan_for;
 pub(crate) mod apply;
 pub(crate) mod config;
 pub(crate) mod generations;
+pub(crate) mod image;
 pub(crate) mod project;
 pub(crate) mod bundle;
 pub(crate) mod update;

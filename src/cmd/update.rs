@@ -82,6 +82,7 @@ pub(crate) fn update_other_distribution(store: &Store, profiles: &Profiles) -> R
     // Old changes first, so the update has room when space is low.
     say_clean_up(clean_up_everything(&store));
     crate::mac_shells::mend_here(store.root());
+    crate::mac_certs::make_here(store.root());
     let system = update_other_linux(&store, &profiles);
     // Not for Update Now: its next step is the person's own `nami upgrade`. The store's lock
     // goes first, since their changes are the daemon's to make under it.

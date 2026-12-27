@@ -20,7 +20,7 @@ use std::process::Command;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 
-use super::srcinfo::GitRef;
+pub use super::srcinfo::GitRef;
 use super::Private;
 use crate::store::{base_name, Store};
 

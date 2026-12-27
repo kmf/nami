@@ -199,15 +199,7 @@ impl Project<'_> {
         if locked {
             found.add("locked", "uv.lock", "");
         }
-        let script_text = if locked {
-            "uv export --frozen --no-dev --no-emit-project --no-header --quiet -o \"$NAMI_BUNDLE_WORK/requirements.txt\"\n\
-             uv pip install --python \"$NAMI_PY\" --target \"$NAMI_BUNDLE_LIB\" -r \"$NAMI_BUNDLE_WORK/requirements.txt\"\n\
-             uv pip install --python \"$NAMI_PY\" --target \"$NAMI_BUNDLE_LIB\" --no-deps .\n\
-             \"$NAMI_PY\" -m compileall -q -j 0 --invalidation-mode checked-hash \"$NAMI_BUNDLE_LIB\""
-        } else {
-            "uv pip install --python \"$NAMI_PY\" --target \"$NAMI_BUNDLE_LIB\" .\n\
-             \"$NAMI_PY\" -m compileall -q -j 0 --invalidation-mode checked-hash \"$NAMI_BUNDLE_LIB\""
-        };
+        let script_text = format!("{}\n\"$NAMI_PY\" -m compileall -q -j 0 --invalidation-mode checked-hash \"$NAMI_BUNDLE_LIB\"", uv_install(locked));
         let vars = [
             ("NAMI_PY", self.store.phys(&py).display().to_string()),
             ("NAMI_BUNDLE_LIB", lib.display().to_string()),
@@ -215,7 +207,7 @@ impl Project<'_> {
             ("UV_PYTHON_DOWNLOADS", "never".to_string()),
             ("UV_NO_PROGRESS", "1".to_string()),
         ];
-        self.sh(&env, script_text, &vars, false)?;
+        self.sh(&env, &script_text, &vars, false)?;
         // uv's own scripts name the build's Python: ours start the bundle's.
         let _ = fs::remove_dir_all(lib.join("bin"));
         let first = attr.split('.').next().unwrap_or(&attr);
@@ -226,6 +218,71 @@ impl Project<'_> {
         let entry = self.launcher(tree, &script.name, &text)?;
         Ok(Built { tree: tree.to_path_buf(), entry, gui: script.gui })
     }
+
+    /// For an image: the project and its dependencies in lib/app, with their programs (uvicorn,
+    /// gunicorn) in lib/app/bin. Its first entry point starts it, if it has one; and the Python.
+    pub(super) fn python_app(&self, meta: &Meta, tree: &Path, work: &Path, found: &mut Found) -> Result<(Vec<String>, String)> {
+        let t = read_toml(&self.dir.join("pyproject.toml")).context("reading pyproject.toml")?;
+        let spec = tstr(t.get("project").and_then(|p| p.get("requires-python")));
+        let (python, why) = pick_python(self.index, spec.as_deref());
+        let env = self.env(std::slice::from_ref(&python))?;
+        let py = self.tool_bin(&env, "python3")?;
+        let version = self.sh(&env, "python3 -c 'import sys; print(\"%d.%d\" % sys.version_info[:2])'", &[], true)?.trim().to_string();
+        found.add("python", &version, why.as_deref().unwrap_or("the catalog's"));
+        let lib = tree.join("lib/app");
+        fs::create_dir_all(&lib)?;
+        let locked = self.dir.join("uv.lock").is_file();
+        let vars = [
+            ("NAMI_PY", self.store.phys(&py).display().to_string()),
+            ("NAMI_BUNDLE_LIB", lib.display().to_string()),
+            ("NAMI_BUNDLE_WORK", work.display().to_string()),
+            ("UV_PYTHON_DOWNLOADS", "never".to_string()),
+            ("UV_NO_PROGRESS", "1".to_string()),
+            ("UV_LINK_MODE", "copy".to_string()),
+        ];
+        self.sh(&env, uv_install(locked), &vars, false)?;
+        without_uv_notes(&lib)?;
+        // (One process: which strings it writes as references depends on what else it has read.)
+        let compile = format!("\"$NAMI_PY\" -m compileall -q -j 1 --invalidation-mode checked-hash -s \"$NAMI_BUNDLE_LIB\" -p {APP}/lib/app \"$NAMI_BUNDLE_LIB\"");
+        self.sh(&env, &compile, &vars, false)?;
+        let scripts = python_scripts(&t);
+        if scripts.is_empty() {
+            return Ok((Vec::new(), python));
+        }
+        let script = pick_script(&scripts, self.program.as_deref(), &meta.name)?;
+        found.add("runs", &format!("{} = {}", script.name, script.target), "[project.scripts]");
+        Ok((vec![format!("{APP}/lib/app/bin/{}", script.name)], python))
+    }
+}
+
+/// The project and what it needs from PyPI, into `NAMI_BUNDLE_LIB`: as its lock has them, else as
+/// pyproject.toml asks.
+fn uv_install(locked: bool) -> &'static str {
+    if locked {
+        "uv export --frozen --no-dev --no-emit-project --no-header --quiet -o \"$NAMI_BUNDLE_WORK/requirements.txt\"\n\
+         uv pip install --python \"$NAMI_PY\" --target \"$NAMI_BUNDLE_LIB\" -r \"$NAMI_BUNDLE_WORK/requirements.txt\"\n\
+         uv pip install --python \"$NAMI_PY\" --target \"$NAMI_BUNDLE_LIB\" --no-deps ."
+    } else {
+        "uv pip install --python \"$NAMI_PY\" --target \"$NAMI_BUNDLE_LIB\" ."
+    }
+}
+
+/// What uv writes of this computer into a package's .dist-info: when it installed it, and from which folder.
+const UV_NOTES: [&str; 3] = ["direct_url.json", "uv_cache.json", "uv_build.json"];
+
+fn without_uv_notes(lib: &Path) -> Result<()> {
+    for e in fs::read_dir(lib)?.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".dist-info")) {
+        for n in UV_NOTES {
+            let _ = fs::remove_file(e.path().join(n));
+        }
+        let record = e.path().join("RECORD");
+        if let Ok(text) = fs::read_to_string(&record) {
+            let mut kept: Vec<&str> = text.lines().filter(|l| !UV_NOTES.iter().any(|n| l.split(',').next().is_some_and(|p| p.ends_with(n)))).collect();
+            kept.sort_unstable();
+            fs::write(&record, kept.join("\n") + "\n")?;
+        }
+    }
+    Ok(())
 }
 
 fn electron_wanted(p: &serde_json::Value) -> Option<String> {
@@ -393,6 +450,48 @@ impl Project<'_> {
         let text = format!("#!{bash}\n# {name}, on the catalog's Node.js, as `nami bundle` started it\nexec \"{node}\" \"{prefix}/lib/app/{path}\" \"$@\"\n");
         let entry = self.launcher(tree, &name, &text)?;
         Ok(Built { tree: tree.to_path_buf(), entry, gui: false })
+    }
+}
+
+impl Project<'_> {
+    /// For an image: its folder with what its build made and its dependencies, without its
+    /// devDependencies. What `bin` or `main` names starts it, if one does; and the Node.js.
+    pub(super) fn node_app(&self, meta: &Meta, tree: &Path, found: &mut Found) -> Result<(Vec<String>, String)> {
+        let p = read_json(&self.dir.join("package.json")).context("reading package.json")?;
+        let node = node_tool(self.index, jstr(&p["engines"]["node"]).as_deref(), found);
+        let (pm, pm_tool, install, install_prod) = package_manager(&self.dir);
+        let mut tools = vec![node.clone()];
+        if !pm_tool.is_empty() {
+            tools.push(pm_tool.to_string());
+        }
+        let env = self.env(&tools)?;
+        let vars = |more: &[(&'static str, &str)]| -> Vec<(&'static str, String)> { [("npm_config_fund", "false"), ("npm_config_audit", "false"), ("npm_config_update_notifier", "false")].iter().chain(more).map(|(k, v)| (*k, v.to_string())).collect() };
+        if p["scripts"]["build"].is_string() {
+            self.sh(&env, &format!("{install}\n{pm} run build"), &vars(&[]), false)?;
+        }
+        copy_source(&self.dir, tree)?;
+        if p["dependencies"].as_object().is_some_and(|d| !d.is_empty()) {
+            // The packages' ready-built parts for where it will run.
+            let image = self.image.as_ref().context("node_app is an image's")?;
+            let cpu = if image.system.starts_with("aarch64") { "arm64" } else { "x64" };
+            let mut vars = vars(if image.system == crate::index::SYSTEM { &[] } else { &[("npm_config_os", "linux"), ("npm_config_libc", "glibc")] });
+            if image.system != crate::index::SYSTEM {
+                vars.push(("npm_config_cpu", cpu.to_string()));
+            }
+            vars.push(("NAMI_BUNDLE_APP", tree.display().to_string()));
+            self.sh(&env, &format!("cd \"$NAMI_BUNDLE_APP\"\n{install_prod}"), &vars, false)?;
+        }
+        let mut bins = node_bins(&p, &meta.name);
+        if let (true, Some(main)) = (bins.is_empty(), jstr(&p["main"])) {
+            bins.push((meta.name.clone(), main));
+        }
+        let picked = match (self.program.as_deref(), bins.as_slice()) {
+            (Some(want), _) => Some(bins.iter().find(|(n, _)| n == want).with_context(|| format!("package.json has no program {want}"))?),
+            (None, [one]) => Some(one),
+            (None, _) => bins.iter().find(|(n, _)| *n == meta.name),
+        };
+        let entry = picked.map(|(_, path)| path.trim_start_matches("./")).filter(|path| tree.join(path).is_file());
+        Ok((entry.map(|path| vec!["node".to_string(), format!("{APP}/{path}")]).unwrap_or_default(), node))
     }
 }
 

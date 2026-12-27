@@ -1,0 +1,10 @@
+from nixpkgs import python3
+
+project shop {
+	packages {
+		python3
+	}
+	tasks {
+		start "python3 server.py"
+	}
+}

@@ -1,0 +1,37 @@
+{
+ "digests": {
+  "arm": "sha256:fcf5c41037deca8d2295ad5e62f06409da370139eff3744f02be7efe83441206",
+  "x86": "sha256:3000fca552cd27799ff5669e47c01c895b05d0286cc8ce8991bfd66cc7b4e69f",
+  "both": "sha256:58f972d1e5bd58b8f7147c52fe2b46f8579c9b6cf68384361196f19f7b191372"
+ },
+ "paths": {
+  "arm64": [
+   "0nybkxh75x9azxcgaxwd63c053qqdhb9-static-web-server-2.44.4",
+   "50c91d85lbrhy84n8vq97kq4bgdjqb43-xgcc-16.2.0-libgcc",
+   "5jvs98lxlna13ca1cjgjdc81gqsbi2iv-jq-1.8.2-bin",
+   "ac5h8lk39s9f5i01hb2q977q236md5bh-glibc-2.44-94",
+   "czg97vr7ij1mxnvjp36iqgs0v676khmg-gcc-16.2.0-lib",
+   "d28naa4af36dqic78pqvm84npxcybdy1-jq-1.8.2",
+   "hx4dblp0svh78pw7h7844dsca5md9vwi-zstd-1.6.0",
+   "n2w6jw5ziyy1xwlp038b1j03k1z6xqw1-libidn2-2.3.8",
+   "pfxh26gcfk9sk2vih27r0r85w4h5xdzy-gcc-16.2.0-libgcc",
+   "vn314iddv1kgckycbwjrm07fwmc2yspg-oniguruma-6.9.10-lib",
+   "w4hx5vgh6q29yiwsx9ibr04dpximh5c9-nss-cacert-3.131.1",
+   "z4r0xdbg84fnrl8m2cym0kr6ib9d6gyw-libunistring-1.4.2"
+  ],
+  "amd64": [
+   "26pphw33qzvs6yxxk4n85d61np4l5lxd-nss-cacert-3.131.1",
+   "54dx99c6ph9hpz8k6sh9k4n21yvb259n-jq-1.8.2",
+   "cqv5zxiqhi33ck5k8zybbmlgsk283h7n-static-web-server-2.44.4",
+   "dri4ss0rvnmklyyl1i2vqmdg1nr79vnc-oniguruma-6.9.10-lib",
+   "gjb2z7ank9xbraf6q0yqbq17s2dily6s-gcc-16.2.0-lib",
+   "iy4s6cy61z5bpwd7w00pf6vhxh3v50yd-libunistring-1.4.2",
+   "kzs3srxxkfxf30s0kdjxarwz1vmg6xm8-xgcc-16.2.0-libgcc",
+   "nahcv2dkwc9b93sbhqifagaqqx0rhqhx-gcc-16.2.0-libgcc",
+   "q4ncxd1d509cmav0w39vfsavxq85ljrl-glibc-2.44-94",
+   "rp2kilq88w0yv7n592rshjkinisn8992-zstd-1.6.0",
+   "wafp2pl3bhdb3mj1px00ccnwasfxmr8q-jq-1.8.2-bin",
+   "wsg7qb0fdayj0l7w4pr9mwc68f0yvgcx-libidn2-2.3.8"
+  ]
+ }
+}

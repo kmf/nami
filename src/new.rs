@@ -308,16 +308,20 @@ fn as_this_nami_has_it(name: &str, all: &Path) -> Option<()> {
     let prefix = format!("packages/{name}/");
     let dir = all.join(name);
     let ours: Vec<(&str, &[u8])> = EXAMPLES.iter().filter_map(|(r, b)| Some((r.strip_prefix(prefix.as_str())?, *b))).collect();
-    if ours.iter().all(|(rel, b)| std::fs::read(dir.join(rel)).is_ok_and(|have| have == *b)) {
+    let there = || ours.iter().all(|(rel, b)| std::fs::read(dir.join(rel)).is_ok_and(|have| have == *b));
+    if there() {
         return Some(());
     }
     // Whole or not at all: a new copy beside it, then in its place.
     let new = all.join(format!(".{name}.{}.{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&new);
     copy(&prefix, &new, true).ok()?;
-    // (Another nami may have just made it: only an older one is taken away.)
+    // (Another nami, or thread, may have just made it, and be reading it: only an older one is
+    // taken away.)
     if std::fs::rename(&new, &dir).is_err() {
-        let _ = std::fs::remove_dir_all(&dir);
+        if !there() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
         if std::fs::rename(&new, &dir).is_err() {
             let _ = std::fs::remove_dir_all(&new);
         }
@@ -727,6 +731,27 @@ mod tests {
     use super::*;
 
     /// Settings names every app with its source in front; a file in the language has it by its import.
+    #[test]
+    fn built_in_packages_made_at_once_stay_there() {
+        let cache = std::env::temp_dir().join(format!("nami-built-in-at-once-{}", std::process::id()));
+        for round in 0..50 {
+            let _ = std::fs::remove_dir_all(&cache);
+            let all = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        all.wait();
+                        let dir = super::built_in_package("sync", &cache).unwrap();
+                        for _ in 0..200 {
+                            assert!(dir.join("package.nami").is_file(), "round {round}: taken away while in use");
+                        }
+                    });
+                }
+            });
+        }
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
     #[test]
     fn an_apps_name_with_its_source_in_front() {
         use crate::config_edit::{apply, Op};

@@ -536,7 +536,7 @@ pub fn needs(lock: &crate::lock::Lock, only: Option<&[String]>) -> Vec<(String, 
     let wanted = |n: &str| only.is_none_or(|o| o.iter().any(|p| p == n));
     let mut out = Vec::new();
     for (name, files) in lock.downloads.iter().filter(|(n, _)| wanted(n)) {
-        out.extend(files.iter().map(|d| (name.clone(), Need::File(d.clone()))));
+        out.extend(files.iter().filter(|d| !crate::casks::not_needed(d, files)).map(|d| (name.clone(), Need::File(d.clone()))));
     }
     for (id, pin) in &lock.flathub {
         let listed = format!("{}{id}", crate::flathub::PREFIX);

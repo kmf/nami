@@ -289,7 +289,7 @@ fn check_env_names(file: &Path, project: &Project) -> Result<()> {
     Ok(())
 }
 
-const BUILD_TOOLS: &[&str] = &[
+pub(crate) const BUILD_TOOLS: &[&str] = &[
     "gcc", "clang", "rustc", "cargo", "rustup", "go", "gnumake", "cmake", "meson", "ninja", "autoconf", "automake",
     "libtool", "pkg-config", "zig", "gfortran", "nasm", "yasm", "bazel", "scons", "gradle", "maven", "dotnet-sdk",
 ];
@@ -381,6 +381,16 @@ fn no_cache_has(store: &Store, index: &Index, name: &str, pinned: Option<&[Strin
 }
 
 pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, upgrade: bool) -> Result<Env> {
+    prepare_for(store, profiles, file, locked, upgrade, false)
+}
+
+/// Only what `packages` lists, as nami.lock pins it (written where it isn't yet), and fetched. The
+/// services' packages are pinned but not fetched, no secret is opened, and there's no build environment.
+pub fn packages(store: &Store, profiles: &Profiles, file: &Path, locked: bool) -> Result<Vec<Entry>> {
+    Ok(prepare_for(store, profiles, file, locked, false, true)?.entries)
+}
+
+fn prepare_for(store: &Store, profiles: &Profiles, file: &Path, locked: bool, upgrade: bool, only_packages: bool) -> Result<Env> {
     let project = read(file)?;
     let dir = fs::canonicalize(file.parent().unwrap_or(Path::new(".")))?;
     let services = crate::up::resolve(&project.services, &dir).with_context(|| format!("in {}", file.display()))?;
@@ -572,11 +582,14 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
         b.allow_unfree = project.unfree.unwrap_or(true);
         crate::replace::apply(&b, index, &dir, &plan, entries.iter_mut().map(|e| (e.attr.as_str(), &mut e.paths)).collect())?;
     }
+    if only_packages {
+        entries.truncate(project.packages.len()); // (The services' come after them.)
+    }
     let mut paths: Vec<String> = entries.iter().flat_map(|e| e.paths.clone()).collect();
     store.realise(&paths)?;
     let mut env: BTreeMap<String, String> = BTreeMap::new();
     let mut from: BTreeMap<String, &str> = BTreeMap::new();
-    for s in &services {
+    for s in services.iter().filter(|_| !only_packages) {
         for (k, v) in &s.exports {
             if env.insert(k.clone(), v.clone()).is_some_and(|old| &old != v) && !project.env.contains_key(k) {
                 eprintln!("{k}: {} and {} both set it; {}'s is used (`{k}` in `environment` in {file_name} picks one)", from[k], s.name, s.name);
@@ -584,7 +597,7 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
             from.insert(k.clone(), &s.name);
         }
     }
-    for (k, v) in &project.env {
+    for (k, v) in project.env.iter().filter(|_| !only_packages) {
         // (A secret is sealed here still, and is never read for variables.)
         let v = if crate::secrets::marked(v).is_some() { v.clone() } else { expand(v, |n| if n == "NAMI_PROJECT" { Some(dir.display().to_string()) } else if LISTS.contains(&n) { None } else { std::env::var(n).ok() }) };
         env.insert(k.clone(), v);
@@ -600,7 +613,7 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
         }
         env.retain(|k, _| !secret_env.contains_key(k));
     }
-    let reason = develop_reason(&project, index.as_ref());
+    let reason = develop_reason(&project, index.as_ref()).filter(|_| !only_packages);
     if let Some(r) = reason.as_ref().filter(|_| project.develop.is_none()) {
         eprintln!("build environment on ({r}); `develop false` in {file_name} turns it off");
     }
@@ -636,7 +649,9 @@ pub fn prepare(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
         lock::save(&lock_path, &new_lock)?;
         eprintln!("wrote {}", lock_path.display());
     }
-    profiles.register_project(&dir, &paths)?;
+    if !only_packages {
+        profiles.register_project(&dir, &paths)?;
+    }
 
     let secrets: Vec<(String, String)> = secret_env.clone().into_iter().collect();
     env.extend(secret_env);
@@ -760,7 +775,7 @@ fn source_setup() -> String {
 const LISTS: &[&str] = &["PATH", "XDG_DATA_DIRS", "MANPATH"];
 
 /// `$NAME` and `${NAME}` in a value, as `value_of` has them. One it hasn't stays as written.
-fn expand(text: &str, value_of: impl Fn(&str) -> Option<String>) -> String {
+pub(crate) fn expand(text: &str, value_of: impl Fn(&str) -> Option<String>) -> String {
     let (mut out, mut rest) = (String::new(), text);
     while let Some(at) = rest.find('$') {
         out += &rest[..at];

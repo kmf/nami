@@ -1,0 +1,11 @@
+from nixpkgs import {
+	python3
+	uv
+}
+
+project shop {
+	packages {
+		python3
+		uv
+	}
+}

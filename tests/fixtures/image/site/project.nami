@@ -1,0 +1,19 @@
+from nixpkgs import static-web-server
+
+project shop {
+	packages {
+		static-web-server
+	}
+	tasks {
+		build {
+			run "mkdir -p dist && cat pages/head.html pages/index.html > dist/index.html"
+			inputs {
+				pages/**
+			}
+			outputs {
+				dist/**
+			}
+		}
+		start "static-web-server --root dist --port 8080"
+	}
+}

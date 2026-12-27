@@ -501,6 +501,18 @@ impl Index {
         Ok(index)
     }
 
+    /// The same, with the versions its own release has beside it.
+    pub fn from_json_with_versions(store: &Store, data: &[u8], from: &str, system: &str) -> Result<Self> {
+        let mut index = Self::from_json(store, data)?;
+        if from.starts_with("https://") && let Some((dir, _)) = from.rsplit_once('/') {
+            let folder = if system == "x86_64-linux" { "versions".to_string() } else { format!("versions-{system}") };
+            let source = format!("{dir}/{folder}");
+            let of = |dir: PathBuf| dir.join("versions").join(&crate::catalog::sha256_hex(source.as_bytes())[..16]);
+            index.history = History { cache: of(store.cache_dir()), shared: of(crate::layout::cache(&store.var_dir())), source: Some(source), ..History::none(store) };
+        }
+        Ok(index)
+    }
+
     /// Fetch an index (URL or file), check `<from>.sig` against the trusted
     /// keys, and install it. `unsigned` is for local builds.
     pub fn update(store: &Store, from: &str, unsigned: bool) -> Result<usize> {

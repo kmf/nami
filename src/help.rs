@@ -18,7 +18,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("Your setup", &["apply", "check", "config", "show", "options", "secret", "home", "layers", "import", "adopt"]),
     ("Changes and backups", &["undo", "history", "diff", "why", "backup", "sync", "keep"]),
     ("Projects", &["new", "shell", "run", "try", "allow", "up", "down", "logs", "project"]),
-    ("Ship your apps", &["bundle", "build", "package", "push"]),
+    ("Ship your apps", &["bundle", "image", "build", "package", "push"]),
     ("Apps from other distributions", &["start", "libraries", "add-to-launcher", "package-info", "file-apps"]),
     ("namiOS", &["desktop"]),
     ("Agents", &["skill", "propose", "proposals"]),
@@ -133,6 +133,12 @@ pub const EXAMPLES: &[(&str, &[(&str, &str)])] = &[
         ("This folder's project as one file", "nami bundle ."),
         ("A package from the catalog", "nami bundle jq"),
         ("Then test it on seven distributions", "nami bundle . --test"),
+    ]),
+    ("image", &[
+        ("This project as shop.tar, an OCI archive", "nami image"),
+        ("Into the local Docker or Podman", "nami image --tag shop:1.2 --load"),
+        ("To a registry, for x86 and ARM", "nami image --push ghcr.io/ada/shop:1.2 --arch x86,arm"),
+        ("List what it would have in it", "nami image --dry-run"),
     ]),
     ("sync", &[
         ("Turn it on for this computer", "nami sync on"),

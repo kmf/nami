@@ -1,0 +1,15 @@
+from nixpkgs import nodejs
+
+project shop {
+	packages {
+		nodejs
+	}
+	environment {
+		GREETING "hello"
+		DB_PASSWORD "hunter2"
+		STRIPE secret "hunter2-sealed"
+	}
+	tasks {
+		start "node server.js"
+	}
+}

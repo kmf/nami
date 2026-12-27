@@ -645,7 +645,7 @@ fn walk(p: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn store_refs(data: &[u8]) -> BTreeSet<String> {
+pub(crate) fn store_refs(data: &[u8]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let pat = b"/nix/store/";
     let mut i = 0;

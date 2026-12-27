@@ -1,0 +1,31 @@
+{
+  "static-web-server": {
+    "name": "static-web-server-2.44.4",
+    "outputs": {
+      "out": "/nix/store/0nybkxh75x9azxcgaxwd63c053qqdhb9-static-web-server-2.44.4"
+    },
+    "mainProgram": "static-web-server"
+  },
+  "cacert": {
+    "name": "nss-cacert-3.131.1",
+    "outputs": {
+      "hashed": "/nix/store/w4k7ag7i4rrgcnwvc9c973rvjhvc81n3-nss-cacert-3.131.1-hashed",
+      "out": "/nix/store/w4hx5vgh6q29yiwsx9ibr04dpximh5c9-nss-cacert-3.131.1",
+      "p11kit": "/nix/store/w6lfn7chmx8rc4xsszl6piyk75qvbdci-nss-cacert-3.131.1-p11kit",
+      "unbundled": "/nix/store/cshq76gxfninr5yzhnf66hff8z1pxp7h-nss-cacert-3.131.1-unbundled"
+    },
+    "license": "MPL-2.0"
+  },
+  "jq": {
+    "name": "jq-1.8.2",
+    "outputs": {
+      "bin": "/nix/store/5jvs98lxlna13ca1cjgjdc81gqsbi2iv-jq-1.8.2-bin",
+      "dev": "/nix/store/6b2k4lz54l2lkj5lc6ak0hcnw680alx7-jq-1.8.2-dev",
+      "doc": "/nix/store/39qzm16fapn2qly52hnd38np9k85lvmv-jq-1.8.2-doc",
+      "man": "/nix/store/qjzc39wn7gwrsa5v288rgnrlrck0c2w9-jq-1.8.2-man",
+      "out": "/nix/store/d28naa4af36dqic78pqvm84npxcybdy1-jq-1.8.2"
+    },
+    "mainProgram": "jq",
+    "license": "MIT"
+  }
+}

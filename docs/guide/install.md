@@ -102,7 +102,7 @@ Differences on a Mac:
 - On an Intel Mac, packages come from nixpkgs 26.05, the last release that builds for Intel Macs. It is supported until the end of 2026.
 
 - **Fonts.** Font files of packages in the nami file (`share/fonts`) are copied to `~/Library/Fonts`, or `/Library/Fonts` for everyone's. Removing the package removes the copies.
-- **Certificates.** nami sets `NIX_SSL_CERT_FILE` to `/etc/ssl/cert.pem` in terminals, projects and services, so that programs from nixpkgs verify HTTPS. A value you set is kept.
+- **Certificates.** nami sets `NIX_SSL_CERT_FILE` to `/nix/var/nami/ca-certificates.pem` in terminals, projects and services, so that programs from nixpkgs verify HTTPS. The file has the certificates of `/etc/ssl/cert.pem` and of macOS's SystemRootCertificates keychain. nami makes it again when either changes. Certificates in your own or the System keychain are not in it. A value you set is kept.
 
 ### Mac apps from Homebrew's casks
 
@@ -115,7 +115,7 @@ nami install cask:rectangle
 
 In user.nami, a cask is imported with `from cask import rectangle` and listed as `rectangle` in `packages`. For `from nixpkgs import iterm2`, nami installs nixpkgs' iTerm2 when the Mac catalog has it ready-built, otherwise the cask of that name, and reports which one it used. On Linux, `cask` installs the casks that have a [version for Linux](#homebrew-on-linux) and skips the others with a message.
 
-nami downloads each app from its developer and checks it against the checksum in Homebrew's cask. A few casks, such as Google Chrome's, have no checksum because the developer's link always serves the newest version. nami installs those only if Apple has notarized the app. macOS asks for confirmation the first time a downloaded app is opened. nami keeps a copy of each app it installs, so undoing a removal does not download it again.
+nami downloads each app from its developer and checks it against the checksum in Homebrew's cask. A few casks, such as Google Chrome's, have no checksum because the developer's link always serves the newest version. nami installs those only if Apple has notarized the app, or if the download is an installer package signed by Apple itself. Font casks that name a folder of a GitHub repository, such as `cask:font-im-fell-english`, are downloaded at the branch's current commit. `nami.lock` records the commit and the SHA-256 of each font file. `nami upgrade` moves them to a newer commit when a font file has changed. macOS asks for confirmation the first time a downloaded app is opened. nami keeps a copy of each app it installs, so undoing a removal does not download it again.
 
 - Casks have only the newest version of an app: `nami install cask:rectangle@0.80` is an error.
 - `nami upgrade` and the daily update move casks to the newest version. They skip apps that update themselves, such as Chrome and Rectangle.

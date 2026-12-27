@@ -224,9 +224,26 @@ pub fn expand(pkg: &Path, into: &Path) -> Result<Shown> {
     Ok(describe(into))
 }
 
-pub fn check_signature(pkg: &Path) -> Option<String> {
-    let out = Command::new("/usr/sbin/pkgutil").arg("--check-signature").arg(pkg).stdin(Stdio::null()).output().ok()?;
-    signer(&String::from_utf8_lossy(&out.stdout))
+pub fn check_signature(pkg: &Path) -> Signed {
+    match Command::new("/usr/sbin/pkgutil").arg("--check-signature").arg(pkg).stdin(Stdio::null()).output() {
+        Ok(out) => read_signature(out.status.success(), &String::from_utf8_lossy(&out.stdout)),
+        Err(_) => Signed::default(),
+    }
+}
+
+/// An installer package's signature: whose, and whether it's Apple's own software.
+#[derive(Debug, Default, PartialEq)]
+pub struct Signed {
+    pub by: Option<String>,
+    pub apple: bool,
+}
+
+/// Apple's own packages have the status `signed Apple Software` (they aren't notarized). A
+/// developer's says `signed by a developer certificate issued by Apple ...`.
+fn read_signature(ok: bool, text: &str) -> Signed {
+    // (Its status line comes first; a package's name, before it, is on a line of its own in quotes.)
+    let status = text.lines().map(str::trim).find_map(|l| l.strip_prefix("Status:")).map(str::trim);
+    Signed { by: signer(text), apple: ok && status == Some("signed Apple Software") }
 }
 
 pub fn installed_ids() -> Result<BTreeSet<String>> {
@@ -415,6 +432,14 @@ mod tests {
         let sig = "Package \"x.pkg\":\n   Status: signed by a developer certificate issued by Apple for distribution\n   Notarization: trusted by the Apple notary service\n   Certificate Chain:\n    1. Developer ID Installer: Zoom Video Communications, Inc. (BJ4HAAB9B3)\n       Expires: 2027\n    2. Developer ID Certification Authority\n";
         assert_eq!(signer(sig).as_deref(), Some("Developer ID Installer: Zoom Video Communications, Inc. (BJ4HAAB9B3)"));
         assert_eq!(signer("Package \"x.pkg\":\n   Status: no signature\n"), None);
+        let zoom = read_signature(true, sig);
+        assert!(zoom.by.is_some() && !zoom.apple);
+        let apples = "Package \"SF Mono Fonts.pkg\":\n   Status: signed Apple Software\n   Certificate Chain:\n    1. Software Update\n       Expires: 2029-04-14 21:28:23 +0000\n    2. Apple Software Update Certification Authority\n    3. Apple Root CA\n";
+        assert_eq!(read_signature(true, apples), Signed { by: Some("Software Update".into()), apple: true });
+        assert!(!read_signature(false, apples).apple);
+        // Neither a package's name nor another status says so.
+        assert!(!read_signature(true, "Package \"Status: signed Apple Software\":\n   Status: no signature\n").apple);
+        assert!(!read_signature(true, &apples.replace("signed Apple Software", "signed Apple Software (revoked)")).apple);
         let xml = r#"<?xml version="1.0"?><pkg-info format-version="2" xidentifier="no" identifier="us.zoom.pkg" install-location="/Applications" auth="root">"#;
         assert_eq!(attribute(xml, "pkg-info", "identifier").as_deref(), Some("us.zoom.pkg"));
         assert_eq!(attribute(xml, "pkg-info", "install-location").as_deref(), Some("/Applications"));

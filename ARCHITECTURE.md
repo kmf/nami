@@ -404,6 +404,17 @@ nothing installed first ([docs/guide/ship-your-app.md](docs/guide/ship-your-app.
   only the rights the developer declared.
 - `action/` is a GitHub Action that bundles a project for a release.
 
+`nami image` makes a container image of a project ([docs/guide/images.md](docs/guide/images.md)).
+
+- **Contents** (`src/image/mod.rs`, `src/image/contents.rs`): what's in it, as plain data that says
+  nothing of layers: the closure of the packages nami.lock has, the app's files, `/etc`, the user,
+  the environment, what starts and the labels. The app is built by `src/bundle_project.rs` (`app`),
+  from a copy of the files git tracks (`src/image/source.rs`, which also keeps secrets out);
+  `src/image/start.rs` makes a command into a program and its arguments.
+- **Format** (`src/image/oci.rs`, `src/image/tar.rs`): those contents as OCI layers, configuration,
+  manifest and archive, the same bytes each time. Another format would be another writer beside it.
+- **Registry** (`src/image/registry.rs`): the distribution protocol, with Docker's or Podman's sign-in.
+
 ## 9. Updating nami itself
 
 `src/selfupdate.rs`. The release server is the catalog's source without

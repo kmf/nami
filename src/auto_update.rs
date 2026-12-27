@@ -254,6 +254,7 @@ pub fn set_up_as_file_says(root: &Path) -> Result<()> {
         return Ok(());
     }
     crate::mac_shells::mend_here(root);
+    crate::mac_certs::make_here(root);
     let text = std::fs::read_to_string(crate::config::system_file()).unwrap_or_default();
     let on = crate::config::updates_itself(&text);
     let changed = set_up(root, on)?;

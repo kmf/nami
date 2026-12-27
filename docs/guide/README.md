@@ -29,6 +29,7 @@ Documentation for nami on Linux and macOS. The same pages are at
 - [Programs from GitHub, GitLab and Forgejo releases](releases.md)
 - [Custom packages](packages.md)
 - [Ship your app](ship-your-app.md)
+- [Container images](images.md)
 - [Share builds](share-builds.md)
 
 ## More
