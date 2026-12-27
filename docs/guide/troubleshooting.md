@@ -1,7 +1,4 @@
----
-title: "Troubleshooting"
-description: "Diagnostic commands, common error messages and their fixes, rollback, logs and problem reports."
----
+# Troubleshooting
 
 Most of nami's messages include the command to run. This page covers the common ones.
 

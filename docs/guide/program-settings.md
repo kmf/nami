@@ -1,7 +1,4 @@
----
-title: "Dotfiles and program settings"
-description: "Dotfiles in a home/ folder: symlinks, automatic adoption, merging, sealed secrets and imports."
----
+# Dotfiles and program settings
 
 ## The home/ folder
 
@@ -77,9 +74,11 @@ A program's settings file is linked while the program is in `user.nami` or `syst
 
 To disable automatic adoption:
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 user ada {
-	keep-settings false
+  keep-settings false
 }
 ```
 
@@ -119,7 +118,9 @@ Settings files can contain tokens and passwords: `~/.config/gh/hosts.yml`, `~/.n
 
 Before a `home/` file enters git, nami encrypts each secret in it for the recipients in the repo's `.nami-recipients` ([Secrets](secrets.md)) and writes it as `nami-sealed:...`. Your other computers decrypt it on checkout.
 
-```yaml file="what git has of home/.config/gh/hosts.yml"
+`what git has of home/.config/gh/hosts.yml`
+
+```yaml
 github.com:
     oauth_token: nami-sealed:YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBq...
     user: ada
@@ -162,13 +163,15 @@ README, LICENSE, install scripts and git's own files are skipped. nami's links r
 
 `nami import` writes the settings of a Home Manager module to `home/` as the program's own file, and adds the program to `packages`:
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
 + from nixpkgs import go
 +
   user ada {
-+ 	packages {
-+ 		go
-+ 	}
++   packages {
++     go
++   }
   }
 ```
 
@@ -182,20 +185,22 @@ Supported: Zed's settings and keymap, Helix's config and languages, Go's env and
 
 `source` links a file from the repo to a path in your home. Use it when the file's name differs from its destination, or to link one file to two paths. A `source` line takes precedence over `home/` for its path. A `{program.<command>}` in the file is not expanded: nami expands it only in text and settings it writes itself.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import neovim
 
 user ada {
-	packages {
-		neovim {
-			~/.config/nvim/init.lua {
-				source "./home/.config/nvim/init.lua"
-			}
-			~/.vim/vimrc {
-				source "./shared/vimrc"
-			}
-		}
-	}
+  packages {
+    neovim {
+      ~/.config/nvim/init.lua {
+        source "./home/.config/nvim/init.lua"
+      }
+      ~/.vim/vimrc {
+        source "./shared/vimrc"
+      }
+    }
+  }
 }
 ```
 
@@ -208,18 +213,20 @@ nami home move --dry-run
 nami home move
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import zed-editor
 
   user ada {
-  	packages {
-- 		zed-editor {
-- 			~/.config/zed/settings.json {
-- 				source "./files/zed/settings.json"
-- 			}
-- 		}
-+ 		zed-editor
-  	}
+    packages {
+-     zed-editor {
+-       ~/.config/zed/settings.json {
+-         source "./files/zed/settings.json"
+-       }
+-     }
++     zed-editor
+    }
   }
 ```
 
@@ -229,28 +236,30 @@ nami 0.25 generated a program's file from a `settings` block under its package. 
 
 `settings-files` in a package file declares the files the program reads. nami uses it to associate a file with its program, adopt the file when the program writes it and link it while the program is installed.
 
-```nami file="packages/zed-editor/package.nami"
+`packages/zed-editor/package.nami`
+
+```hcl
 from nixpkgs import zed-editor
 
 package zed-editor {
-	extends zed-editor
-	settings-files {
-		settings {
-			path "~/.config/zed/settings.json"
-			format "json"
-		}
-	}
-	import {
-		home-manager "programs.zed-editor"
-		options {
-			userSettings "settings"
-			extensions {
-				to "settings"
-				at "auto_install_extensions"
-				each true
-			}
-		}
-	}
+  extends zed-editor
+  settings-files {
+    settings {
+      path "~/.config/zed/settings.json"
+      format "json"
+    }
+  }
+  import {
+    home-manager "programs.zed-editor"
+    options {
+      userSettings "settings"
+      extensions {
+        to "settings"
+        at "auto_install_extensions"
+        each true
+      }
+    }
+  }
 }
 ```
 

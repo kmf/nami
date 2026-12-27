@@ -1,7 +1,4 @@
----
-title: "Scripts and agents"
-description: "JSON output, plans, error codes, exit codes and non-interactive mode."
----
+# Scripts and agents
 
 ## JSON output
 

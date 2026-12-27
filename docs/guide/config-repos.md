@@ -1,7 +1,4 @@
----
-title: "Config repos and sets"
-description: "One git repository for the nami files of several computers, with shared sets, pinned remote sets and validation."
----
+# Config repos and sets
 
 A config repo is a git repository with the nami files of several computers: a folder per computer, a folder inside it per person, and `shared/` for common configuration.
 
@@ -46,30 +43,34 @@ Dotfiles go in `home/` next to `user.nami` (`$(hostname)/$USER/home`), or in `sh
 
 A file includes another by listing its path in `packages`. On a conflict, the including file wins:
 
-```nami file="laptop/system.nami"
+`laptop/system.nami`
+
+```hcl
 from aur import google-chrome
 
 system laptop {
-	packages {
-		../shared/system.nami  // what every computer has
-		google-chrome  // and this one's own
-	}
-	users {
-		ada {
-			admin true
-		}
-	}
+  packages {
+    ../shared/system.nami  // what every computer has
+    google-chrome  // and this one's own
+  }
+  users {
+    ada {
+      admin true
+    }
+  }
 }
 ```
 
-```nami file="laptop/ada/user.nami"
+`laptop/ada/user.nami`
+
+```hcl
 from nixpkgs import obs-studio
 
 user ada {
-	packages {
-		../../shared/user.nami
-		obs-studio
-	}
+  packages {
+    ../../shared/user.nami
+    obs-studio
+  }
 }
 ```
 
@@ -102,14 +103,16 @@ Lists are joined, and blocks are merged by key. A single value such as `timezone
 
 A set can be included from any git repository:
 
-```nami file="system.nami"
+`system.nami`
+
+```hcl
 from nixpkgs import htop
 
 system laptop {
-	packages {
-		github:alice/os/system.nami  // a layer, pinned to a commit
-		htop
-	}
+  packages {
+    github:alice/os/system.nami  // a layer, pinned to a commit
+    htop
+  }
 }
 ```
 
@@ -135,7 +138,9 @@ github:alice/os/system.nami  1a2b3c4d5e6f  https://github.com/alice/os.git
 nami layers --update
 ```
 
-```json file="laptop/nami.lock" diff
+`laptop/nami.lock`
+
+```diff
   "layers": {
     "github:alice/os": {
       "url": "https://github.com/alice/os.git",

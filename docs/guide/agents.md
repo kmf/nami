@@ -1,7 +1,4 @@
----
-title: "Agents"
-description: "The nami skill, agent identification, permissions, required tries and change requests for AI agents."
----
+# Agents
 
 An AI agent runs `nami` as your account. It can change your `user.nami`. A change to `/etc/nami/system.nami` requires an administrator's password, so the agent submits a proposal for an administrator to approve.
 
@@ -68,20 +65,22 @@ Without `NAMI_AGENT`, nami detects two agents by the variables their harnesses d
 
 `agents.nami` defines what an agent may do without a person. nami checks each change against it before making the change.
 
-```nami file="~/.config/nami/agents.nami"
+`~/.config/nami/agents.nami`
+
+```hcl
 agents {
-	allow {
-		install
-		remove
-		settings
-		files
-	}
-	sources {
-		nixpkgs
-		flathub
-	}
-	max-download "2 GB"
-	try-first true
+  allow {
+    install
+    remove
+    settings
+    files
+  }
+  sources {
+    nixpkgs
+    flathub
+  }
+  max-download "2 GB"
+  try-first true
 }
 ```
 
@@ -204,21 +203,23 @@ nami validates the proposal with the checks of `nami check`, and refuses one tha
 
 `nami proposals show 3f9c2a71` prints the reason, a description of the change and its diff:
 
-```nami file="/etc/nami/system.nami" diff
+`/etc/nami/system.nami`
+
+```diff
 - from nixpkgs import firefox
 + from nixpkgs import {
-+ 	firefox
-+ 	syncthing
++   firefox
++   syncthing
 + }
 
   system {
-  	packages {
-  		firefox
-+ 		syncthing
-+ 	}
-+ 	services {
-+ 		syncthing@ada
-  	}
+    packages {
+      firefox
++     syncthing
++   }
++   services {
++     syncthing@ada
+    }
   }
 ```
 

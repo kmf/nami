@@ -1,7 +1,4 @@
----
-title: "system.nami on your distribution"
-description: "Apps for all users, services and /etc files, defined in /etc/nami/system.nami."
----
+# system.nami on your distribution
 
 `/etc/nami/system.nami` defines the configuration of the computer for all users. On Ubuntu, Fedora and other distributions, it contains apps, services and `/etc` files, including those configured by the [packages it lists](packages.md#set-up-the-program-with-its-package). Users, the kernel and system settings remain under the distribution's control.
 
@@ -13,13 +10,15 @@ Members of the distribution's administrator group (`sudo`, `wheel` or `admin`) c
 nami install --system htop
 ```
 
-```nami file="/etc/nami/system.nami" diff
+`/etc/nami/system.nami`
+
+```diff
 + from nixpkgs import htop
 +
   system {
-+ 	packages {
-+ 		htop
-+ 	}
++   packages {
++     htop
++   }
   }
 ```
 
@@ -29,15 +28,17 @@ nami's daemon asks for your password and makes the change as root. `nami status`
 
 `nami install --system` edits the file and applies it. The file can also be edited directly:
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 from nixpkgs import htop
 from aur import google-chrome
 
 system {
-	packages {
-		htop
-		google-chrome  // from the AUR: nami builds it here
-	}
+  packages {
+    htop
+    google-chrome  // from the AUR: nami builds it here
+  }
 }
 ```
 
@@ -52,15 +53,17 @@ Keys that define a whole system, such as `users`, `timezone` and a name after `s
 
 `nami apply --system` enables and starts each service listed under `services`:
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 system {
-	services {
-		syncthing@ada  // the unit the package ships, for ada
-		tailscaled {
-			package "tailscale"  // the unit isn't named after its package
-		}
-		cups.socket  // a unit by its whole name
-	}
+  services {
+    syncthing@ada  // the unit the package ships, for ada
+    tailscaled {
+      package "tailscale"  // the unit isn't named after its package
+    }
+    cups.socket  // a unit by its whole name
+  }
 }
 ```
 
@@ -72,19 +75,21 @@ The same entries in `user.nami` run as [user services](user-nami.md#user-service
 
 Settings under an entry are written to a drop-in. The package's unit is not modified:
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 system {
-	services {
-		syncthing@ada {
-			environment {
-				STNORESTART "1"
-			}
-			after {
-				network-online.target
-			}
-			restart "always"
-		}
-	}
+  services {
+    syncthing@ada {
+      environment {
+        STNORESTART "1"
+      }
+      after {
+        network-online.target
+      }
+      restart "always"
+    }
+  }
 }
 ```
 
@@ -94,22 +99,24 @@ Other keys are `enable false`, `description`, `dir` and `user`. All keys are in 
 
 An entry with `run` generates a unit:
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 system {
-	services {
-		myapp {
-			run "myapp-server --port 8080"  // one command line
-			environment {
-				RUST_LOG "info"
-			}
-			after {
-				network-online.target
-			}
-			/etc/myapp/config.toml {  // its own file: it restarts when this changes
-				port 8080
-			}
-		}
-	}
+  services {
+    myapp {
+      run "myapp-server --port 8080"  // one command line
+      environment {
+        RUST_LOG "info"
+      }
+      after {
+        network-online.target
+      }
+      /etc/myapp/config.toml {  // its own file: it restarts when this changes
+        port 8080
+      }
+    }
+  }
 }
 ```
 
@@ -119,25 +126,27 @@ The service runs as a dynamically allocated user, stores its data in `/var/lib/m
 
 `script` runs several lines with `bash -e`. `at` starts the service on a schedule instead of at boot:
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 system {
-	services {
-		backup {
-			script `
-				cd /srv
-				tar czf /backup/srv.tgz .
-				`
-			at "daily"  // or "Mon..Fri 18:00", "*-*-* 04:00"
-			systemd {  // any other systemd setting, by section
-				Service {
-					Nice 10
-				}
-				Timer {
-					RandomizedDelaySec "15min"
-				}
-			}
-		}
-	}
+  services {
+    backup {
+      script `
+        cd /srv
+        tar czf /backup/srv.tgz .
+        `
+      at "daily"  // or "Mon..Fri 18:00", "*-*-* 04:00"
+      systemd {  // any other systemd setting, by section
+        Service {
+          Nice 10
+        }
+        Timer {
+          RandomizedDelaySec "15min"
+        }
+      }
+    }
+  }
 }
 ```
 
@@ -145,19 +154,21 @@ A run missed while the computer was off starts at the next boot. `systemd` can s
 
 A schedule relative to startup goes in the `Timer` section, without `at`:
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 system {
-	services {
-		refresh {
-			run "refresh-index"
-			systemd {
-				Timer {
-					OnBootSec "5min"
-					OnUnitActiveSec "1h"
-				}
-			}
-		}
-	}
+  services {
+    refresh {
+      run "refresh-index"
+      systemd {
+        Timer {
+          OnBootSec "5min"
+          OnUnitActiveSec "1h"
+        }
+      }
+    }
+  }
 }
 ```
 
@@ -165,18 +176,20 @@ system {
 
 A `Socket` section generates `<name>.socket`. The socket starts at boot, the service at the first connection:
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 system {
-	services {
-		myapp {
-			run "myapp-server"
-			systemd {
-				Socket {
-					ListenStream "8080"
-				}
-			}
-		}
-	}
+  services {
+    myapp {
+      run "myapp-server"
+      systemd {
+        Socket {
+          ListenStream "8080"
+        }
+      }
+    }
+  }
 }
 ```
 
@@ -186,18 +199,20 @@ With `WantedBy` in the `Install` section, the service also starts at boot. `Acce
 
 A service named with its unit type, `ssh.service`, changes a unit nami did not install. nami writes a drop-in, `/etc/systemd/system/ssh.service.d/50-nami.conf`:
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 system {
-	services {
-		ssh.service {
-			restart "always"
-			systemd {
-				Service {
-					MemoryMax "512M"
-				}
-			}
-		}
-	}
+  services {
+    ssh.service {
+      restart "always"
+      systemd {
+        Service {
+          MemoryMax "512M"
+        }
+      }
+    }
+  }
 }
 ```
 
@@ -250,15 +265,17 @@ Differences from Linux:
 
 A package's own unit runs if launchd supports it. `nami apply` skips a unit that is socket-activated, forks into the background or has its own stop command, and prints the reason. Most nixpkgs packages include units for Linux only. For those, set a command under `macos`:
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 user ada {
-	services {
-		syncthing.service {
-			macos {
-				run "syncthing serve --no-browser"
-			}
-		}
-	}
+  services {
+    syncthing.service {
+      macos {
+        run "syncthing serve --no-browser"
+      }
+    }
+  }
 }
 ```
 
@@ -268,27 +285,29 @@ user ada {
 
 `files` writes files in `/etc`:
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 system {
-	files {
-		/etc/ssh/sshd_config.d/10-nami.conf {
-			content `
-				PasswordAuthentication no
-				`
-			restarts {
-				"sshd.service"  // restarted when the file changes
-			}
-		}
-		/etc/docker/daemon.json {  // settings, written as JSON
-			log-driver "local"
-		}
-		/etc/sudoers.d/90-ops {
-			content `
-				%ops ALL=(ALL) ALL
-				`
-			mode "0440"
-		}
-	}
+  files {
+    /etc/ssh/sshd_config.d/10-nami.conf {
+      content `
+        PasswordAuthentication no
+        `
+      restarts {
+        "sshd.service"  // restarted when the file changes
+      }
+    }
+    /etc/docker/daemon.json {  // settings, written as JSON
+      log-driver "local"
+    }
+    /etc/sudoers.d/90-ops {
+      content `
+        %ops ALL=(ALL) ALL
+        `
+      mode "0440"
+    }
+  }
 }
 ```
 

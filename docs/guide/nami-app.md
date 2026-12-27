@@ -1,7 +1,4 @@
----
-title: "The nami app"
-description: "The graphical interface to nami: packages, settings files, projects, history and sync."
----
+# The nami app
 
 The nami app edits the same files as the `nami` command and preserves their comments. The app, the command line and an editor can be used interchangeably. Each section names the command the app runs.
 
@@ -38,13 +35,15 @@ An app's page has these controls:
 
 The package fields and the `nami install` command have copy buttons.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import gimp
 
 user ada {
-	packages {
-		gimp 2.10  // the same as nami install gimp@2.10
-	}
+  packages {
+    gimp 2.10  // the same as nami install gimp@2.10
+  }
 }
 ```
 

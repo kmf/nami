@@ -1,7 +1,4 @@
----
-title: "Sync"
-description: "Synchronize user.nami and dotfiles through a private git repository, and folders with Syncthing."
----
+# Sync
 
 ## Turn on sync
 
@@ -14,20 +11,22 @@ nami sync on github:ada/my-setup     # or a repository you choose
 
 Run it on each computer. The first sync on a second computer merges both setups and sends the result back:
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
 - from nixpkgs import htop
 + from nixpkgs import {
-+ 	htop
-+ 	firefox
-+ 	gimp
++   htop
++   firefox
++   gimp
 + }
 
   user ada {
-  	packages {
-  		htop
-+ 		firefox
-+ 		gimp
-  	}
+    packages {
+      htop
++     firefox
++     gimp
+    }
   }
 ```
 
@@ -83,24 +82,26 @@ After `nami sync off`, this computer keeps its apps and settings. The other comp
 
 The `sync` package uses Syncthing to transfer files directly between your computers, encrypted, without a cloud service or an account. It is included in nami, works on namiOS and any other distribution, and needs no administrator. In a [config repo](config-repos.md), a `packages/sync` folder takes precedence over nami's.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nami import sync
 
 user ada {
-	packages {
-		sync
-	}
-	files {
-		~/.config/nami-sync.conf {
-			folders {
-				Sync "~/Sync"  // the same name on each computer is the same folder
-				Photos "~/Pictures"
-			}
-			computers {  // your other computers, by Syncthing ID
-				desktop "MFZWI3D-BONSGYC-YLTMRWG-C43ENR5-QXGZDMM-FZWI3DP-BONSGYY-LTMRWAD"
-			}
-		}
-	}
+  packages {
+    sync
+  }
+  files {
+    ~/.config/nami-sync.conf {
+      folders {
+        Sync "~/Sync"  // the same name on each computer is the same folder
+        Photos "~/Pictures"
+      }
+      computers {  // your other computers, by Syncthing ID
+        desktop "MFZWI3D-BONSGYC-YLTMRWG-C43ENR5-QXGZDMM-FZWI3DP-BONSGYY-LTMRWAD"
+      }
+    }
+  }
 }
 ```
 

@@ -1,7 +1,4 @@
----
-title: "Install and update packages"
-description: "Search, install, remove, pin and upgrade packages from nixpkgs, Flathub and nami bundles."
----
+# Install and update packages
 
 ## Install a package
 
@@ -17,13 +14,15 @@ Downloaded 297 packages · 1.5 GB
   Undo with nami undo
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
 + from nixpkgs import firefox
 +
   user ada {
-+ 	packages {
-+ 		firefox
-+ 	}
++   packages {
++     firefox
++   }
   }
 ```
 
@@ -78,21 +77,23 @@ nami install vlc gimp ripgrep
 nami remove vlc
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import {
-  	firefox
-- 	vlc
-  	gimp
-  	ripgrep
+    firefox
+-   vlc
+    gimp
+    ripgrep
   }
 
   user ada {
-  	packages {
-  		firefox
-- 		vlc
-  		gimp
-  		ripgrep
-  	}
+    packages {
+      firefox
+-     vlc
+      gimp
+      ripgrep
+    }
   }
 ```
 
@@ -112,19 +113,21 @@ Packages that configure the computer, such as docker or tailscale, are always in
 
 A name without a version selects the newest version. A version after the name constrains it.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import {
-	ripgrep
-	firefox
-	python3
+  ripgrep
+  firefox
+  python3
 }
 
 user ada {
-	packages {
-		ripgrep  // the newest
-		firefox 150  // the newest 150.x
-		python3 3.12.4  // exactly this
-	}
+  packages {
+    ripgrep  // the newest
+    firefox 150  // the newest 150.x
+    python3 3.12.4  // exactly this
+  }
 }
 ```
 
@@ -151,20 +154,22 @@ Pick one: nami install firefox@159, or in a nami file: firefox 159
 
 `with` lists Python packages for the interpreter.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import python3
 
 user ada {
-	packages {
-		python3 {
-			version "3.13"  // optional: the newest 3.13
-			with {
-				numpy
-				requests
-				django
-			}
-		}
-	}
+  packages {
+    python3 {
+      version "3.13"  // optional: the newest 3.13
+      with {
+        numpy
+        requests
+        django
+      }
+    }
+  }
 }
 ```
 
@@ -213,16 +218,18 @@ nami install bundle:github:ada/myapp
 nami install ./myapp-x86_64
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import firefox
 
   user ada {
-  	packages {
-  		firefox
-+ 		bundle:github:ada/myapp {
-+ 			key "3F2A 9C01 5B7E 22D4 8A10 C3F9 0E6B 7D21"
-+ 		}
-  	}
+    packages {
+      firefox
++     bundle:github:ada/myapp {
++       key "3F2A 9C01 5B7E 22D4 8A10 C3F9 0E6B 7D21"
++     }
+    }
   }
 ```
 
@@ -232,9 +239,11 @@ nami install ./myapp-x86_64
 
 Unfree software, such as Steam, Spotify and VS Code, is allowed unless the file contains `unfree false`.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 user ada {
-	unfree false  // refuse apps that aren't free software
+  unfree false  // refuse apps that aren't free software
 }
 ```
 

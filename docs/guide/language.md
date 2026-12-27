@@ -1,34 +1,33 @@
----
-title: "The language"
-description: "Syntax, imports, versions, block kinds, keywords and grammar of the nami language."
----
+# The language
 
 The nami language is a declarative language for packages, systems and projects. Files end in `.nami`.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import {
-	firefox
-	nodejs
-	git
+  firefox
+  nodejs
+  git
 }
 from aur import spotify
 
 user ada {
-	packages {
-		firefox
-		nodejs 22
-		spotify
-		git {
-			~/.gitconfig {
-				user {
-					name "Ada Lovelace"
-				}
-			}
-		}
-	}
-	environment {
-		EDITOR "nvim"
-	}
+  packages {
+    firefox
+    nodejs 22
+    spotify
+    git {
+      ~/.gitconfig {
+        user {
+          name "Ada Lovelace"
+        }
+      }
+    }
+  }
+  environment {
+    EDITOR "nvim"
+  }
 }
 ```
 
@@ -56,19 +55,21 @@ The language has no variables, functions, conditions or loops, and no evaluation
 
 An import binds a package name to its source. An undefined name is an error. So is an unused import.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import ripgrep
 from aur import google-chrome
 from flathub import org.gimp.GIMP as gimp
 from npm import prettier
 
 user ada {
-	packages {
-		ripgrep
-		google-chrome
-		gimp
-		prettier 3
-	}
+  packages {
+    ripgrep
+    google-chrome
+    gimp
+    prettier 3
+  }
 }
 ```
 
@@ -92,18 +93,20 @@ A version constraint follows the package name: `nodejs 22`. It matches by compon
 
 Inside a block, use `version`:
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import python3
 
 user ada {
-	packages {
-		python3 {
-			version 3.12
-			with {
-				numpy
-			}
-		}
-	}
+  packages {
+    python3 {
+      version 3.12
+      with {
+        numpy
+      }
+    }
+  }
 }
 ```
 
@@ -225,11 +228,13 @@ The [options reference](https://namios.dev/docs/reference/options) and `nami opt
 
 A test is a command and a regular expression that its output must match:
 
-```nami file="package.nami"
+`package.nami`
+
+```hcl
 package greet {
-	version 1.0
-	source ./src
-	test `greet` "Hello"
+  version 1.0
+  source ./src
+  test `greet` "Hello"
 }
 ```
 

@@ -1,19 +1,18 @@
----
-title: "Custom packages"
-description: "Package files (package.nami): building, configuring, installing, forking and publishing packages."
----
+# Custom packages
 
 ## Build a program from source
 
 A package is a package file, `package.nami`, in a folder of its own. nami builds it with nixpkgs' standard build, in a sandbox.
 
-```nami file="packages/hello/package.nami"
+`packages/hello/package.nami`
+
+```hcl
 package hello {
-	version 2.12.1
-	source {
-		url "https://ftp.gnu.org/gnu/hello/hello-2.12.1.tar.gz"
-		sha256 "8d99142afd92576f30b0cd7cb42a8dc6809998bc5d607d88761f512e26c7db20"
-	}
+  version 2.12.1
+  source {
+    url "https://ftp.gnu.org/gnu/hello/hello-2.12.1.tar.gz"
+    sha256 "8d99142afd92576f30b0cd7cb42a8dc6809998bc5d607d88761f512e26c7db20"
+  }
 }
 ```
 
@@ -58,15 +57,17 @@ nami finds the project's libraries in the catalog and lists them in the package 
 nami install ./packages/hello
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import ripgrep
 + from ./packages import hello
 
   user ada {
-  	packages {
-  		ripgrep
-+ 		hello
-  	}
+    packages {
+      ripgrep
++     hello
+    }
   }
 ```
 
@@ -86,22 +87,24 @@ sha256sum hello-2.12.1.tar.gz     # or put in any 64 hex digits and copy the rea
 
 `requires` lists libraries and build tools. Listing `cmake` or `meson` selects that build system.
 
-```nami file="packages/zcat-lite/package.nami"
+`packages/zcat-lite/package.nami`
+
+```hcl
 from nixpkgs import {
-	cmake
-	zlib
+  cmake
+  zlib
 }
 
 package zcat-lite {
-	version 0.1.0
-	source ./src
-	requires {
-		cmake
-		zlib
-	}
-	cmake-flags [
-		"-DGREETING=nami"
-	]
+  version 0.1.0
+  source ./src
+  requires {
+    cmake
+    zlib
+  }
+  cmake-flags [
+    "-DGREETING=nami"
+  ]
 }
 ```
 
@@ -111,19 +114,21 @@ An entry is a catalog name, one output of a package (`libgcc.lib`; `nami info` l
 
 The standard build runs unpack, patch, configure, build, check, install and fixup. `unpack`, `configure`, `build`, `check` and `install` replace the step of that name.
 
-```nami file="packages/greet/package.nami"
+`packages/greet/package.nami`
+
+```hcl
 package greet {
-	version 1.0
-	source ./src
-	patches [
-		./fix-paths.patch  // applied with patch -p1
-	]
-	make-flags [
-		"CC=cc"
-	]
-	install `
-		install -Dm755 greet $out/bin/greet
-		`
+  version 1.0
+  source ./src
+  patches [
+    ./fix-paths.patch  // applied with patch -p1
+  ]
+  make-flags [
+    "CC=cc"
+  ]
+  install `
+    install -Dm755 greet $out/bin/greet
+    `
 }
 ```
 
@@ -133,25 +138,27 @@ package greet {
 
 Prebuilt programs usually look for their libraries in `/usr/lib`. `autoPatchelfHook` points them at the libraries in `requires` instead.
 
-```nami file="packages/bat-bin/package.nami"
+`packages/bat-bin/package.nami`
+
+```hcl
 from nixpkgs import {
-	autoPatchelfHook
-	libgcc.lib
+  autoPatchelfHook
+  libgcc.lib
 }
 
 package bat-bin {
-	version 0.27.0
-	source {
-		url "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz"
-		sha256 "0ac86f417ef02d5dc07ac641c84ee979d3781a6482656fa957b3803737955223"
-	}
-	requires {
-		autoPatchelfHook
-		libgcc.lib  // for libgcc_s.so.1
-	}
-	install `
-		install -Dm755 bat $out/bin/bat
-		`
+  version 0.27.0
+  source {
+    url "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz"
+    sha256 "0ac86f417ef02d5dc07ac641c84ee979d3781a6482656fa957b3803737955223"
+  }
+  requires {
+    autoPatchelfHook
+    libgcc.lib  // for libgcc_s.so.1
+  }
+  install `
+    install -Dm755 bat $out/bin/bat
+    `
 }
 ```
 
@@ -159,19 +166,19 @@ If a library is missing, the build names it (`could not satisfy dependency libfo
 
 A prebuilt program supports one processor type. For both x86_64 and ARM, list a download for each under `source`. Each computer builds from its own; on an unlisted one, the build prints an error.
 
-```nami
+```hcl
 package bat-bin {
-	version 0.27.0
-	source {
-		x86_64-linux {
-			url "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz"
-			sha256 "0ac86f417ef02d5dc07ac641c84ee979d3781a6482656fa957b3803737955223"
-		}
-		aarch64-linux {
-			url "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-aarch64-unknown-linux-gnu.tar.gz"
-			sha256 "…"
-		}
-	}
+  version 0.27.0
+  source {
+    x86_64-linux {
+      url "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "0ac86f417ef02d5dc07ac641c84ee979d3781a6482656fa957b3803737955223"
+    }
+    aarch64-linux {
+      url "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "…"
+    }
+  }
 }
 ```
 
@@ -179,25 +186,27 @@ package bat-bin {
 
 `version latest` follows a program's GitHub releases, without a version or hash in the file. It works on Linux only: a Mac does not build packages from source. `source` names the repo and the file of each release to use. `*` matches any text, such as the version in the file name.
 
-```nami file="packages/bat-bin/package.nami"
+`packages/bat-bin/package.nami`
+
+```hcl
 from nixpkgs import {
-	autoPatchelfHook
-	libgcc.lib
+  autoPatchelfHook
+  libgcc.lib
 }
 
 package bat-bin {
-	version latest
-	source {
-		github "sharkdp/bat"
-		asset "bat-*-x86_64-unknown-linux-gnu.tar.gz"
-	}
-	requires {
-		autoPatchelfHook
-		libgcc.lib
-	}
-	install `
-		install -Dm755 bat $out/bin/bat
-		`
+  version latest
+  source {
+    github "sharkdp/bat"
+    asset "bat-*-x86_64-unknown-linux-gnu.tar.gz"
+  }
+  requires {
+    autoPatchelfHook
+    libgcc.lib
+  }
+  install `
+    install -Dm755 bat $out/bin/bat
+    `
 }
 ```
 
@@ -227,16 +236,18 @@ nami package from-deb dctrl-tools                 # Ubuntu's package, by name
 nami package from-deb ./vendor-app_2.1_amd64.deb  # a file you have
 ```
 
-```nami file="dctrl-tools/package.nami"
+`dctrl-tools/package.nami`
+
+```hcl
 // dctrl-tools: Command-line tools to process Debian package information (https://github.com/ajkaijanaho/dctrl-tools)
 // Ubuntu resolute's package, by `nami package from-deb dctrl-tools`.
 // Check it, then: nami build ./dctrl-tools
 package dctrl-tools {
-	version 2.24-3build4
-	source {
-		url "https://archive.ubuntu.com/ubuntu/pool/main/d/dctrl-tools/dctrl-tools_2.24-3build4_amd64.deb"
-		sha256 "f5e68c1d5ba11d2f5dea703b6830bfc85c3ae5fbcf61fcce0bae4c7d5d91bac8"
-	}
+  version 2.24-3build4
+  source {
+    url "https://archive.ubuntu.com/ubuntu/pool/main/d/dctrl-tools/dctrl-tools_2.24-3build4_amd64.deb"
+    sha256 "f5e68c1d5ba11d2f5dea703b6830bfc85c3ae5fbcf61fcce0bae4c7d5d91bac8"
+  }
 }
 // Programs: grep-aptavail, grep-available, grep-dctrl, grep-debtags, grep-status, join-dctrl, sort-dctrl, sync-available, tbl-dctrl
 ```
@@ -247,14 +258,16 @@ Each library the app links becomes a package in `requires`. Libraries it may ope
 
 `extends` rebuilds a nixpkgs package with modifications. Its dependencies are still downloaded ready-built.
 
-```nami file="packages/jq-patched/package.nami"
+`packages/jq-patched/package.nami`
+
+```hcl
 from nixpkgs import jq
 
 package jq-patched {
-	extends jq
-	patches [
-		./nami-help.patch  // added to nixpkgs' own patches
-	]
+  extends jq
+  patches [
+    ./nami-help.patch  // added to nixpkgs' own patches
+  ]
 }
 ```
 
@@ -264,16 +277,18 @@ Lists such as `patches` and `requires` are added to nixpkgs' own. `source` and t
 
 `replace` substitutes your build of a library in every package that uses it, for example for a security fix the catalog does not have yet. Only the library is built.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import gimp
 
 user ada {
-	replace {
-		libpng "./packages/libpng-fix"  // a package that extends libpng, with the patch
-	}
-	packages {
-		gimp
-	}
+  replace {
+    libpng "./packages/libpng-fix"  // a package that extends libpng, with the patch
+  }
+  packages {
+    gimp
+  }
 }
 ```
 
@@ -287,14 +302,14 @@ The two versions must have the same length (`1.6.43` to `1.6.44`, not `1.6.9` to
 
 A `package.nami` can also configure its program, with the keys other nami files have, such as `services` and `files`.
 
-```nami
+```hcl
 // packages/htop/package.nami: the catalog's htop, set up your way
 package htop {
-	files {
-		/etc/htoprc `
-			hide_threads=1
-			`
-	}
+  files {
+    /etc/htoprc `
+      hide_threads=1
+      `
+  }
 }
 ```
 
@@ -302,14 +317,16 @@ A package file with nothing to build is the catalog's program of the folder's na
 
 A package can also be a group. With `packages`, no `extends` and nothing to build, a folder user.nami lists installs only what it lists, so `./dev/db` never installs the catalog's `db`. To configure a program and add others, name the program with `extends` or list it too.
 
-```nami file="packages/syncthing/package.nami"
+`packages/syncthing/package.nami`
+
+```hcl
 from nixpkgs import syncthing
 
 package syncthing {
-	extends syncthing 2.1
-	services {
-		syncthing.service
-	}
+  extends syncthing 2.1
+  services {
+    syncthing.service
+  }
 }
 ```
 
@@ -328,19 +345,21 @@ What nami applies of a package's setup depends on the system:
 
 `packages` in a package lists further packages. Each is installed with all of its setup, including the packages it lists. Each package applies once. Circular lists are an error. Each name needs an import, as in any nami file ([user.nami](user-nami.md#package-sources)).
 
-```nami file="packages/stack/package.nami"
+`packages/stack/package.nami`
+
+```hcl
 from .. import {
-	web
-	api
+  web
+  api
 }
 from nixpkgs import git
 
 package stack {
-	packages {
-		web  // the package in the folder web, beside this one
-		api
-		git  // the catalog's git
-	}
+  packages {
+    web  // the package in the folder web, beside this one
+    api
+    git  // the catalog's git
+  }
 }
 ```
 
@@ -401,15 +420,17 @@ Goes into system.nami, for everyone on this computer
 Install syncthing from ada/nami-packages? [y/N]
 ```
 
-```nami file="/etc/nami/system.nami" diff
+`/etc/nami/system.nami`
+
+```diff
   from nixpkgs import firefox
 + from github.com/ada/nami-packages import syncthing
 
   system {
-  	packages {
-  		firefox
-+ 		syncthing
-  	}
+    packages {
+      firefox
++     syncthing
+    }
   }
 ```
 
@@ -441,13 +462,15 @@ A fork is your own copy of a package, to change. There are three ways to make on
 nami package fork github:ada/nami-packages/packages/syncthing
 ```
 
-```nami file="~/.config/nami/packages/syncthing/package.nami"
+`~/.config/nami/packages/syncthing/package.nami`
+
+```hcl
 // Syncthing, run for you: your folders kept in sync between your computers.
 from nixpkgs import syncthing
 
 package syncthing {
-	forked-from github:ada/nami-packages/packages/syncthing@1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d
-	extends syncthing 2.1
+  forked-from github:ada/nami-packages/packages/syncthing@1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d
+  extends syncthing 2.1
 }
 ```
 
@@ -461,14 +484,16 @@ nami package fork --github github:ada/nami-packages/packages/syncthing
 
 It requires GitHub's `gh` command, logged in. Otherwise nami prints the commands to run (`nami try gh`, then `gh auth login`) and changes nothing. The copy goes into `<you>/nami-packages`; if that repo does not exist, nami creates it, public with a short README. `--github=<repo>` selects another repo. nami commits `packages/syncthing/`, with its checks.nami and the `forked-from` line, under your git name and pushes it. Your file then lists the copy, pinned to that commit in nami.lock:
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
 - from github.com/ada/nami-packages import syncthing
 + from github.com/<you>/nami-packages import syncthing
 
   user ada {
-  	packages {
-  		syncthing
-  	}
+    packages {
+      syncthing
+    }
   }
 ```
 
@@ -492,9 +517,9 @@ If both changed the same lines, nami writes both versions between markers and st
 
 ```text
 <<<<<<< your copy
-	extends syncthing 2.1
+  extends syncthing 2.1
 =======
-	extends syncthing 2.2
+  extends syncthing 2.2
 >>>>>>> github:ada/nami-packages/packages/syncthing@4f1c2a9b8d7e
 ```
 

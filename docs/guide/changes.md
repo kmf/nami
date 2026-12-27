@@ -1,7 +1,4 @@
----
-title: "Generations and rollback"
-description: "Atomic applies, history, rollback, garbage collection, lock files, upgrades and drift detection."
----
+# Generations and rollback
 
 ## Apply
 
@@ -98,14 +95,16 @@ When no prompt is possible (a script, `--json`, the daily update, an agent), nam
 
 Old generations keep their packages in the store, so `nami undo` needs no download. A generation is deleted when it is 30 days old, with the packages no other generation uses. The current generation and the 3 newest are always kept. `cleanup` configures this:
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 user ada {
-	cleanup 7d  // after a week
-	// cleanup off  // never by themselves
-	// cleanup {  // both: older than 90 days, and 5 kept
-	// 	older-than 90d
-	// 	keep 5
-	// }
+  cleanup 7d  // after a week
+  // cleanup off  // never by themselves
+  // cleanup {  // both: older than 90 days, and 5 kept
+  // 	older-than 90d
+  // 	keep 5
+  // }
 }
 ```
 
@@ -156,7 +155,9 @@ nami upgrade --dry-run    # see what would move
 nami upgrade              # move, and rewrite the lock
 ```
 
-```json file="~/.config/nami/nami.lock" diff
+`~/.config/nami/nami.lock`
+
+```diff
   "catalog": {
     "channel": "nixos-unstable",
 -   "release": "55bfb4d7437b",

@@ -1,7 +1,4 @@
----
-title: "Apps from other distributions"
-description: "AppImages in the app menu, and conversion of a .deb to a package on any distribution."
----
+# Apps from other distributions
 
 
 ## Put an AppImage in the launcher
@@ -13,7 +10,9 @@ An AppImage runs without changes.
 nami add-to-launcher ~/Downloads/Obsidian-1.7.7.AppImage
 ```
 
-```ini file="~/.local/share/applications/nami-obsidian.desktop"
+`~/.local/share/applications/nami-obsidian.desktop`
+
+```ini
 [Desktop Entry]
 Type=Application
 Name=Obsidian
@@ -36,15 +35,17 @@ nami build ./dctrl-tools
 nami install ./dctrl-tools
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import firefox
 + from . import dctrl-tools
 
   user ada {
-  	packages {
-  		firefox
-+ 		dctrl-tools
-  	}
+    packages {
+      firefox
++     dctrl-tools
+    }
   }
 ```
 

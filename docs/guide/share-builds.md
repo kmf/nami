@@ -1,7 +1,4 @@
----
-title: "Share builds"
-description: "Signing keys, binary caches and catalogs: build a package once and download it on other computers."
----
+# Share builds
 
 ## Make a signing key
 
@@ -48,23 +45,25 @@ Before serving an unfree app from a public host, check its licence. Many allow o
 
 An admin lists the cache in system.nami, with the public key `nami keygen` printed.
 
-```nami file="/etc/nami/system.nami"
+`/etc/nami/system.nami`
+
+```hcl
 from ./packages import mytool
 
 system {
-	caches [
-		{
-			url "https://cache.example.org"
-			key "ada-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
-		}
-		{
-			url "/mnt/team-cache"  // a folder works too
-			key "team-1:Lk8xbQ0n3S7m2y5WvR1cHk9pZt4uJdF6gA8sE0oN2Yc="
-		}
-	]
-	packages {
-		mytool  // downloaded, not built
-	}
+  caches [
+    {
+      url "https://cache.example.org"
+      key "ada-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
+    }
+    {
+      url "/mnt/team-cache"  // a folder works too
+      key "team-1:Lk8xbQ0n3S7m2y5WvR1cHk9pZt4uJdF6gA8sE0oN2Yc="
+    }
+  ]
+  packages {
+    mytool  // downloaded, not built
+  }
 }
 ```
 

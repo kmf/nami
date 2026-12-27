@@ -1,7 +1,4 @@
----
-title: "Reproducible setups"
-description: "Pinned versions in nami.lock, and local copies of downloads from outside nixpkgs, to install the same versions again after their sources are gone."
----
+# Reproducible setups
 
 nami.lock records the exact version of everything your file installs. Packages from nixpkgs remain available: cache.nixos.org keeps their builds, and their sources are fetched by hash. Everything else depends on a host still serving a file: a Flathub app at one commit, a GitHub release's file, a cask's download. `keep` stores a copy of each in a folder you choose.
 
@@ -34,14 +31,16 @@ Installed .deb, .rpm and AppImage files are recorded only in nami.lock, by sha25
 
 ## Set the keep folder
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from flathub import org.gnome.Calculator as calculator
 
 user ada {
-	keep /mnt/backup/nami
-	packages {
-		calculator
-	}
+  keep /mnt/backup/nami
+  packages {
+    calculator
+  }
 }
 ```
 
@@ -96,9 +95,11 @@ A Flathub app restored from the keep remains a Flathub app: `nami upgrade` updat
 
 The folder is plain files, so any web host can serve it. With an address, nami reads from it:
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 user ada {
-	keep https://files.example.org/nami
+  keep https://files.example.org/nami
 }
 ```
 

@@ -1,7 +1,4 @@
----
-title: "Tools from PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage and LuaRocks"
-description: "Command-line tools from language registries: sources, build process, sandboxing and pinning in nami.lock."
----
+# Tools from PyPI, npm, crates.io, Go, RubyGems, NuGet, Hackage and LuaRocks
 
 ## Install a tool
 
@@ -29,19 +26,21 @@ nami install luarocks:luacheck
 
 `@<version>` selects a version: `pypi:ruff@0.8.4`, `npm:@angular/cli@19.0.0`, `go:golang.org/x/tools/cmd/stringer@v0.28.0`, `hackage:ShellCheck@0.11.0`. A LuaRocks version ends in its rockspec's revision: `luarocks:luacheck@1.2.0-1`. In a nami file, the version follows the name in `packages`: `ruff 0.8.4`. Without a version, nami installs the newest.
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import ripgrep
 + from pypi import ruff
 + from npm import prettier
 + from dotnet import csharpier
 
   user ada {
-  	packages {
-  		ripgrep
-+ 		ruff
-+ 		prettier
-+ 		csharpier 1.4.2
-  	}
+    packages {
+      ripgrep
++     ruff
++     prettier
++     csharpier 1.4.2
+    }
   }
 ```
 

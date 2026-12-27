@@ -1,7 +1,4 @@
----
-title: "Projects"
-description: "Tools, tasks and services of a directory, defined in project.nami."
----
+# Projects
 
 ## Create a project
 
@@ -11,18 +8,20 @@ description: "Tools, tasks and services of a directory, defined in project.nami.
 nami new shop --from node     # also: c, go, python, rust, empty
 ```
 
-```nami file="shop/project.nami"
+`shop/project.nami`
+
+```hcl
 // JavaScript and TypeScript with Node.js. The tools this project needs; `nami shell` to use them.
 from nixpkgs import nodejs
 
 project shop {
-	packages {
-		nodejs
-	}
-	tasks {
-		dev "npm run dev"
-		test "npm test"
-	}
+  packages {
+    nodejs
+  }
+  tasks {
+    dev "npm run dev"
+    test "npm test"
+  }
 }
 ```
 
@@ -36,49 +35,55 @@ It also writes an `AGENTS.md` with instructions for coding agents. Without `--fr
 
 `packages` lists the project's tools. They are available only inside the project. Names under `environment` consist of letters, digits and `_`. They do not start with a digit.
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 from nixpkgs import {
-	nodejs
-	ripgrep
+  nodejs
+  ripgrep
 }
 
 project shop {
-	packages {
-		nodejs 22  // a version
-		ripgrep
-	}
-	environment {
-		NODE_ENV "development"
-	}
+  packages {
+    nodejs 22  // a version
+    ripgrep
+  }
+  environment {
+    NODE_ENV "development"
+  }
 }
 ```
 
 `$NAME` and `${NAME}` in a value are replaced with that variable. `$NAMI_PROJECT` is the project's folder. A variable that is not set stays as written.
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 project shop {
-	environment {
-		DATA_DIR "$NAMI_PROJECT/data"
-		PATH "$NAMI_PROJECT/scripts:$PATH"
-	}
+  environment {
+    DATA_DIR "$NAMI_PROJECT/data"
+    PATH "$NAMI_PROJECT/scripts:$PATH"
+  }
 }
 ```
 
 A Python interpreter and its packages are one entry, with the packages under `with` ([more](first-apps.md#python-packages)):
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 from nixpkgs import python3
 
 project shop {
-	packages {
-		python3 {
-			version "3.13"
-			with {
-				numpy
-				requests
-			}
-		}
-	}
+  packages {
+    python3 {
+      version "3.13"
+      with {
+        numpy
+        requests
+      }
+    }
+  }
 }
 ```
 
@@ -121,33 +126,35 @@ Read the `project.nami`, then run `nami allow` in its folder. The permission cov
 
 A task is a named command. The block form adds a description and dependencies.
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 from nixpkgs import {
-	cargo
-	rustc
-	clippy
+  cargo
+  rustc
+  clippy
 }
 
 project shop {
-	packages {
-		cargo
-		rustc
-		clippy
-	}
-	tasks {
-		build "cargo build"
-		lint {
-			run "cargo clippy"
-			description "Checks the code for common mistakes"
-		}
-		test {
-			run "cargo test"
-			depends {  // these run first, once each
-				build
-				lint
-			}
-		}
-	}
+  packages {
+    cargo
+    rustc
+    clippy
+  }
+  tasks {
+    build "cargo build"
+    lint {
+      run "cargo clippy"
+      description "Checks the code for common mistakes"
+    }
+    test {
+      run "cargo test"
+      depends {  // these run first, once each
+        build
+        lint
+      }
+    }
+  }
 }
 ```
 
@@ -163,21 +170,23 @@ If a task fails, the tasks after it do not run, and `nami run` exits with its ex
 
 If a project lists a compiler, a build tool or a library such as `openssl`, nami configures headers, libraries and `pkg-config` for building.
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 from nixpkgs import {
-	gcc
-	pkg-config
-	openssl
-	zlib
+  gcc
+  pkg-config
+  openssl
+  zlib
 }
 
 project shop {
-	packages {
-		gcc
-		pkg-config
-		openssl
-		zlib
-	}
+  packages {
+    gcc
+    pkg-config
+    openssl
+    zlib
+  }
 }
 ```
 
@@ -204,35 +213,39 @@ A project's services are processes it needs during development, such as a databa
 nami new . --from postgres
 ```
 
-```nami file="project.nami" diff
+`project.nami`
+
+```diff
 + from ./services import postgres
 +
   project shop {
-  	tasks {
-  		dev "npm run dev"
-  		test "npm test"
-  	}
-+ 	services {
-+ 		postgres
-+ 	}
+    tasks {
+      dev "npm run dev"
+      test "npm test"
+    }
++   services {
++     postgres
++   }
   }
 ```
 
 This copies the service file into `services/` and lists it. A service can also be defined inline:
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 from ./services import postgres
 
 project shop {
-	services {
-		postgres
-		worker {
-			run "npm run worker"
-			environment {
-				QUEUE "default"
-			}
-		}
-	}
+  services {
+    postgres
+    worker {
+      run "npm run worker"
+      environment {
+        QUEUE "default"
+      }
+    }
+  }
 }
 ```
 
@@ -254,20 +267,22 @@ Services start in the listed order, each after the previous one is ready. A serv
 
 nami includes four service files: `postgres`, `mysql`, `redis` and `mailpit`. `from nami import postgres` uses one without copying it. A custom service file requires `run`, a command that stays in the foreground.
 
-```nami file="services/redis.nami"
+`services/redis.nami`
+
+```hcl
 from nixpkgs import redis
 
 service redis {
-	about "Redis, the in-memory store"
-	packages {
-		redis
-	}
-	port 6379  // nami waits for it to answer
-	run "redis-server --port {port} --bind 127.0.0.1 --dir {state} --daemonize no"
-	ready "redis-cli -p {port} ping"
-	exports {
-		REDIS_URL "redis://localhost:{port}"  // for the whole project
-	}
+  about "Redis, the in-memory store"
+  packages {
+    redis
+  }
+  port 6379  // nami waits for it to answer
+  run "redis-server --port {port} --bind 127.0.0.1 --dir {state} --daemonize no"
+  ready "redis-cli -p {port} ping"
+  exports {
+    REDIS_URL "redis://localhost:{port}"  // for the whole project
+  }
 }
 ```
 
@@ -285,12 +300,12 @@ To override a setting for one project, add a block to the entry, such as `port 6
 
 `provides` in a public repository's `project.nami` lists packages that others can install.
 
-```nami
+```hcl
 // project.nami in github.com/acme/tools
 project tools {
-	provides {
-		greet "./tools/greet"  // a package file in the repo
-	}
+  provides {
+    greet "./tools/greet"  // a package file in the repo
+  }
 }
 ```
 
@@ -298,14 +313,16 @@ project tools {
 nami install github:acme/tools#greet
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import firefox
 
   user ada {
-  	packages {
-  		firefox
-+ 		github:acme/tools#greet
-  	}
+    packages {
+      firefox
++     github:acme/tools#greet
+    }
   }
 ```
 
@@ -315,14 +332,16 @@ Any nami file can list the package in this form. A repository with a `flake.nix`
 
 A set is a `.nami` file with tools, tasks and services shared by several projects. It starts with `setup node-service {`. Each project lists it.
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 from nixpkgs import nodejs
 
 project shop {
-	packages {
-		github:acme/dev/node-service.nami  // the team's set
-		nodejs 22
-	}
+  packages {
+    github:acme/dev/node-service.nami  // the team's set
+    nodejs 22
+  }
 }
 ```
 

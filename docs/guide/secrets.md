@@ -1,17 +1,16 @@
----
-title: "Secrets"
-description: "Encrypted passwords and tokens in nami files: sealing, keys, recipients and commit checks."
----
+# Secrets
 
 ## Add a secret
 
 `secret` before a value marks it as a secret.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 user ada {
-	environment {
-		GITHUB_TOKEN secret "ghp_abc123"
-	}
+  environment {
+    GITHUB_TOKEN secret "ghp_abc123"
+  }
 }
 ```
 
@@ -19,12 +18,14 @@ user ada {
 nami secret seal
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   user ada {
-  	environment {
-- 		GITHUB_TOKEN secret "ghp_abc123"
-+ 		GITHUB_TOKEN secret "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBrUnZ1T2pMcXNh…"
-  	}
+    environment {
+-     GITHUB_TOKEN secret "ghp_abc123"
++     GITHUB_TOKEN secret "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBrUnZ1T2pMcXNh…"
+    }
   }
 ```
 
@@ -36,23 +37,25 @@ Secrets are encrypted with [age](https://age-encryption.org) for every recipient
 
 A secret is one value: text or a number. In a settings file, seal only the secret setting.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 user ada {
-	environment {
-		API_KEY secret "sk_live_123"
-	}
-	files {
-		~/.config/rclone/rclone.conf {
-			s3 {
-				type "s3"
-				secret_access_key secret "has # and: in it"
-			}
-		}
-		~/.netrc {
-			content secret "machine example.org login ada password hunter2"
-			mode "0400"
-		}
-	}
+  environment {
+    API_KEY secret "sk_live_123"
+  }
+  files {
+    ~/.config/rclone/rclone.conf {
+      s3 {
+        type "s3"
+        secret_access_key secret "has # and: in it"
+      }
+    }
+    ~/.netrc {
+      content secret "machine example.org login ada password hunter2"
+      mode "0400"
+    }
+  }
 }
 ```
 
@@ -88,7 +91,9 @@ nami secret allow sam ~/sam.pub              # or their SSH public key
 git commit -am "sam can open the secrets" && git push
 ```
 
-```txt file=".nami-recipients" diff
+`.nami-recipients`
+
+```diff
   ada age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
 + sam age1u8fhn2k5t2f6...
 ```

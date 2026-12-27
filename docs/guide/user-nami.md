@@ -1,38 +1,37 @@
----
-title: "user.nami"
-description: "Packages, dotfiles, environment, shell, desktop settings and services of one account."
----
+# user.nami
 
 ## File location and format
 
 `~/.config/nami/user.nami` defines one account's packages, program settings and shell. The format is the same on every distribution and on namiOS.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import {
-	ripgrep
-	git
+  ripgrep
+  git
 }
 from aur import google-chrome
 
 user ada {
-	packages {
-		google-chrome
-		ripgrep
-		git {
-			~/.gitconfig {  // git's settings, under git
-				user {
-					name "Ada"
-					email "ada@example.org"
-				}
-			}
-		}
-	}
-	environment {
-		EDITOR "nvim"
-	}
-	aliases {
-		ll "ls -la"
-	}
+  packages {
+    google-chrome
+    ripgrep
+    git {
+      ~/.gitconfig {  // git's settings, under git
+        user {
+          name "Ada"
+          email "ada@example.org"
+        }
+      }
+    }
+  }
+  environment {
+    EDITOR "nvim"
+  }
+  aliases {
+    ll "ls -la"
+  }
 }
 ```
 
@@ -50,29 +49,31 @@ If `XDG_CONFIG_HOME` is set, the path is `$XDG_CONFIG_HOME/nami/user.nami`. An e
 
 An import names a package's source and its name there. `{ }` groups several names, and `as` renames a package within the file:
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from cask import {
-	visual-studio-code
-	ghostty
+  visual-studio-code
+  ghostty
 }
 from nixpkgs import {
-	ripgrep
-	nodejs
-	fish
+  ripgrep
+  nodejs
+  fish
 }
 from flathub import org.gimp.GIMP as gimp
 
 user ada {
-	packages {
-		visual-studio-code
-		ghostty
-		ripgrep
-		nodejs 22  // a version
-		fish {
-			login-shell true  // its setup
-		}
-		gimp
-	}
+  packages {
+    visual-studio-code
+    ghostty
+    ripgrep
+    nodejs 22  // a version
+    fish {
+      login-shell true  // its setup
+    }
+    gimp
+  }
 }
 ```
 
@@ -116,32 +117,34 @@ When a program known to nami writes its settings file, nami moves the file into 
 
 A file can be written inline. A file under a package is removed with the package. Nested settings are serialized to the file's format.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import {
-	vim
-	alacritty
+  vim
+  alacritty
 }
 
 user ada {
-	packages {
-		vim {
-			~/.vimrc `
-				set number
-				`
-		}
-		alacritty {
-			~/.config/alacritty/alacritty.toml {  // settings, written as TOML
-				font {
-					size 12
-				}
-			}
-		}
-	}
-	files {
-		~/notes/todo.md `
-			- water the plants
-			`
-	}
+  packages {
+    vim {
+      ~/.vimrc `
+        set number
+        `
+    }
+    alacritty {
+      ~/.config/alacritty/alacritty.toml {  // settings, written as TOML
+        font {
+          size 12
+        }
+      }
+    }
+  }
+  files {
+    ~/notes/todo.md `
+      - water the plants
+      `
+  }
 }
 ```
 
@@ -151,24 +154,26 @@ nami serializes settings to JSON, TOML, YAML, INI, gitconfig and `.env`. Any oth
 
 `{program.<command>}` expands to the command's path in your profile, `~/.local/state/nami/profile/bin/<command>`. The path is the same in every generation.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import gopls
 
 user ada {
-	packages {
-		gopls
-	}
-	files {
-		~/.config/zed/settings.json {
-			lsp {
-				gopls {
-					binary {
-						path "{program.gopls}"
-					}
-				}
-			}
-		}
-	}
+  packages {
+    gopls
+  }
+  files {
+    ~/.config/zed/settings.json {
+      lsp {
+        gopls {
+          binary {
+            path "{program.gopls}"
+          }
+        }
+      }
+    }
+  }
 }
 ```
 
@@ -178,20 +183,22 @@ It expands in text and settings that nami writes. In `system.nami`, it expands t
 
 An inline file is a read-only link. `mutable true` makes it writable, for a program that saves to its own settings file, such as VS Code.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import vscode
 
 user ada {
-	packages {
-		vscode {
-			~/.config/Code/User/settings.json {
-				mutable true
-				content {
-					editor.fontSize 14
-				}
-			}
-		}
-	}
+  packages {
+    vscode {
+      ~/.config/Code/User/settings.json {
+        mutable true
+        content {
+          editor.fontSize 14
+        }
+      }
+    }
+  }
 }
 ```
 
@@ -201,22 +208,24 @@ Edits from the file and the program are merged by setting. On a conflict, your f
 nami home keep
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import vscode
 
   user ada {
-  	packages {
-  		vscode {
-  			~/.config/Code/User/settings.json {
-  				mutable true
-  				content {
-- 					editor.fontSize 14
-+ 					editor.fontSize 16
-+ 					workbench.colorTheme "Solarized Light"
-  				}
-  			}
-  		}
-  	}
+    packages {
+      vscode {
+        ~/.config/Code/User/settings.json {
+          mutable true
+          content {
+-           editor.fontSize 14
++           editor.fontSize 16
++           workbench.colorTheme "Solarized Light"
+          }
+        }
+      }
+    }
   }
 ```
 
@@ -226,16 +235,18 @@ nami home keep
 
 `environment` applies to bash, zsh, fish and the desktop session. `aliases` applies to the three shells.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 user ada {
-	environment {
-		EDITOR "nvim"
-		PATH "$HOME/.local/bin:$PATH"  // refers to the variable before
-	}
-	aliases {
-		ll "ls -la"
-		gs "git status"
-	}
+  environment {
+    EDITOR "nvim"
+    PATH "$HOME/.local/bin:$PATH"  // refers to the variable before
+  }
+  aliases {
+    ll "ls -la"
+    gs "git status"
+  }
 }
 ```
 
@@ -245,47 +256,53 @@ New terminals read them immediately. Apps started from the menu read them after 
 
 `shell` contains lines that run at the end of each interactive shell's start-up, such as prompts and plugins.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import {
-	starship
-	zsh-autosuggestions
+  starship
+  zsh-autosuggestions
 }
 
 user ada {
-	packages {
-		starship
-		zsh-autosuggestions
-	}
-	shell {
-		zsh `
-			source "$(nami_share zsh-autosuggestions/zsh-autosuggestions.zsh)"
-			eval "$(starship init zsh)"
-			`
-		bash `
-			eval "$(starship init bash)"
-			`
-	}
+  packages {
+    starship
+    zsh-autosuggestions
+  }
+  shell {
+    zsh `
+      source "$(nami_share zsh-autosuggestions/zsh-autosuggestions.zsh)"
+      eval "$(starship init zsh)"
+      `
+    bash `
+      eval "$(starship init bash)"
+      `
+  }
 }
 ```
 
 `nami_share` resolves a path in a package's `share/`, independent of the package's version. Shell lines from listed package folders run before those in your file. `nami apply` appends one marked line to `~/.bashrc` and `~/.zshrc` and changes nothing else in them:
 
-```sh file="~/.zshrc" diff
+`~/.zshrc`
+
+```diff
   …
 + [ -r "$HOME/.config/nami/shell.zsh" ] && . "$HOME/.config/nami/shell.zsh"  # added by nami (home.shell)
 ```
 
 ## Login shell
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import zsh
 
 user ada {
-	packages {
-		zsh {  // or fish
-			login-shell true
-		}
-	}
+  packages {
+    zsh {  // or fish
+      login-shell true
+    }
+  }
 }
 ```
 
@@ -295,23 +312,25 @@ Terminals open zsh. `chsh` and root are not needed. The account's login shell re
 
 `settings` contains GSettings values, by schema. GNOME and GTK apps store their settings there.
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import gnome-text-editor
 
 user ada {
-	settings {
-		org.gnome.desktop.interface {
-			color-scheme "prefer-dark"
-			clock-format "24h"
-		}
-	}
-	packages {
-		gnome-text-editor {
-			org.gnome.TextEditor {  // an app's settings, under the app
-				show-line-numbers true
-			}
-		}
-	}
+  settings {
+    org.gnome.desktop.interface {
+      color-scheme "prefer-dark"
+      clock-format "24h"
+    }
+  }
+  packages {
+    gnome-text-editor {
+      org.gnome.TextEditor {  // an app's settings, under the app
+        show-line-numbers true
+      }
+    }
+  }
 }
 ```
 
@@ -323,16 +342,18 @@ KDE, niri and sway store settings in files: use [home/](program-settings.md).
 
 A service in `user.nami` runs as your account, in your session (`systemctl --user`).
 
-```nami file="~/.config/nami/user.nami"
+`~/.config/nami/user.nami`
+
+```hcl
 from nixpkgs import syncthing
 
 user ada {
-	packages {
-		syncthing
-	}
-	services {
-		syncthing.service  // the package's own unit
-	}
+  packages {
+    syncthing
+  }
+  services {
+    syncthing.service  // the package's own unit
+  }
 }
 ```
 
@@ -382,12 +403,12 @@ A file can list other files, called sets. `nami show --flat` prints the merged f
 nami show --flat ~/.config/nami/user.nami
 ```
 
-```nami
+```hcl
 user ada {
-	packages {
-		htop  // work.nami
-		ripgrep  // user.nami
-	}
+  packages {
+    htop  // work.nami
+    ripgrep  // user.nami
+  }
 }
 ```
 

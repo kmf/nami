@@ -1,7 +1,4 @@
----
-title: "Editor support"
-description: "Edit nami files in any text editor and validate them with nami check."
----
+# Editor support
 
 A nami file is plain text, indented with tabs. Settings on namiOS has the only editor with support for the nami language.
 

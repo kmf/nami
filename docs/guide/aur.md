@@ -1,7 +1,4 @@
----
-title: "Packages from the AUR"
-description: "Packages from the Arch User Repository: sandboxed PKGBUILD builds with nixpkgs' or Arch's libraries, pinned to a commit."
----
+# Packages from the AUR
 
 > Of the 275 most used AUR packages nami tested on 2026-12-13, 218 build with nixpkgs' libraries and 19 more on Arch Linux with Arch's. 38 do not build: [test results](#test-results).
 
@@ -35,15 +32,17 @@ The question also lists each AUR dependency and each git source, with their comm
 
 `nami info` shows the same without the question. In the nami app, Install shows the same and installs the commits it showed. `nami search <word> --source aur` finds packages.
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import ripgrep
 + from aur import tmatrix
 
   user ada {
-  	packages {
-  		ripgrep
-+ 		tmatrix
-  	}
+    packages {
+      ripgrep
++     tmatrix
+    }
   }
 ```
 

@@ -1,7 +1,4 @@
----
-title: "Ship your app"
-description: "Bundles: a program and its dependencies in one file for Ubuntu, Fedora, Debian, Arch, openSUSE and other distributions."
----
+# Ship your app
 
 [nami bundle](https://namios.dev/bundle) has a summary of bundles.
 
@@ -62,7 +59,9 @@ The bundle contains the interpreter or runtime and the app's dependencies from P
 
 If the project's files have no place for an icon, set it in `[tool.nami]` in `pyproject.toml`, or in `"nami"` in `package.json`. An electron-builder icon is used too.
 
-```toml file="pyproject.toml"
+`pyproject.toml`
+
+```toml
 [tool.nami]
 icon = "assets/myapp.svg"
 ```
@@ -134,15 +133,17 @@ nami bundle myapp-1.0-linux-x86_64.tar.gz   # a release tarball
 
 nami takes the name and version from the project's files or the newest git tag, and the icon and app menu entry from the build or a `.desktop` file in the repo. `project.nami` sets what nami cannot detect.
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 project myapp {
-	bundle {
-		name "myapp"
-		version "1.2.0"
-		program "myapp"
-		icon "assets/myapp.svg"
-		desktop "assets/myapp.desktop"
-	}
+  bundle {
+    name "myapp"
+    version "1.2.0"
+    program "myapp"
+    icon "assets/myapp.svg"
+    desktop "assets/myapp.desktop"
+  }
 }
 ```
 
@@ -152,16 +153,18 @@ project myapp {
 
 For a Makefile, autotools or a script, `build` sets the build command. It must install into `$DESTDIR$PREFIX`, or `output` must name the program.
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 from nixpkgs import gnumake
 
 project myapp {
-	packages {
-		gnumake
-	}
-	bundle {
-		build "make install PREFIX=$PREFIX DESTDIR=$DESTDIR"
-	}
+  packages {
+    gnumake
+  }
+  bundle {
+    build "make install PREFIX=$PREFIX DESTDIR=$DESTDIR"
+  }
 }
 ```
 
@@ -171,7 +174,9 @@ With a script, use `build "./build.sh --release"` and `output "dist/myapp"`.
 
 `nami-bundle-action` bundles the project in a release workflow and uploads the file to the release.
 
-```yaml file=".github/workflows/release.yml"
+`.github/workflows/release.yml`
+
+```yaml
 name: Release
 on:
   push:
@@ -286,11 +291,13 @@ The script downloads the bundle over HTTPS, checks it against the SHA-256 of tha
 
 `developer` adds your name to the bundle beside your key. It appears on the first start, in `--nami-bundle-info`, and on namiOS's install page.
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 project myapp {
-	bundle {
-		developer "Ada Lovelace"
-	}
+  bundle {
+    developer "Ada Lovelace"
+  }
 }
 ```
 
@@ -318,21 +325,23 @@ A new key therefore cannot take over installed copies without a [key rotation](#
 
 `sandbox` lists what the app may use. The app then runs inside bubblewrap, on computers that have it, with access to nothing else of the person's.
 
-```nami file="project.nami"
+`project.nami`
+
+```hcl
 project myapp {
-	bundle {
-		sandbox {
-			network true
-			files {
-				documents
-				downloads
-			}
-			devices {
-				gpu
-				audio
-			}
-		}
-	}
+  bundle {
+    sandbox {
+      network true
+      files {
+        documents
+        downloads
+      }
+      devices {
+        gpu
+        audio
+      }
+    }
+  }
 }
 ```
 
@@ -392,16 +401,18 @@ A bundle's own options start with `--nami-bundle-`, to avoid conflicts with the 
 
 With nami on the computer, an installed bundle is added to the person's `user.nami`:
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
   from nixpkgs import firefox
 
   user ada {
-  	packages {
-  		firefox
-+ 		bundle:github:ada/myapp {
-+ 			key "3F2A 9C01 5B7E 22D4 8A10 C3F9 0E6B 7D21"
-+ 		}
-  	}
+    packages {
+      firefox
++     bundle:github:ada/myapp {
++       key "3F2A 9C01 5B7E 22D4 8A10 C3F9 0E6B 7D21"
++     }
+    }
   }
 ```
 

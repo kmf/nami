@@ -1,7 +1,4 @@
----
-title: "Install nami"
-description: "Installation, updates and removal of nami on Linux, macOS and Windows (WSL 2)."
----
+# Install nami
 
 ## Install nami
 
@@ -227,13 +224,13 @@ nami install appstore:final-cut-pro
 
 nami resolves the name with Apple's search in your Mac's App Store. A name must match an app's whole App Store name, or the part before its tagline: `appstore:pages` is "Pages: Create Documents". If two apps match, nami installs neither and lists each with its id and seller. Import the app by its id, with a name after `as`:
 
-```nami
+```hcl
 from appstore import 595191960 as copyclip
 
 user ada {
-	packages {
-		copyclip
-	}
+  packages {
+    copyclip
+  }
 }
 ```
 
@@ -467,14 +464,16 @@ nami self-update --check    # only say whether there's a newer version
 
 `updates manual` in system.nami turns off the daily update. Run `nami apply --system` after adding it:
 
-```nami file="/etc/nami/system.nami" diff
+`/etc/nami/system.nami`
+
+```diff
   from nixpkgs import vlc
 
   system {
-  	packages {
-  		vlc
-  	}
-+ 	updates manual
+    packages {
+      vlc
+    }
++   updates manual
   }
 ```
 
@@ -498,21 +497,23 @@ See [Bring in programs installed outside nami](changes.md#adopt-programs-install
 nami import ~/.config/home-manager/home.nix
 ```
 
-```nami file="~/.config/nami/user.nami" diff
+`~/.config/nami/user.nami`
+
+```diff
 - from nixpkgs import firefox
 + from nixpkgs import {
-+ 	firefox
-+ 	ripgrep
++   firefox
++   ripgrep
 + }
 
   user ada {
-  	packages {
-  		firefox
-+ 		ripgrep
-+ 	}
-+ 	environment {
-+ 		EDITOR "nvim"
-  	}
+    packages {
+      firefox
++     ripgrep
++   }
++   environment {
++     EDITOR "nvim"
+    }
   }
 +
 + // Not converted from home.nix (nami import):
