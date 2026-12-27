@@ -16,6 +16,8 @@
   </array>
   <key>EnvironmentVariables</key>
   <dict>
+    <key>NIX_SSL_CERT_FILE</key>
+    <string>/etc/ssl/cert.pem</string>
     <key>PATH</key>
     <string>/Users/ada/.local/state/nami/profile/bin:/nix/var/nami/profiles/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/current-system/sw/bin</string>
   </dict>

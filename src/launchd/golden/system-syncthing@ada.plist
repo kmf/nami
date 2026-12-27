@@ -23,6 +23,8 @@
     <string>/Users/ada</string>
     <key>LOGNAME</key>
     <string>ada</string>
+    <key>NIX_SSL_CERT_FILE</key>
+    <string>/etc/ssl/cert.pem</string>
     <key>STLOGFORMATLEVELSTRING</key>
     <string>false</string>
     <key>STLOGFORMATLEVELSYSLOG</key>

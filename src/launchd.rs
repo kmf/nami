@@ -520,7 +520,9 @@ pub fn translate(unit_name: &str, service: &str, texts: &[&str], timer: Option<&
         }
     }
     let mut dirs = Vec::new();
-    if let Some(certs) = crate::runtime::mac_certs() {
+    // (The tests' jobs are the same on Linux.)
+    let certs = if cfg!(test) { Some("/etc/ssl/cert.pem") } else { crate::runtime::mac_certs() };
+    if let Some(certs) = certs {
         env.entry("NIX_SSL_CERT_FILE".into()).or_insert_with(|| certs.into());
     }
     for (key, var, root) in [("StateDirectory", "STATE_DIRECTORY", &state), ("CacheDirectory", "CACHE_DIRECTORY", &cache), ("LogsDirectory", "LOGS_DIRECTORY", &logs), ("RuntimeDirectory", "RUNTIME_DIRECTORY", &runtime), ("ConfigurationDirectory", "CONFIGURATION_DIRECTORY", &config)] {

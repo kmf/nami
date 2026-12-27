@@ -677,11 +677,10 @@ fn packages_no_cache_has() {
     let index = crate::index::Index::load(&store).unwrap();
     let said = check("packages: [htop, steam, steam-run, lutris]\n", SYSTEM_FILE, &tmp, Some(&index));
     let said: Vec<String> = said.iter().map(|d| format!("{:?} {}", d.severity, d.message)).collect();
-    // A Mac builds nothing: what isn't in the cache is left out.
+    // A Mac builds what its catalog has build definitions for; the rest isn't installed.
     if crate::index::MAC {
-        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].starts_with("Warning steam-run: it'll be left out: it isn't ready-built for Mac"), "{said:?}");
-        assert!(said[1].starts_with("Warning lutris: it'll be left out"), "{said:?}");
         std::fs::remove_dir_all(&tmp).unwrap();
         return;
     }

@@ -24,6 +24,8 @@
     <string>/var/caddy</string>
     <key>LOGNAME</key>
     <string>caddy</string>
+    <key>NIX_SSL_CERT_FILE</key>
+    <string>/etc/ssl/cert.pem</string>
     <key>USER</key>
     <string>caddy</string>
   </dict>

@@ -20,6 +20,8 @@
     <string>/var/myapp</string>
     <key>LOGNAME</key>
     <string>myapp</string>
+    <key>NIX_SSL_CERT_FILE</key>
+    <string>/etc/ssl/cert.pem</string>
     <key>PATH</key>
     <string>/nix/var/nami/profiles/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/current-system/sw/bin</string>
     <key>RUNTIME_DIRECTORY</key>

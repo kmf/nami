@@ -228,7 +228,7 @@ fn what_a_mac_cant_run_is_said() {
     assert_eq!(job.args[2], "/bin/wait4path /nix/store && /bin/chown ada /srv && /usr/sbin/chroot -u ada -g staff / /bin/true && exec /usr/sbin/chroot -u ada -g staff / \"$@\"");
     // A drop-in clears and replaces, as systemd's do.
     let job = translate("x.service", "x", &[&unit("ExecStart=/bin/x\nEnvironment=A=1\nRestart=always"), "[Service]\nEnvironment=\nEnvironment=B=2\nRestart=no\n"], None, &ctx(false)).unwrap();
-    assert_eq!((job.env.len(), job.keep_alive.clone()), (1, KeepAlive::No));
+    assert_eq!((job.env.get("A"), job.env["B"].as_str(), job.keep_alive.clone()), (None, "2", KeepAlive::No));
     // A package's companions.
     let found = |n: &str| vec![("x.service".to_string(), "x.service".to_string(), unit("ExecStart=/bin/x")), (n.to_string(), n.to_string(), "[Socket]\nListenStream=1\n".to_string())];
     assert!(package_job(&found("x.socket"), &mac("x", "true"), "f", &ctx(false)).unwrap_err().contains("its socket (x.socket) starts it"));

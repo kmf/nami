@@ -3,6 +3,10 @@
 What's new in each release of nami, newest first. Each version links to its
 full notes, the ones the nami app shows in Updates.
 
+## [0.43.1](docs/releases/0.43.1.md) · 2026-12-27
+
+Fixes for macOS: services, certificates, fonts and casks. Variables work in a project's environment.
+
 ## [0.43.0](docs/releases/0.43.0.md) · 2026-12-27
 
 Windows support in WSL 2, and Nix configurations imported whole.

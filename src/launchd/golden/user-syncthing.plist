@@ -19,6 +19,8 @@
   </array>
   <key>EnvironmentVariables</key>
   <dict>
+    <key>NIX_SSL_CERT_FILE</key>
+    <string>/etc/ssl/cert.pem</string>
     <key>STLOGFORMATLEVELSTRING</key>
     <string>false</string>
     <key>STLOGFORMATLEVELSYSLOG</key>

@@ -23,6 +23,8 @@ tar czf /backup/srv.tgz .
   </array>
   <key>EnvironmentVariables</key>
   <dict>
+    <key>NIX_SSL_CERT_FILE</key>
+    <string>/etc/ssl/cert.pem</string>
     <key>PATH</key>
     <string>/nix/var/nami/profiles/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/current-system/sw/bin</string>
     <key>STATE_DIRECTORY</key>
