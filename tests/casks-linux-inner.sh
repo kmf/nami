@@ -49,7 +49,7 @@ check "the same lock gets the same fonts" "asbob 'nami apply --locked' > /tmp/i 
 asbob 'nami undo' >/dev/null 2>&1
 python3 /src/tests/git-fonts-lock.py $LOCK $B/nami.lock other; chown -R bob: /home/bob/.config
 check "and refuses another file at that address" "asbob 'nami apply --locked' > /tmp/i 2>&1; cat /tmp/i; grep -q \"isn't what nami.lock says\" /tmp/i"
-check "the file lists them" "grep -q 'cask:claude-code' $FILE && as 'nami check'"
+check "the file lists them" "grep -q '^from cask import' $FILE && grep -q 'claude-code' $FILE && as 'nami check'"
 check "nami list has them" "as 'nami list' | grep -qi 'claude'"
 
 echo "== a tap's"

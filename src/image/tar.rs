@@ -169,12 +169,15 @@ mod tests {
         assert_eq!(data, make());
         assert_eq!(data.len() % BLOCK, 0);
         std::fs::write(dir.join("t.tar"), &data).unwrap();
-        let out = std::process::Command::new("tar").args(["--numeric-owner", "--utc", "-tvf"]).arg(dir.join("t.tar")).output().unwrap();
+        let out = std::process::Command::new("tar").env("TZ", "UTC0").env("LC_ALL", "C").args(["--numeric-owner", "-tvf"]).arg(dir.join("t.tar")).output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         for (mode, owner, name) in [("drwxr-xr-x", "0/0", "etc/"), ("-rw-r--r--", "0/0", "etc/passwd"), ("drwxr-xr-x", "65532/65532", "home/app/"), ("drwxrwxrwt", "0/0", "tmp/"), ("dr-xr-xr-x", "0/0", "nix/store/00000000000000000000000000000000-x-1/bin/"), ("-r--r--r--", "0/0", "nix/store/00000000000000000000000000000000-x-1/bin/x")] {
-            assert!(text.lines().any(|l| l.starts_with(mode) && l.contains(owner) && l.ends_with(name) && l.contains("1970-01-01 00:00")), "{mode} {owner} {name} in\n{text}");
+            // (A Mac's tar: `drwxr-xr-x  0 65532  65532  0 Jan  1  1970 home/app/`.)
+            let ids: Vec<&str> = owner.split('/').collect();
+            let said = |l: &str| if cfg!(target_os = "macos") { l.split_whitespace().skip(2).take(2).eq(ids.iter().copied()) && l.contains(" 1970 ") } else { l.contains(owner) && l.contains("1970-01-01 00:00") };
+            assert!(text.lines().any(|l| l.starts_with(mode) && l.ends_with(name) && said(l)), "{mode} {owner} {name} in\n{text}");
         }
         assert!(text.contains(&"b".repeat(150)) && text.contains(&format!("app/{}/x", "a".repeat(120))));
         assert_eq!(text.matches(" nix/store/\n").count(), 1);

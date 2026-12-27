@@ -54,7 +54,8 @@ done
 
 echo "== running them: a read-only root, no capabilities, unprivileged"
 # (A tag of the test's own, taken away at the end.)
-answers() { for _ in $(seq 60); do curl -fsS "http://127.0.0.1:$port${1:-/}" && return 0; sleep 0.25; done; docker logs "$id-run"; return 1; }
+# (Up to a minute: the first start reads a new image from a busy disk.)
+answers() { for _ in $(seq 240); do curl -fsS "http://127.0.0.1:$port${1:-/}" && return 0; sleep 0.25; done; docker logs "$id-run"; return 1; }
 start() { docker rm -f "$id-run" >/dev/null 2>&1 || true; docker run -d --name "$id-run" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges -p "127.0.0.1:$port:8080" "$@"; }
 # (Its own exit, 0: one that doesn't get the signal is killed after 20 seconds, with 137. How long
 # `docker stop` takes says more of the computer it's on.)
