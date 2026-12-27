@@ -29,6 +29,18 @@ pub struct Check {
 }
 
 pub const NOTES: Option<&str> = include!(concat!(env!("OUT_DIR"), "/notes.rs"));
+const ALL_NOTES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/all_notes.rs"));
+
+/// The notes of each release after `since`, up to this version: the newest first.
+pub fn notes_since(since: &str) -> Vec<(&'static str, &'static str)> {
+    notes_between(ALL_NOTES, since, CURRENT)
+}
+
+fn notes_between<'a>(all: &[(&'a str, &'a str)], since: &str, to: &str) -> Vec<(&'a str, &'a str)> {
+    let mut found: Vec<_> = all.iter().copied().filter(|(v, n)| newer(v, since) && !newer(v, to) && !n.trim().is_empty()).collect();
+    found.sort_by(|a, b| if newer(a.0, b.0) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
+    found
+}
 
 pub const NOTES_FILE: &str = "notes.md";
 
@@ -180,7 +192,7 @@ fn install(store: &Store, tmp: &Path, file: &str, tarball: &[u8], c: &Check) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{checked_notes, newer, NOTES_FILE};
+    use super::{checked_notes, newer, notes_between, NOTES_FILE};
 
     // A release was unpacked and run as root in /tmp/nami-self-update-<pid>,
     // where anyone could put a link to a folder of theirs in its place first.
@@ -226,6 +238,16 @@ mod tests {
         assert_eq!(checked_notes(&sums, b"- Something else.\n"), None);
         assert_eq!(checked_notes(&format!("{}  nami-0.18.6-x86_64-linux.tar.gz\n", "0".repeat(64)), notes), None);
         assert_eq!(checked_notes(&format!("{}  {NOTES_FILE}\n", crate::catalog::sha256_hex(b"")), b""), None);
+    }
+
+    #[test]
+    fn notes_of_the_releases_skipped() {
+        let all = [("0.10.0", "ten"), ("0.8.0", "eight"), ("0.9.0", "nine"), ("0.9.1", " \n"), ("0.11.0", "eleven")];
+        let between = |since, to| notes_between(&all, since, to).into_iter().map(|(v, _)| v).collect::<Vec<_>>();
+        assert_eq!(between("0.8.0", "0.10.0"), ["0.10.0", "0.9.0"], "newest first, by number; not the one before, a later one, or one without notes");
+        assert_eq!(between("0.9.0", "0.10.0"), ["0.10.0"]);
+        assert!(between("0.10.0", "0.10.0").is_empty());
+        assert!(super::notes_since("0.40.0").iter().any(|(v, _)| *v == "0.46.0"));
     }
 
     #[test]

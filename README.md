@@ -93,6 +93,8 @@ Tools it replaces:
 | Secrets | sops, agenix | `secret` |
 | Computer setup | Setup scripts | `nami apply` |
 | Distribution | AppImage, Snap, a package per distribution | `nami bundle` |
+| Container images | Dockerfile, docker build | `nami image` |
+| Several servers | Ansible | `nami deploy` (experimental) |
 
 ## Declarative configuration
 

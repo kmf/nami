@@ -77,7 +77,7 @@ Undo does not change files in `home/` or files linked with `source`. Keep those 
 
 ### Automatic rollback
 
-After an apply, nami monitors the services it started or restarted for a few seconds. If one fails or keeps restarting, nami offers a rollback:
+After an apply, nami monitors the services it started or restarted for a few seconds, including those that `restarts` names for a changed file. If one fails or keeps restarting, nami offers a rollback:
 
 ```text
 ✗ web.service failed after change 13 · its log: journalctl -u web.service

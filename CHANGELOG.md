@@ -5,7 +5,7 @@ full notes, the ones the nami app shows in Updates.
 
 ## [0.47.0](docs/releases/0.47.0.md) · 2026-12-28
 
-Container images from a project file, without a Dockerfile or a container runtime.
+Container images from a project file, and a config repository applied to several servers over SSH.
 
 ## [0.46.0](docs/releases/0.46.0.md) · 2026-12-27
 

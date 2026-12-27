@@ -51,6 +51,7 @@ if [ -e /etc/NIXOS ]; then
   U='$HOME/.local/state/nami/profile' P=$V/profiles/default
   block="# >>> nami
 export PATH=\"$U/bin:$P/bin:$V/bin:\$PATH\"
+case \":\$PATH:\" in *\":\$HOME/.local/bin:\"*) ;; *) PATH=\"\$PATH:\$HOME/.local/bin\" ;; esac
 export XDG_DATA_DIRS=\"$U/share:$P/share:\${XDG_DATA_DIRS:-/run/current-system/sw/share}\"
 export XCURSOR_PATH=\"\$HOME/.icons:$U/share/icons:$P/share/icons:\${XCURSOR_PATH:-/run/current-system/sw/share/icons}\"
 if [ -r \"\$HOME/.config/nami/env.sh\" ]; then . \"\$HOME/.config/nami/env.sh\"; fi
@@ -61,7 +62,7 @@ if [ -r \"\$HOME/.config/nami/env.sh\" ]; then . \"\$HOME/.config/nami/env.sh\";
   done
   mkdir -p /etc/environment.d
   cat > /etc/environment.d/60-nami.conf <<CONF
-PATH=\${HOME}/.local/state/nami/profile/bin:$P/bin:$V/bin:\${PATH}
+PATH=\${HOME}/.local/state/nami/profile/bin:$P/bin:$V/bin:\${PATH}:\${HOME}/.local/bin
 XDG_DATA_DIRS=\${HOME}/.local/state/nami/profile/share:$P/share:\${XDG_DATA_DIRS:-/run/current-system/sw/share}
 XCURSOR_PATH=\${HOME}/.icons:\${HOME}/.local/state/nami/profile/share/icons:$P/share/icons:\${XCURSOR_PATH:-/run/current-system/sw/share/icons}
 CONF

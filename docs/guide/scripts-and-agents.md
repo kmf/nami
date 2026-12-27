@@ -365,6 +365,13 @@ Reasons are stable across versions:
 | `invalid_file` | `invalid_file` | A nami file has problems. | The first problem's fix. |
 | `invalid_value` | `invalid_file` | A wrong value, a value of the wrong kind, or a file that doesn't read. | None. `hint` says what's expected. |
 | `went_back` | `failed` | The change was made, then a service it started failed or the network went, so nami went back to the change before. `failed` names the services, `went_back_to` the change. The file is unchanged. | None. Read the service's log, fix the file, apply again. |
+| `secret_closed` | `denied` | The computer's key can't open a secret in its system.nami. `files` names the files. | None. `hint` has the `nami secret allow` to run in the config repo. |
+| `uncommitted` | `conflict` | [`nami deploy`](deploy.md) deploys a commit, and the config repo has changes that aren't in one. `files` names them. | None. Commit them. |
+| `lock_written` | `conflict` | A nami.lock in the config repo lacked something. `nami deploy` wrote it and deployed nothing. | The commit of the lock files. Read the changes first. |
+| `server_not_ready` | `failed` | A server can't be deployed to: `servers` has the `error` of each. Nothing was changed. | None. Each `error` has its hint. |
+| `contact_lost` | `failed` | A server made its change and wasn't reached over a new connection in time, so it went back. | None. Fix the change to its network, firewall or sshd. |
+| `go_back_failed` | `failed` | A server's change failed, and it couldn't go back all the way. | None. Look at the server. |
+| `deploy_stopped` | `failed` | A deploy failed on a server. `servers` has the `result` of each. | None. Fix what failed, then deploy again. |
 
 The exit code corresponds to the error code, with or without `--json`:
 

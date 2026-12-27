@@ -36,6 +36,7 @@ nami skill show                              # prints it
 | Edit your setup, apply it, roll back | `nami config --user`, `nami apply --user`, `nami undo --user` |
 | Plan a change, try it, apply that plan | `nami apply --plan`, `nami apply --try`, `nami apply --plan-hash` |
 | Add tools to a project | `nami config --file project.nami`, `nami run` |
+| Plan a deployment to servers, read their state | `nami deploy --plan`, `nami deploy status` |
 | Propose a change to `system.nami`, then read the decision | `nami propose`, `nami proposals show` |
 
 The skill has the agent set `NAMI_NONINTERACTIVE=1`, which disables prompts and password dialogs, and `NAMI_AGENT` and `NAMI_AGENT_SESSION`, which record the author of each change. The agent reads nami's `--json` output and its [error codes](scripts-and-agents.md#handle-errors).
@@ -119,6 +120,7 @@ nami compares the whole setup with the one last applied. The rules therefore als
 - [`on` blocks](language.md#conditions) for other computers
 - the files of a package folder that is built (`install` from the source `folder`), and files copied with `source` (`files`)
 - commands that write `system.nami` or its packages without applying them, such as `nami config --system`
+- commands that upgrade the computer's packages, such as `nami upgrade --system` and `nami os-update` (`system`); `--dry-run` and `--plan` are permitted, and the daily update is not affected
 
 If a change made by nami 0.46 or older is in use and one of these files was edited since, everything in the setup counts as changed for the next apply by an agent. An apply by a person resolves this.
 

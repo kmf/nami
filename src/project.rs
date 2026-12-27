@@ -617,9 +617,10 @@ fn prepare_for(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
     if let Some(r) = reason.as_ref().filter(|_| project.develop.is_none()) {
         eprintln!("build environment on ({r}); `develop false` in {file_name} turns it off");
     }
+    let npm = crate::npm_global::for_project(store, &dir, &paths).filter(|_| !only_packages);
     let rc = if reason.is_some() {
         let index = index.as_ref().ok_or_else(|| anyhow!("no package catalog here yet; run `sudo nami update --from ...`"))?;
-        Some(develop_rc(store, index, &dir, &project, &env, &entries, &mut paths)?)
+        Some(develop_rc(store, index, &dir, &project, npm.as_deref(), &env, &entries, &mut paths)?)
     } else {
         None
     };
@@ -655,14 +656,15 @@ fn prepare_for(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
 
     let secrets: Vec<(String, String)> = secret_env.clone().into_iter().collect();
     env.extend(secret_env);
-    let vars = env_vars(&dir, &paths, &env);
+    let vars = env_vars(&dir, &paths, npm.as_deref(), &env);
     let own = env.into_iter().collect();
     Ok(Env { dir, entries, vars, own, rc, services, secrets })
 }
 
 /// The stdenv setup nixpkgs builds run, with the project's packages as inputs.
 /// Returns the path of a bash script to source.
-fn develop_rc(store: &Store, index: &Index, dir: &Path, project: &Project, env: &BTreeMap<String, String>, entries: &[Entry], roots: &mut Vec<String>) -> Result<PathBuf> {
+#[allow(clippy::too_many_arguments)]
+fn develop_rc(store: &Store, index: &Index, dir: &Path, project: &Project, npm: Option<&Path>, env: &BTreeMap<String, String>, entries: &[Entry], roots: &mut Vec<String>) -> Result<PathBuf> {
     let out = |attr: &str, o: &str| index.get(attr).ok().and_then(|p| p.outputs.get(o).cloned().flatten());
     let stdenv = out("stdenv", "out").ok_or_else(|| anyhow!("the catalog has no stdenv"))?;
     let mut build_inputs = Vec::new();
@@ -712,6 +714,9 @@ fn develop_rc(store: &Store, index: &Index, dir: &Path, project: &Project, env: 
     // Back to an interactive shell: strict mode and exit trap off, your own
     // programs after the project's.
     rc += "set +eu; set +o pipefail; trap - EXIT; export PATH=\"$PATH:$_nami_path\"; unset _nami_path\n";
+    if let Some(n) = npm {
+        rc += &format!("export PATH={}:\"$PATH\"\n", quote(&n.display().to_string()));
+    }
     // The project is outside the store: the compiler mustn't skip its paths (-I ~/code/x).
     rc += "export NIX_ENFORCE_PURITY=0\n";
     for (k, v) in env {
@@ -813,7 +818,7 @@ pub fn develop_vars(rc: &Path) -> Result<Vec<(String, String)>> {
         .collect())
 }
 
-fn env_vars(dir: &Path, paths: &[String], env: &BTreeMap<String, String>) -> Vec<(String, String)> {
+fn env_vars(dir: &Path, paths: &[String], npm: Option<&Path>, env: &BTreeMap<String, String>) -> Vec<(String, String)> {
     let join = |sub: &str, existing: &str, fallback: &str| -> String {
         let mut parts: Vec<String> = paths.iter().map(|p| format!("{p}/{sub}")).filter(|p| Path::new(p).exists()).collect();
         let rest = std::env::var(existing).unwrap_or_else(|_| fallback.to_string());
@@ -823,7 +828,7 @@ fn env_vars(dir: &Path, paths: &[String], env: &BTreeMap<String, String>) -> Vec
         parts.join(":")
     };
     let mut vars = vec![
-        ("PATH".to_string(), join("bin", "PATH", "/usr/bin:/bin")),
+        ("PATH".to_string(), format!("{}{}", npm.map(|n| format!("{}:", n.display())).unwrap_or_default(), join("bin", "PATH", "/usr/bin:/bin"))),
         ("XDG_DATA_DIRS".to_string(), join("share", "XDG_DATA_DIRS", "/usr/local/share:/usr/share")),
         ("MANPATH".to_string(), join("share/man", "MANPATH", "")),
         ("NAMI_PROJECT".to_string(), dir.display().to_string()),
@@ -1391,7 +1396,7 @@ mod tests {
         ] {
             assert_eq!(super::expand(text, of), want, "{text}");
         }
-        let vars = super::env_vars(Path::new("/src/shop"), &[], &BTreeMap::from([("PATH".to_string(), "/mine:$PATH".to_string()), ("X".to_string(), "$PATH".to_string())]));
+        let vars = super::env_vars(Path::new("/src/shop"), &[], None, &BTreeMap::from([("PATH".to_string(), "/mine:$PATH".to_string()), ("X".to_string(), "$PATH".to_string())]));
         let last = |k: &str| vars.iter().rfind(|(n, _)| n == k).unwrap().1.clone();
         assert!(last("PATH").starts_with("/mine:/") && !last("PATH").contains('$'), "{}", last("PATH"));
         assert_eq!(last("X"), "$PATH", "a list is only its own");

@@ -1111,6 +1111,11 @@ impl<'a> Activation<'a> {
         &self.target
     }
 
+    /// Whether nami installs this unit now, and didn't have it before.
+    pub fn is_new(&self, unit: &str) -> bool {
+        !self.old.units.contains_key(unit)
+    }
+
     /// Warnings for units nami installs for the first time that are already there: a distro's
     /// copy, which ours overrides, or a file in our directory that isn't nami's, moved aside.
     /// Taking over a unit is often the point, but it shouldn't go unnoticed.

@@ -81,4 +81,13 @@ fn main() {
         Err(_) => "None".to_string(),
     };
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("notes.rs"), code).unwrap();
+    // And every release's, for who skipped some.
+    let mut all: Vec<_> = std::fs::read_dir("docs/releases").into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "md")).collect();
+    all.sort();
+    let mut code = String::from("&[\n");
+    for f in all {
+        writeln!(code, "    ({:?}, include_str!({:?})),", f.file_stem().unwrap().to_string_lossy(), f.canonicalize().unwrap().display().to_string()).unwrap();
+    }
+    code.push(']');
+    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("all_notes.rs"), code).unwrap();
 }

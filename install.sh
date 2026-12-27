@@ -115,6 +115,8 @@ if [ -d /etc/profile.d ]; then
   cat > /etc/profile.d/nami.sh <<EOF
 # added by nami
 export PATH="$U/bin:$P/bin:$V/bin:\$PATH"
+# Where npm install -g, pipx and uv put programs.
+case ":\$PATH:" in *":\$HOME/.local/bin:"*) ;; *) PATH="\$PATH:\$HOME/.local/bin" ;; esac
 export XDG_DATA_DIRS="$U/share:$P/share:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 # Cursor themes: libXcursor doesn't look in XDG_DATA_DIRS.
 export XCURSOR_PATH="\$HOME/.local/share/icons:\$HOME/.icons:$U/share/icons:$P/share/icons:\${XCURSOR_PATH:-/usr/share/icons:/usr/share/pixmaps}"
@@ -147,7 +149,9 @@ if command -v systemctl >/dev/null && { [ -d /usr/lib/systemd/user-environment-g
 #!/bin/sh
 # added by nami: its apps, menus, cursors, fonts and locales in graphical sessions
 U="\$HOME/.local/state/nami/profile"
-echo "PATH=\$U/bin:$P/bin:$V/bin:\${PATH:-/usr/local/bin:/usr/bin:/bin}"
+p=":\${PATH:-/usr/local/bin:/usr/bin:/bin}"
+case "\$p:" in *":\$HOME/.local/bin:"*) ;; *) p="\$p:\$HOME/.local/bin" ;; esac
+echo "PATH=\$U/bin:$P/bin:$V/bin\$p"
 echo "XDG_DATA_DIRS=\$U/share:$P/share:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 echo "XCURSOR_PATH=\$HOME/.local/share/icons:\$HOME/.icons:\$U/share/icons:$P/share/icons:\${XCURSOR_PATH:-/usr/share/icons:/usr/share/pixmaps}"
 echo "LOCALE_ARCHIVE=$R/lib/locale/locale-archive"
@@ -157,7 +161,7 @@ EOF
 elif [ -d /usr/lib/environment.d ] || [ -d /etc/environment.d ] || command -v systemctl >/dev/null; then
   mkdir -p /etc/environment.d
   cat > /etc/environment.d/50-nami.conf <<EOF
-PATH=\${HOME}/.local/state/nami/profile/bin:$P/bin:$V/bin:\${PATH}
+PATH=\${HOME}/.local/state/nami/profile/bin:$P/bin:$V/bin:\${PATH}:\${HOME}/.local/bin
 XDG_DATA_DIRS=\${HOME}/.local/state/nami/profile/share:$P/share:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 XCURSOR_PATH=\${HOME}/.local/share/icons:\${HOME}/.icons:\${HOME}/.local/state/nami/profile/share/icons:$P/share/icons:\${XCURSOR_PATH:-/usr/share/icons:/usr/share/pixmaps}
 LOCALE_ARCHIVE=$R/lib/locale/locale-archive
@@ -168,6 +172,7 @@ fi
 if [ -d /etc/fish/conf.d ]; then
   cat > /etc/fish/conf.d/nami.fish <<EOF
 fish_add_path -g \$HOME/.local/state/nami/profile/bin $P/bin $V/bin
+fish_add_path -g --append \$HOME/.local/bin
 set -gx XDG_DATA_DIRS \$HOME/.local/state/nami/profile/share $P/share \$XDG_DATA_DIRS
 set -q XCURSOR_PATH; or set -gx XCURSOR_PATH /usr/share/icons /usr/share/pixmaps
 set -gx XCURSOR_PATH \$HOME/.local/share/icons \$HOME/.icons \$HOME/.local/state/nami/profile/share/icons $P/share/icons \$XCURSOR_PATH

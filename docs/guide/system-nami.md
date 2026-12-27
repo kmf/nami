@@ -47,6 +47,8 @@ nami apply --system
 ```
 
 Without `--system`, `nami apply` applies your `user.nami`. Each apply creates a [generation](changes.md) (`change` in nami's output), which `nami undo --system` reverts.
+To apply `system.nami` on several servers from one repo, see [Deploy to servers](deploy.md).
+
 Keys that define a whole system, such as `users`, `timezone` and a name after `system`, are skipped with a warning: the distribution controls these.
 
 ## Services
@@ -315,8 +317,9 @@ system {
 |---|---|
 | `content` | The file's text. |
 | `source "./certs"` | Copies a file or folder from a path relative to the nami file. |
-| `owner`, `group` | Ownership. Default: root. |
+| `owner`, `group` | Ownership of a file with a secret. Default: root. |
 | `mode` | Permissions. |
+| `content secret "..."` | A sealed [secret](secrets.md#secrets-in-systemnami), decrypted when the file is written. |
 | `restarts` | Services to restart when the file changes. On macOS, services that nami runs. |
 | `reload` | A command to run when the file changes. |
 

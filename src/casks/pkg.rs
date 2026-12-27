@@ -342,7 +342,9 @@ pub fn remove(rec: &Record, root: bool) -> Result<()> {
             for d in &dirs {
                 let _ = std::fs::remove_dir(d);
             }
-            let _ = Command::new("/usr/sbin/pkgutil").arg("--forget").arg(&r.id).stdin(Stdio::null()).stdout(Stdio::null()).status();
+            gone(&files, on_disk)?;
+            let _ = Command::new("/usr/sbin/pkgutil").arg("--forget").arg(&r.id).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            say_kept(&r.id);
             continue;
         }
         let xargs = |cmd: &str, list: &[PathBuf]| -> Result<()> {
@@ -362,10 +364,32 @@ pub fn remove(rec: &Record, root: bool) -> Result<()> {
         };
         xargs("/bin/rm", &files)?;
         xargs("/bin/rmdir", &dirs)?;
-        let ok = Command::new("/usr/bin/sudo").args(["/usr/sbin/pkgutil", "--forget"]).arg(&r.id).stdout(Stdio::null()).status().is_ok_and(|s| s.success());
+        gone(&files, on_disk)?;
+        // Its own words are about the files of a receipt it can't find: `say_kept` has the fact.
+        let ok = Command::new("/usr/bin/sudo").args(["/usr/sbin/pkgutil", "--forget"]).arg(&r.id).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
         ensure!(ok, "couldn't forget the receipt {}", r.id);
+        say_kept(&r.id);
     }
     Ok(())
+}
+
+/// The files removed are gone (rm's own failures aren't seen above).
+fn gone(files: &[PathBuf], kind: impl Fn(&Path) -> Option<bool>) -> Result<()> {
+    let left: Vec<&PathBuf> = files.iter().filter(|f| kind(f).is_some()).collect();
+    match left.first() {
+        None => Ok(()),
+        Some(f) if left.len() == 1 => anyhow::bail!("{} is still there", f.display()),
+        Some(f) => anyhow::bail!("{} and {} more are still there", f.display(), left.len() - 1),
+    }
+}
+
+/// macOS has the receipts of Apple's own packages in /Library/Apple/System/Library/Receipts,
+/// which System Integrity Protection covers: `pkgutil --forget` succeeds and the receipt stays,
+/// for root too. It names files only, and installing the package again works.
+fn say_kept(id: &str) {
+    if installed_ids().is_ok_and(|ids| ids.contains(id)) {
+        crate::say!("macOS keeps the receipt {id}: System Integrity Protection covers the receipts of Apple's packages. The files it lists are removed.");
+    }
 }
 
 // ---------- Kept in step with the profile ----------
@@ -420,6 +444,14 @@ pub fn sync(file: &Path, wanted: &BTreeMap<String, Record>, root: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_still_there_are_said() {
+        let files: Vec<PathBuf> = ["/Library/Fonts/a.otf", "/Library/Fonts/b.otf", "/Library/Fonts/c.otf"].iter().map(PathBuf::from).collect();
+        assert!(gone(&files, |_| None).is_ok());
+        assert_eq!(gone(&files, |p| p.ends_with("b.otf").then_some(false)).unwrap_err().to_string(), "/Library/Fonts/b.otf is still there");
+        assert_eq!(gone(&files, |_| Some(false)).unwrap_err().to_string(), "/Library/Fonts/a.otf and 2 more are still there");
+    }
 
     #[test]
     fn receipts_and_names() {

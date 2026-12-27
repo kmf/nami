@@ -23,12 +23,22 @@ struct Watched {
     user: bool,
     /// The units it started or restarted, each with its state before.
     units: Vec<(String, String)>,
+    /// Those of them a changed /etc file restarted (`restarts`), which ran before: started
+    /// again when the change goes back, as systemd's try-restart leaves a failed one alone.
+    ran: Vec<String>,
     /// The computer had a default route before (a computer's change, on Linux).
     network: bool,
 }
 
 thread_local! {
     static WATCHED: RefCell<Option<Watched>> = const { RefCell::new(None) };
+}
+
+/// A deploy's first change to a server goes back to nothing when it breaks something.
+static DEPLOYING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_deploying(on: bool) {
+    DEPLOYING.store(on, Ordering::Relaxed);
 }
 
 static KEEP: AtomicBool = AtomicBool::new(false);
@@ -38,9 +48,9 @@ pub fn set_keep(on: bool) {
     KEEP.store(on, Ordering::Relaxed);
 }
 
-/// The units `activation` will start or restart, and their states now; for a computer's change,
-/// whether it has a network now.
-pub fn watch(activation: &crate::services::Activation, system: bool) {
+/// The units `activation` will start or restart, and those `restarts` names for the /etc files that
+/// change, with their states now; for a computer's change, whether it has a network now.
+pub fn watch(activation: &crate::services::Activation, restarts: &[String], system: bool) {
     let target = activation.target();
     if !target.live || target.launchd {
         return;
@@ -49,8 +59,46 @@ pub fn watch(activation: &crate::services::Activation, system: bool) {
     names.sort();
     names.dedup();
     let before = crate::services::states(target, &names);
-    let units = names.into_iter().zip(before).collect();
-    WATCHED.with(|w| *w.borrow_mut() = Some(Watched { user: target.user, units, network: system && has_default_route() }));
+    // (A new unit's failure is this change's, whatever systemd remembers of one with its name: the
+    // same change made before, and gone back.)
+    let mut units: Vec<(String, String)> = names.into_iter().zip(before).map(|(u, s)| if activation.is_new(&u) { (u, "new".into()) } else { (u, s) }).collect();
+    let others: Vec<String> = restarts.iter().filter(|r| !units.iter().any(|(u, _)| u == *r)).cloned().collect();
+    let states = if others.is_empty() { Vec::new() } else { crate::services::states(target, &others) };
+    let others: Vec<(String, String)> = others.into_iter().zip(states).filter(|(_, s)| s == "active").collect();
+    let ran = others.iter().map(|(u, _)| u.clone()).collect();
+    units.extend(others);
+    WATCHED.with(|w| *w.borrow_mut() = Some(Watched { user: target.user, units, ran, network: system && has_default_route() }));
+}
+
+/// After going back: systemd forgets the failure of units that went with the change.
+fn forget_gone(user: bool, units: &[String]) {
+    for u in units {
+        let mut show = crate::services::systemctl();
+        let mut reset = crate::services::systemctl();
+        if user {
+            show.arg("--user");
+            reset.arg("--user");
+        }
+        if show.args(["show", "-p", "LoadState", "--value", u]).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "not-found") {
+            let _ = reset.args(["reset-failed", u]).output();
+        }
+    }
+}
+
+/// After going back: system units that ran before the change and don't now are started.
+pub fn revive(units: &[String]) {
+    for u in units {
+        let state = states(false, std::slice::from_ref(u));
+        if state.first().is_some_and(|(a, _)| a == "active" || a == "activating" || a == "reloading") {
+            continue;
+        }
+        let _ = crate::services::systemctl().args(["reset-failed", u]).output();
+        match crate::services::systemctl().args(["start", u]).output() {
+            Ok(o) if o.status.success() => crate::say!("started {u} again"),
+            Ok(o) => crate::say!("warning: couldn't start {u} again: {}", String::from_utf8_lossy(&o.stderr).trim()),
+            Err(e) => crate::say!("warning: couldn't start {u} again: {e}"),
+        }
+    }
 }
 
 /// Forgets what was watched: a change that goes back watches nothing of its own.
@@ -133,6 +181,15 @@ pub fn check(profiles: &Profiles, before: Option<u64>, after: Option<u64>) -> Re
         eprintln!("{}", paint.line(&format!("✗ The network went after change {after}")));
     }
     let undo = crate::tell::undo_command(profiles.is_system());
+    let deploying = DEPLOYING.load(Ordering::Relaxed);
+    if before.is_none() && deploying {
+        profiles.stop_leaving(after, None);
+        profiles.back_to_nothing()?;
+        forget();
+        forget_gone(w.user, &failed);
+        revive(&w.ran);
+        return Err(went_back(&what, after, None, failed, network_gone, None));
+    }
     let Some(back) = before else {
         eprintln!("{}", paint.line(&format!("⚠ This is the first change, so there's nothing to go back to · {undo} takes it out")));
         return Ok(());
@@ -150,16 +207,30 @@ pub fn check(profiles: &Profiles, before: Option<u64>, after: Option<u64>) -> Re
             return Ok(());
         }
     }
+    profiles.stop_leaving(after, Some(back));
     profiles.switch_back(back)?;
     forget();
+    forget_gone(w.user, &failed);
+    if !w.user {
+        revive(&w.ran);
+    }
     let file = if profiles.is_system() { "system.nami" } else { "your file" };
-    Err(anyhow::Error::new(Coded {
+    Err(went_back(&what, after, Some(back), failed, network_gone, (!deploying).then_some(file)))
+}
+
+/// `file`: the person's, which stays as it is. None on a server that's deployed to: its files go back too.
+fn went_back(what: &str, after: u64, back: Option<u64>, failed: Vec<String>, network_gone: bool, file: Option<&str>) -> anyhow::Error {
+    let to = back.map_or_else(|| "how it was before nami's first change".to_string(), |b| format!("change {b}"));
+    anyhow::Error::new(Coded {
         code: Code::Failed,
-        message: format!("{what} after change {after}, so nami went back to change {back}; {file} is as you wrote it"),
-        hint: Some(format!("Fix what failed (its log says why), then apply again. `nami apply --keep` keeps a change even when this happens.")),
+        message: format!("{what} after change {after}, so nami went back to {to}{}", file.map(|f| format!("; {f} is as you wrote it")).unwrap_or_default()),
+        hint: Some(match file {
+            Some(_) => "Fix what failed (its log says why), then apply again. `nami apply --keep` keeps a change even when this happens.".to_string(),
+            None => failed.first().map_or("Fix the change to its network.".to_string(), |u| format!("Its log, on the server: journalctl -u {u}")),
+        }),
         reason: Some("went_back"),
         data: Some(serde_json::json!({ "failed": failed, "network_gone": network_gone, "change": after, "went_back_to": back })),
-    }))
+    })
 }
 
 #[cfg(test)]

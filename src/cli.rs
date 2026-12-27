@@ -131,6 +131,68 @@ pub(crate) enum Command {
         #[arg(long, value_name = "REASON")]
         why: Option<String>,
     },
+    /// Apply a config repo to your servers over SSH
+    ///
+    /// Each server is a folder of the config repo you're in (else the one in
+    /// ~/.config/nami) with a system.nami. The folder's name is its ssh host:
+    /// ~/.ssh/config says its address, login and key.
+    ///
+    /// Every server plans the commit against its own state, the plans are shown,
+    /// and you're asked once. They're applied one server first, then --at-once at
+    /// a time, and a failure stops the rest. A server that can't be reached over a
+    /// new connection within 60 s of its change goes back by itself.
+    #[command(args_conflicts_with_subcommands = true)]
+    Deploy {
+        #[command(subcommand)]
+        command: Option<DeployCommand>,
+        /// Servers, by their folder's name, or a shared set (`web`: every server whose files list shared/web.nami). Default: every server
+        targets: Vec<String>,
+        /// Show what would change on each server, and the hash of it all; change nothing
+        #[arg(long, conflicts_with_all = ["plan_hash", "yes", "upgrade"])]
+        plan: bool,
+        /// Deploy without asking, only if every server's plan is still the one with this hash (`--plan` prints it)
+        #[arg(long, value_name = "HASH", conflicts_with = "upgrade")]
+        plan_hash: Option<String>,
+        /// Deploy to the servers named without asking. Without a name, only with --plan-hash
+        #[arg(long, short)]
+        yes: bool,
+        /// How many servers to change at a time, after the first
+        #[arg(long, value_name = "N", default_value_t = crate::deploy::rollout::AT_ONCE, value_parser = at_least_one)]
+        at_once: usize,
+        /// One server after another
+        #[arg(long, conflicts_with = "at_once")]
+        one_by_one: bool,
+        /// Go on with the others when a server isn't ready, or its change fails
+        #[arg(long)]
+        keep_going: bool,
+        /// Deploy the files as they are, with changes that aren't committed; the servers' history says so
+        #[arg(long)]
+        dirty: bool,
+        /// Write each server's nami.lock anew, with the newest packages, for you to commit; nothing is deployed
+        #[arg(long)]
+        upgrade: bool,
+        /// Install nami on servers that don't have it, or update one that's too old, with nami's signed installer
+        #[arg(long)]
+        install_nami: bool,
+        /// An ssh configuration file other than ~/.ssh/config
+        #[arg(long, value_name = "FILE")]
+        ssh_config: Option<PathBuf>,
+        /// Print JSON: with --plan, each server's plan; else each server's result. An error is {"error": {...}}
+        #[arg(long)]
+        json: bool,
+        /// Why, in a sentence: kept with the change on each server (NAMI_WHY too)
+        #[arg(long, value_name = "REASON")]
+        why: Option<String>,
+    },
+    /// A server's side of `nami deploy`
+    #[command(hide = true)]
+    DeployServer {
+        op: String,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long)]
+        base64: bool,
+    },
     /// Pin and update layers from git repos
     ///
     /// The layers a nami file includes from git repos (github:owner/repo/layer,
@@ -1153,6 +1215,9 @@ pub(crate) enum Command {
         /// Print this version's release notes, which come with it (nothing is fetched)
         #[arg(long, conflicts_with = "check")]
         notes: bool,
+        /// With --notes: the notes of every release after this version, the newest first
+        #[arg(long, value_name = "VERSION", requires = "notes")]
+        since: Option<String>,
     },
     /// Uninstall nami itself from this computer
     ///
@@ -1293,6 +1358,25 @@ pub(crate) enum Command {
     /// Gone: says to use `nami skill`
     #[command(hide = true)]
     Mcp,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum DeployCommand {
+    /// Each server: whether it's reachable, its change, the commit it has, what was changed since, and its failed units
+    Status {
+        /// Servers or sets, as `nami deploy` takes them. Default: every server
+        targets: Vec<String>,
+        /// An ssh configuration file other than ~/.ssh/config
+        #[arg(long, value_name = "FILE")]
+        ssh_config: Option<PathBuf>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn at_least_one(s: &str) -> Result<usize, String> {
+    s.parse().ok().filter(|n| *n > 0).ok_or_else(|| "a number, 1 or more".to_string())
 }
 
 #[derive(Subcommand)]

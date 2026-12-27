@@ -63,8 +63,28 @@ user ada {
 |---|---|
 | `user.nami` | `environment` values and `files` |
 | `project.nami` | `environment` values, and a service's `environment` and `exports` |
+| `system.nami` | `files` |
 
 Each apply writes the secret variables and files of `user.nami` with access for your account only. A project's secrets exist only in the environment of `nami shell`, `nami run` and `nami up` ([Projects](projects.md)).
+
+## Secrets in system.nami
+
+In `/etc/nami/system.nami`, a file in `/etc` can contain secrets. The computer decrypts them with its own key when it writes the file. The file belongs to root with mode `0600`. `owner`, `group` and `mode` change that.
+
+`/etc/nami/system.nami`
+
+```hcl
+system {
+  files {
+    /etc/backup.env {
+      content secret "PASSWORD=hunter2"
+      mode "0640"
+    }
+  }
+}
+```
+
+If the computer cannot decrypt a secret, `nami apply --system` changes nothing and prints the `nami secret allow` command with the computer's public key. nami creates the key, `/nami/keys/age.key`, the first time a file needs it. The decrypted file is on the disk, and never in `/nix/store`.
 
 ## Keys
 

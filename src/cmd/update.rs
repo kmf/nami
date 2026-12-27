@@ -58,6 +58,11 @@ fn update_other_linux(store: &Store, profiles: &Profiles) -> Result<Vec<String>>
         println!("the system's apps are unchanged: {file} has changes not applied yet");
         return Ok(Vec::new());
     }
+    // A deployed server's packages are those of its repo's nami.lock.
+    if let Some(d) = crate::deploy::server::current(store.root()) {
+        println!("the system's apps are as nami deploy put them ({}): the next deploy updates them", d.origin.words());
+        return Ok(Vec::new());
+    }
     let index = Index::load(store)?;
     if ops::updates(profiles, &index)?.is_empty() {
         println!("the system's apps are up to date");

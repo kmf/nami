@@ -1007,7 +1007,7 @@ impl Kind {
 
     fn places(self) -> &'static str {
         match self {
-            Kind::Nami => "secrets go in `environment` and `files` (yours in ~/, or the computer's under /etc or /run on a computer nami made), and a Wi-Fi network's password (`wifi`)",
+            Kind::Nami => "secrets go in `environment` and `files` (yours in ~/, or the computer's under /etc, and under /run on namiOS), and a Wi-Fi network's password (`wifi`)",
             Kind::Project => "secrets go in `environment`, and a service's `environment` or `exports`",
         }
     }

@@ -60,15 +60,43 @@ pub struct Downloads {
     pub bytes: u64,
 }
 
-/// One effect, with the file (and package) it comes from and nami's line for it.
+/// One effect, with the file (and package) it comes from and nami's line for it. As data it's the
+/// effect's own keys beside `file`, `package` and `text`; a setting's own `text` is `detail` there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "serde_json::Value", into = "serde_json::Value")]
 pub struct Planned {
     pub file: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
     pub text: String,
-    #[serde(flatten)]
     pub effect: Effect,
+}
+
+impl From<Planned> for serde_json::Value {
+    fn from(p: Planned) -> serde_json::Value {
+        let mut v = serde_json::to_value(&p.effect).unwrap_or_default();
+        if let Some(own) = v.get("text").cloned() {
+            v["detail"] = own;
+        }
+        v["file"] = p.file.into();
+        v["text"] = p.text.into();
+        if let Some(package) = p.package {
+            v["package"] = package.into();
+        }
+        v
+    }
+}
+
+impl TryFrom<serde_json::Value> for Planned {
+    type Error = String;
+
+    fn try_from(mut v: serde_json::Value) -> Result<Planned, String> {
+        let get = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(String::from);
+        let (file, package, text, detail) = (get("file").ok_or("an effect without its file")?, get("package"), get("text").ok_or("an effect without its text")?, get("detail"));
+        if let Some(d) = detail {
+            v["text"] = d.into();
+        }
+        Ok(Planned { file, package, text, effect: serde_json::from_value(v).map_err(|e| e.to_string())? })
+    }
 }
 
 /// What decides the plan besides its steps, kept with a plan to say what changed.
@@ -385,6 +413,19 @@ mod tests {
         c.builds = vec!["x".into()];
         c.warnings = vec![serde_json::json!({"message": "m"})];
         assert_eq!(c.seal().hash, a.hash);
+    }
+
+    /// Every kind of effect comes back from a kept plan's JSON as it was, with each key once.
+    #[test]
+    fn a_plan_reads_back_as_it_was_written() {
+        let mut p = a_plan();
+        p.effects.push(Planned { file: "system.nami".into(), package: None, text: "updates: manual".into(), effect: Effect::Setting { key: "updates".into(), text: "manual".into() } });
+        p.effects.push(Planned { file: "system.nami".into(), package: Some("caddy".into()), text: "writes /etc/x (0644 root:root)".into(), effect: Effect::File { path: "/etc/x".into(), mode: "0644".into(), owner: "root:root".into(), dropin: false, source: None, format: None } });
+        let p = p.seal();
+        let text = serde_json::to_string(&p).unwrap();
+        assert_eq!(text.matches("updates: manual").count(), 1);
+        assert_eq!(serde_json::from_str::<Plan>(&text).unwrap(), p);
+        assert_eq!(serde_json::from_value::<Plan>(serde_json::to_value(&p).unwrap()).unwrap().digest(), p.hash);
     }
 
     #[test]

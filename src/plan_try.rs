@@ -35,6 +35,8 @@ pub struct Built {
     pub home: Option<crate::home::HomeState>,
     pub units: Option<crate::services::ServicesState>,
     pub etc: Option<crate::etc::EtcState>,
+    /// The nami.lock an apply of the plan would write.
+    pub lock: crate::lock::Lock,
     /// The nami file's folder, where package folders are found.
     pub base: PathBuf,
 }

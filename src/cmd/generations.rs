@@ -279,7 +279,12 @@ pub(crate) fn rollback(profiles: &Profiles, generation: Option<u64>) -> Result<(
     let mut said = format!("✓ Back at change {target}");
     let whose = if profiles.is_system() { "system.nami" } else { "your apps" };
     let mut named = false;
-    if let Some(snap) = profiles.manifest(target)?.config {
+    // A change nami deploy made: the sets and package folders its file lists go back with it.
+    if profiles.is_system() && let Some(d) = profiles.manifest(target)?.by.and_then(|b| b.deploy)
+        && crate::deploy::server::undone_to(profiles.store().root(), &d)? {
+            said += &format!(" · /etc/nami is {} again", d.words());
+            named = true;
+    } else if let Some(snap) = profiles.manifest(target)?.config {
         let file = PathBuf::from(&snap.file);
         if std::fs::read_to_string(&file).ok().as_deref() != Some(snap.text.as_str()) {
             std::fs::write(&file, &snap.text)?;

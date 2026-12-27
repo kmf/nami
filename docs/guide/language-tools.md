@@ -90,6 +90,10 @@ On a terminal, a plain `nami search` also lists each registry's package with exa
 - **Prebuilt programs.** Wheels and npm packages can contain compiled programs and libraries. nami patches them to use nixpkgs' libraries. If a required library is not found, nothing is installed and nami names it.
 - **Alternatives in nixpkgs.** When nixpkgs has the program too, the install prints its name there: Hackage's hlint is `hlint`, NuGet's csharpier is `csharpier`. `nami install hlint` installs it without a build.
 
+## npm install -g
+
+With `nodejs` from nixpkgs, `npm install -g` installs to `~/.local`, and with `sudo` to `/usr/local`. The package itself is in the read-only store. `prefix` in `~/.npmrc`, `npm_config_prefix` and `--prefix` take precedence, and other Node.js installations keep their own prefix. nami puts `~/.local/bin` last on `PATH`. These packages are not in the nami file or nami.lock; `from npm import prettier` is the declared form.
+
 ## Swift packages
 
 ```sh

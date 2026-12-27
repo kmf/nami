@@ -383,7 +383,7 @@ pub fn only_on_nami_os(text: &str) -> Option<String> {
     }
 }
 
-fn only_on_nami_os_keys(text: &str) -> Vec<String> {
+pub(crate) fn only_on_nami_os_keys(text: &str) -> Vec<String> {
     let Ok(v) = crate::yaml_text::from_str(text) else { return Vec::new() };
     let Some(m) = v.as_mapping() else { return Vec::new() };
     m.keys().filter_map(Value::as_str).filter(|k| (COMPUTER_KEYS.contains(k) && !["wifi", "updates"].contains(k)) || ["env", "settings"].contains(k)).map(String::from).collect()

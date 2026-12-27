@@ -16,6 +16,8 @@ use anyhow::{Context, Result};
 use crate::config::UPDATE_TIMER;
 use crate::store::Store;
 
+/// (No environment of its own in it, nor in launchd's: an agent in one would hold the daily update to
+/// the rules for agents.)
 const SERVICE: &str = "nami-update.service";
 
 fn service_text(root: &Path) -> String {

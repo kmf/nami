@@ -15,6 +15,10 @@
 //! boot, maybe before /nix is mounted, and sudo and sshd want real root-owned files. A file
 //! in the way is moved to `<file>.nami-backup` and restored when nami lets go of the path; a
 //! managed file changed by hand is never silently lost. What nami wrote is in /nami/state/etc-files.json.
+//!
+//! A file with a secret in it ([`EtcSecret`]) stays sealed in the store and the generation: root
+//! opens it with the computer's own key (`secrets::computer_key_path`) as it writes the file,
+//! 0600 unless `mode` says. (namiOS writes its own into /run at each start.)
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -263,6 +267,9 @@ pub struct EtcState {
     /// Store path; `/etc/a/b` is `<path>/a/b`.
     pub path: String,
     pub files: Vec<EtcFile>,
+    /// Those with a secret in them: never in the store.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<EtcSecret>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -287,6 +294,140 @@ impl EtcFile {
     }
 }
 
+/// A file with a secret in it, sealed: what `files` says of it, or the text of a file whose
+/// secrets git's filter sealed (home_secrets.rs), as a deployed config repo has them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EtcSecret {
+    pub path: String,
+    pub content: Value,
+    /// `content` is a file's text with `nami-sealed:` values in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text: bool,
+    pub mode: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, flatten)]
+    pub on_change: OnChange,
+}
+
+impl EtcSecret {
+    pub fn render(&self, keys: &crate::secrets::Keys) -> Result<Vec<u8>> {
+        let rel = self.path.trim_start_matches("/etc/");
+        if self.text {
+            return Ok(crate::home_secrets::open(rel, self.content.as_str().unwrap_or_default(), keys)?.into_bytes());
+        }
+        crate::home::render_secret(rel, &keys.reveal_value(&self.content)?)
+    }
+
+    /// Which sealed value it is: the same secret sealed again is another.
+    fn sealed_id(&self) -> String {
+        crate::catalog::sha256_hex(serde_json::to_string(&self.content).unwrap_or_default().as_bytes())
+    }
+
+    fn owner_ids(&self) -> Result<(u32, u32)> {
+        let uid = match &self.owner {
+            None => 0,
+            Some(o) => o.parse().ok().or_else(|| crate::sys::account_by_name(o).map(|a| a.uid)).ok_or_else(|| anyhow!("files.{}: owner {o}: there's no such user here", self.path))?,
+        };
+        let gid = match &self.group {
+            None => 0,
+            Some(g) => g.parse().ok().or_else(|| crate::sys::group_id(g)).ok_or_else(|| anyhow!("files.{}: group {g}: there's no such group here", self.path))?,
+        };
+        Ok((uid, gid))
+    }
+
+    /// Whether the file is as nami last wrote it and as this says. Only root can tell; for
+    /// anyone else it's taken to be.
+    fn in_place(&self, dest: &Path, wrote: &Wrote, keys: Option<&crate::secrets::Keys>) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Wrote::Known(wrote) = wrote else { return true };
+        let Some(w) = wrote.get(&self.path) else { return false };
+        let Ok(meta) = dest.symlink_metadata() else { return false };
+        let on_disk = match fs::read(dest) {
+            Ok(b) => crate::catalog::sha256_hex(&b),
+            Err(e) => return e.kind() == std::io::ErrorKind::PermissionDenied,
+        };
+        let owner = crate::profile::is_root().then(|| self.owner_ids().ok()).flatten();
+        meta.is_file()
+            && on_disk == w.plain
+            && meta.permissions().mode() & 0o7777 == self.mode
+            && owner.is_none_or(|(u, g)| (meta.uid(), meta.gid()) == (u, g))
+            && (w.sealed == self.sealed_id() || keys.and_then(|k| self.render(k).ok()).is_some_and(|b| crate::catalog::sha256_hex(&b) == w.plain))
+    }
+}
+
+/// What nami wrote of a secret file: which sealed value, and the sha256 of the file it made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct WroteOne {
+    sealed: String,
+    plain: String,
+}
+
+/// The files with secrets nami wrote. Root's alone to read (a short secret can be found from its hash).
+enum Wrote {
+    Known(BTreeMap<String, WroteOne>),
+    NotOurs,
+}
+
+impl Wrote {
+    fn read(var_dir: &Path) -> Wrote {
+        match fs::read(secrets_file(var_dir)) {
+            Ok(d) => Wrote::Known(serde_json::from_slice(&d).unwrap_or_default()),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Wrote::NotOurs,
+            Err(_) => Wrote::Known(BTreeMap::new()),
+        }
+    }
+
+    fn paths(&self) -> Vec<String> {
+        match self {
+            Wrote::Known(m) => m.keys().cloned().collect(),
+            Wrote::NotOurs => Vec::new(),
+        }
+    }
+}
+
+fn secrets_file(var_dir: &Path) -> PathBuf {
+    crate::layout::state(var_dir).join("etc-secrets.json")
+}
+
+/// The computer's own key, to open its files' secrets with.
+fn computer_keys() -> Option<crate::secrets::Keys> {
+    crate::secrets::Keys::file(&crate::secrets::computer_key_path()).ok()
+}
+
+/// The secret files `files` has that this computer can't open: each is said, with how to let it.
+fn check_opens(secrets: &[EtcSecret]) -> Result<()> {
+    if secrets.is_empty() {
+        return Ok(());
+    }
+    let keys = computer_keys();
+    let closed: Vec<&str> = secrets.iter().filter(|s| keys.as_ref().is_none_or(|k| s.render(k).is_err())).map(|s| s.path.as_str()).collect();
+    if closed.is_empty() {
+        return Ok(());
+    }
+    let name = crate::deploy::known_as().or_else(crate::config::hostname).unwrap_or_else(|| "this-computer".into());
+    // Its key, made the first time a file asks for one. Only root has it.
+    let key = crate::secrets::computer_key_path();
+    let public = if crate::profile::is_root() { crate::secrets::make_age_key(&key, "This computer's key, to open the secrets in its system.nami")? } else { "<its key: `sudo nami apply` prints it>".into() };
+    Err(crate::errors::reasoned(
+        crate::errors::Code::Denied,
+        "secret_closed",
+        format!("{name} can't open the secrets in {}; nothing was changed", crate::tell::and_list(&closed.iter().map(|c| c.to_string()).collect::<Vec<_>>())),
+        format!("In the config repo, on a computer that can open them: `nami secret allow {name} {public}`, then commit"),
+        serde_json::json!({ "files": closed, "computer": name, "key": public }),
+    ))
+}
+
+/// `source` naming a file whose secrets git's filter sealed: its text, still sealed.
+fn sealed_source(content: &Value, base: &Path) -> Option<String> {
+    let src = content.as_mapping()?.get("source")?.as_str()?;
+    let at = base.join(src);
+    let text = at.is_file().then(|| fs::read_to_string(&at).ok()).flatten()?;
+    crate::home_secrets::has_sealed(&text).then_some(text)
+}
+
 pub fn build(store: &Store, files: &Mapping, base: &Path) -> Result<EtcState> {
     let dir = store.cache_dir().join(format!("etc-build-{}", std::process::id()));
     if dir.symlink_metadata().is_ok() {
@@ -295,16 +436,23 @@ pub fn build(store: &Store, files: &Mapping, base: &Path) -> Result<EtcState> {
     fs::create_dir_all(&dir)?;
     let result = (|| {
         let mut out: Vec<EtcFile> = Vec::new();
+        let mut secrets: Vec<EtcSecret> = Vec::new();
         for (key, value) in files {
             let path = key.as_str().ok_or_else(|| anyhow!("`files`: each is a path, like /etc/app/config.toml"))?;
             let path = check_path(path)?;
-            if let Some(other) = out.iter().find(|f| path.starts_with(&format!("{}/", f.path)) || f.path.starts_with(&format!("{path}/"))) {
-                bail!("files.{path}: inside files.{} (or the other way round)", other.path);
+            if let Some(other) = out.iter().map(|f| &f.path).chain(secrets.iter().map(|s| &s.path)).find(|f| path.starts_with(&format!("{f}/")) || f.starts_with(&format!("{path}/"))) {
+                bail!("files.{path}: inside files.{other} (or the other way round)");
             }
-            ensure!(!crate::secrets::contains(value), "files.{path}: a file with a secret in it works on a computer nami made (`nami usb`), which decrypts it into /run as it starts; here, keep the file out of the system file (or the secret out of the file)");
-            ensure!(owner_of(value)? == (None, None), "files.{path}: owner: and group: are for files with a secret in them (the rest belong to root)");
             let (content, mode) = unwrap_options(value).with_context(|| format!("files.{path}"))?;
             let on_change = on_change_of(value).with_context(|| format!("files.{path}"))?;
+            let sealed_text = sealed_source(&content, base);
+            if sealed_text.is_some() || crate::secrets::contains(value) {
+                let (owner, group) = owner_of(value)?;
+                ensure!(sealed_text.is_some() || !matches!(&content, Value::Mapping(m) if m.contains_key("source")), "files.{path}: a file with a secret in it is written from the system file (no source:)");
+                secrets.push(EtcSecret { path, text: sealed_text.is_some(), content: sealed_text.map(Value::String).unwrap_or(content), mode: mode.unwrap_or(0o600), owner, group, on_change });
+                continue;
+            }
+            ensure!(owner_of(value)? == (None, None), "files.{path}: owner: and group: are for files with a secret in them (the rest belong to root)");
             let content = &content;
             let rel = path.trim_start_matches("/etc/");
             let dest = dir.join(rel);
@@ -318,7 +466,9 @@ pub fn build(store: &Store, files: &Mapping, base: &Path) -> Result<EtcState> {
             out.push(EtcFile { hash: crate::nar::hash_path(&dest)?.0, path, mode, on_change });
         }
         out.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(EtcState { path: store.add_path(&dir, "etc-files")?, files: out })
+        secrets.sort_by(|a, b| a.path.cmp(&b.path));
+        check_opens(&secrets)?;
+        Ok(EtcState { path: store.add_path(&dir, "etc-files")?, files: out, secrets })
     })();
     crate::store::remove_tree(&dir)?;
     result
@@ -330,6 +480,34 @@ fn load(state_file: &Path) -> BTreeMap<String, String> {
 
 pub fn state_file(var_dir: &Path) -> PathBuf {
     crate::layout::etc_files(var_dir)
+}
+
+/// Before going back from a change just made: its files as they are now count as what nami wrote. A
+/// `reload` may write its own file anew (`ufw reload` does); taken for a hand's edit, that stays.
+pub fn as_left(root: &Path, var_dir: &Path) -> Result<()> {
+    let at = |p: &str| root.join(p.trim_start_matches('/'));
+    let mut files = load(&state_file(var_dir));
+    let mut any = false;
+    for (p, recorded) in files.iter_mut().filter(|(p, _)| check_path(p).is_ok()) {
+        if let Some(h) = hash(&at(p)).filter(|h| h != recorded) {
+            (*recorded, any) = (h, true);
+        }
+    }
+    if any {
+        write_atomic(&state_file(var_dir), &serde_json::to_vec_pretty(&files)?)?;
+    }
+    let Wrote::Known(mut wrote) = Wrote::read(var_dir) else { return Ok(()) };
+    let mut any = false;
+    for (p, one) in wrote.iter_mut().filter(|(p, _)| check_path(p).is_ok()) {
+        if let Some(plain) = fs::read(at(p)).ok().map(|b| crate::catalog::sha256_hex(&b)).filter(|h| *h != one.plain) {
+            // (No sealed one is this: the change before writes its own again.)
+            (*one, any) = (WroteOne { sealed: String::new(), plain }, true);
+        }
+    }
+    if any {
+        crate::secrets::install_file(&secrets_file(var_dir), &serde_json::to_vec_pretty(&wrote)?, 0o600)?;
+    }
+    Ok(())
 }
 
 /// Whether the file at `path` (/etc/...) is there and not nami's: a package's in its place
@@ -355,6 +533,20 @@ pub fn describe(root: &Path, var_dir: &Path, new: Option<&EtcState>) -> Vec<Stri
             (None, None) => out.push(format!("write {}", f.path)),
         }
     }
+    let (wrote, secrets) = (Wrote::read(var_dir), new.map(|n| n.secrets.as_slice()).unwrap_or(&[]));
+    for p in wrote.paths().iter().filter(|p| !secrets.iter().any(|s| &s.path == *p)) {
+        out.push(format!("remove {p} (it has a secret)"));
+    }
+    let keys = (!secrets.is_empty()).then(computer_keys).flatten();
+    for s in secrets {
+        let dest = root.join(s.path.trim_start_matches('/'));
+        if s.in_place(&dest, &wrote, keys.as_ref()) {
+            continue;
+        }
+        let had = matches!(&wrote, Wrote::Known(m) if m.contains_key(&s.path));
+        let kept = if !had && dest.symlink_metadata().is_ok() { format!("; the file there is kept as {}.nami-backup", s.path) } else { String::new() };
+        out.push(format!("{} {} (it has a secret{kept})", if had { "update" } else { "write" }, s.path));
+    }
     out
 }
 
@@ -370,6 +562,10 @@ pub fn changes(root: &Path, var_dir: &Path, new: Option<&EtcState>) -> Vec<Strin
             out.push(f.path.clone());
         }
     }
+    let (wrote, secrets) = (Wrote::read(var_dir), new.map(|n| n.secrets.as_slice()).unwrap_or(&[]));
+    out.extend(wrote.paths().into_iter().filter(|p| !secrets.iter().any(|s| &s.path == p)));
+    let keys = (!secrets.is_empty()).then(computer_keys).flatten();
+    out.extend(secrets.iter().filter(|s| !s.in_place(&root.join(s.path.trim_start_matches('/')), &wrote, keys.as_ref())).map(|s| s.path.clone()));
     out
 }
 
@@ -419,20 +615,52 @@ pub fn apply_now(root: &Path, changed: &[String]) -> Vec<String> {
     said
 }
 
-/// After an activation changed these, run their `reload:` and `restart:`, on the real system only.
-pub fn run_changed(root: &Path, changed: &[String], new: Option<&EtcState>) -> Vec<String> {
+/// After an activation changed these, run their `reload:` and `restart:`, on the real system only:
+/// as `new` says, and for a file that went, as `was` (the change before) did.
+pub fn run_changed(root: &Path, changed: &[String], new: Option<&EtcState>, was: Option<&EtcState>) -> Vec<String> {
     if root != Path::new("/") {
         return Vec::new();
     }
-    let files = new.map(|n| n.files.as_slice()).unwrap_or(&[]);
-    files.iter().filter(|f| !f.on_change.is_empty() && changed.contains(&f.path)).flat_map(|f| run_on_change(&f.path, &f.on_change)).collect()
+    on_changed(changed, new, was).into_iter().flat_map(|(p, on)| run_on_change(p, on)).collect()
+}
+
+fn on_changed<'a>(changed: &[String], new: Option<&'a EtcState>, was: Option<&'a EtcState>) -> Vec<(&'a str, &'a OnChange)> {
+    let there: Vec<&str> = on_changes(new).map(|(p, _)| p).collect();
+    on_changes(new).chain(on_changes(was).filter(|(p, _)| !there.contains(p))).filter(|(p, on)| !on.is_empty() && changed.iter().any(|c| c == p)).collect()
+}
+
+fn on_changes(state: Option<&EtcState>) -> impl Iterator<Item = (&str, &OnChange)> {
+    let (files, secrets) = state.map(|n| (n.files.as_slice(), n.secrets.as_slice())).unwrap_or((&[], &[]));
+    files.iter().map(|f| (f.path.as_str(), &f.on_change)).chain(secrets.iter().map(|s| (s.path.as_str(), &s.on_change)))
+}
+
+/// The commands the files in `changed` run (`reload`).
+pub fn reloads(changed: &[String], new: Option<&EtcState>, was: Option<&EtcState>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in on_changed(changed, new, was).into_iter().flat_map(|(_, on)| &on.reload) {
+        if !out.contains(c) {
+            out.push(c.clone());
+        }
+    }
+    out
+}
+
+/// The units the files in `changed` restart (`restarts`).
+pub fn restarts(changed: &[String], new: Option<&EtcState>, was: Option<&EtcState>) -> Vec<String> {
+    let mut out: Vec<String> = on_changed(changed, new, was).into_iter().flat_map(|(_, on)| on.restart.clone()).collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 pub fn status(root: &Path, active: Option<&EtcState>) -> Vec<(String, bool)> {
-    active.into_iter().flat_map(|s| &s.files).map(|f| {
+    let plain = active.into_iter().flat_map(|s| &s.files).map(|f| {
         let path = root.join(f.path.trim_start_matches('/'));
         (f.path.clone(), !hash(&path).is_some_and(|h| f.matches(&path, &h)))
-    }).collect()
+    });
+    let wrote = Wrote::read(&crate::migrate::var_dir(root));
+    let secrets = active.into_iter().flat_map(|s| &s.secrets).map(|s| (s.path.clone(), !s.in_place(&root.join(s.path.trim_start_matches('/')), &wrote, None)));
+    plain.chain(secrets).collect()
 }
 
 /// Make /etc under `root` match `new`, copying from the active generation's `.etc`.
@@ -441,9 +669,13 @@ pub fn activate(root: &Path, var_dir: &Path, link_base: &Path, new: Option<&EtcS
     let old = load(&sf);
     let files = new.map(|n| n.files.as_slice()).unwrap_or(&[]);
     let mut said = Vec::new();
-    if files.is_empty() && old.is_empty() {
+    // Opened before anything is written, so one that can't be leaves /etc as it is. Those that go
+    // do so first, and those there are come last: a path may change from one kind to the other.
+    let secrets = SecretFiles::open(var_dir, new.map(|n| n.secrets.as_slice()).unwrap_or(&[]))?;
+    if files.is_empty() && old.is_empty() && secrets.is_none() {
         return Ok(said);
     }
+    let secrets = secrets.map(|s| s.remove_old(root, &mut said)).transpose()?;
     let mut now = BTreeMap::new();
     for (p, recorded) in &old {
         if files.iter().any(|f| &f.path == p) || check_path(p).is_err() {
@@ -470,7 +702,77 @@ pub fn activate(root: &Path, var_dir: &Path, link_base: &Path, new: Option<&EtcS
     }
     fs::create_dir_all(sf.parent().unwrap_or(var_dir))?;
     write_atomic(&sf, &serde_json::to_vec_pretty(&now)?)?;
+    if let Some(s) = secrets {
+        s.write(root, var_dir, &mut said)?;
+    }
     Ok(said)
+}
+
+/// The files with secrets a change writes, opened with the computer's key, and those nami wrote.
+struct SecretFiles<'a> {
+    new: Vec<(&'a EtcSecret, Vec<u8>, (u32, u32))>,
+    wrote: BTreeMap<String, WroteOne>,
+}
+
+impl<'a> SecretFiles<'a> {
+    /// None: there are none, and were none.
+    fn open(var_dir: &Path, secrets: &'a [EtcSecret]) -> Result<Option<Self>> {
+        let Wrote::Known(wrote) = Wrote::read(var_dir) else { bail!("only root writes the computer's files") };
+        if secrets.is_empty() && wrote.is_empty() {
+            return Ok(None);
+        }
+        check_opens(secrets)?;
+        let keys = computer_keys();
+        let mut new = Vec::new();
+        for s in secrets {
+            check_path(&s.path)?;
+            let data = s.render(keys.as_ref().context("this computer has no key")?).with_context(|| format!("files.{}", s.path))?;
+            new.push((s, data, s.owner_ids()?));
+        }
+        Ok(Some(SecretFiles { new, wrote }))
+    }
+
+    fn remove_old(mut self, root: &Path, said: &mut Vec<String>) -> Result<Self> {
+        let gone: Vec<String> = self.wrote.keys().filter(|p| !self.new.iter().any(|(s, ..)| &s.path == *p)).cloned().collect();
+        for p in gone {
+            let was = self.wrote.remove(&p);
+            if check_path(&p).is_err() {
+                continue;
+            }
+            let dest = root.join(p.trim_start_matches('/'));
+            match fs::read(&dest) {
+                Ok(b) if was.is_some_and(|w| w.plain == crate::catalog::sha256_hex(&b)) => {
+                    remove(&dest)?;
+                    said.push(format!("removed {p}"));
+                }
+                Ok(_) => said.push(format!("kept {p}: changed since nami wrote it, so it's yours now")),
+                Err(_) => {}
+            }
+            restore_backup(&dest, said)?;
+        }
+        Ok(self)
+    }
+
+    fn write(mut self, root: &Path, var_dir: &Path, said: &mut Vec<String>) -> Result<()> {
+        for (s, data, owner) in self.new {
+            let dest = root.join(s.path.trim_start_matches('/'));
+            let plain = crate::catalog::sha256_hex(&data);
+            let now = fs::read(&dest).ok().map(|b| crate::catalog::sha256_hex(&b));
+            let ours = self.wrote.get(&s.path).map(|w| w.plain.clone());
+            if now.as_ref() != Some(&plain) && dest.symlink_metadata().is_ok() && (now.is_none() || now != ours) {
+                let backup = free_backup(&dest, ours.is_some());
+                fs::rename(&dest, &backup)?;
+                said.push(format!("moved {} to {} ({})", dest.display(), backup.display(), if ours.is_some() { "it was changed by hand" } else { "it was there before" }));
+            }
+            // (Written even when its text is the same: its mode and owner are too.)
+            crate::secrets::install_file_owned(&dest, &data, s.mode, crate::profile::is_root().then_some(owner)).with_context(|| format!("writing {}", s.path))?;
+            if now.as_ref() != Some(&plain) {
+                said.push(format!("wrote {}", s.path));
+            }
+            self.wrote.insert(s.path.clone(), WroteOne { sealed: s.sealed_id(), plain });
+        }
+        crate::secrets::install_file(&secrets_file(var_dir), &serde_json::to_vec_pretty(&self.wrote)?, 0o600)
+    }
 }
 
 /// Copy `src` to `dest` unless it already has `wanted`, then only fix the mode. `recorded` is the
@@ -625,6 +927,69 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    /// A file that goes restarts what it did as it came: sshd reads its settings without it.
+    #[test]
+    fn a_file_that_goes_restarts_too() {
+        let file = |p: &str, unit: &str| EtcFile { path: p.into(), hash: String::new(), mode: None, on_change: OnChange { reload: Vec::new(), restart: vec![unit.into()] } };
+        let state = |f: Vec<EtcFile>| EtcState { path: String::new(), files: f, secrets: Vec::new() };
+        let (was, new) = (state(vec![file("/etc/a", "a.service"), file("/etc/b", "old.service")]), state(vec![file("/etc/b", "b.service")]));
+        let changed = ["/etc/a".to_string(), "/etc/b".to_string()];
+        assert_eq!(restarts(&changed, Some(&new), Some(&was)), ["a.service", "b.service"]);
+        assert_eq!(restarts(&changed[1..], Some(&new), Some(&was)), ["b.service"]);
+        assert_eq!(restarts(&changed, None, Some(&was)), ["a.service", "old.service"]);
+    }
+
+    /// A sealed file is opened as it's written, private, and is never in the store; its removal
+    /// brings back what was there.
+    #[test]
+    fn a_secret_file_is_opened_into_place() {
+        let tmp = std::env::temp_dir().join(format!("nami-etc-secret-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let (root, var) = (tmp.join("root"), tmp.join("var"));
+        fs::create_dir_all(root.join("etc/app")).unwrap();
+        fs::create_dir_all(&var).unwrap();
+        fs::write(root.join("etc/app/env"), "before\n").unwrap();
+        let id = tmp.join("age.key");
+        let public = crate::secrets::make_age_key(&id, "a test's").unwrap();
+        let keys = crate::secrets::Keys::file(&id).unwrap();
+        let secret = |plain: &str| EtcSecret { path: "/etc/app/env".into(), content: Value::String(crate::secrets::marked_for(plain, &public)), text: false, mode: 0o640, owner: None, group: None, on_change: OnChange::default() };
+        let write = |s: &EtcSecret| {
+            let Wrote::Known(wrote) = Wrote::read(&var) else { panic!() };
+            let mut said = Vec::new();
+            let files = SecretFiles { new: vec![(s, s.render(&keys).unwrap(), (0, 0))], wrote }.remove_old(&root, &mut said).unwrap();
+            files.write(&root, &var, &mut said).unwrap();
+            said
+        };
+        let first = secret("TOKEN=one\n");
+        assert!(!first.in_place(&root.join("etc/app/env"), &Wrote::read(&var), Some(&keys)));
+        let said = write(&first);
+        assert!(said.iter().any(|l| l == "wrote /etc/app/env") && said.iter().any(|l| l.contains("it was there before")), "{said:?}");
+        let f = root.join("etc/app/env");
+        assert_eq!(fs::read_to_string(&f).unwrap(), "TOKEN=one\n");
+        assert_eq!(fs::metadata(&f).unwrap().permissions().mode() & 0o7777, 0o640);
+        assert_eq!(fs::metadata(secrets_file(&var)).unwrap().permissions().mode() & 0o7777, 0o600);
+        assert!(!fs::read_to_string(secrets_file(&var)).unwrap().contains("TOKEN"));
+        // (Owner aside: a test isn't root.) The same secret sealed again is in place; another isn't.
+        if !crate::profile::is_root() {
+            assert!(first.in_place(&f, &Wrote::read(&var), None));
+            assert!(secret("TOKEN=one\n").in_place(&f, &Wrote::read(&var), Some(&keys)));
+            assert!(!secret("TOKEN=two\n").in_place(&f, &Wrote::read(&var), Some(&keys)));
+            fs::write(&f, "edited\n").unwrap();
+            assert!(!first.in_place(&f, &Wrote::read(&var), Some(&keys)));
+            fs::write(&f, "TOKEN=one\n").unwrap();
+        }
+        // A file git's filter sealed: its text, its sealed values opened.
+        let sealed = crate::secrets::marked_for("hunter2", &public);
+        let text = format!("user=ada\npassword={}{}\n", crate::home_secrets::SEALED, crate::secrets::marked(&sealed).unwrap());
+        let two = EtcSecret { content: Value::String(text), text: true, ..secret("") };
+        assert_eq!(String::from_utf8(two.render(&keys).unwrap()).unwrap(), "user=ada\npassword=hunter2\n");
+        // Gone from the file: gone, and what was there is back.
+        let Wrote::Known(wrote) = Wrote::read(&var) else { panic!() };
+        SecretFiles { new: Vec::new(), wrote }.remove_old(&root, &mut Vec::new()).unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "before\n");
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
     #[test]
     fn only_etc_and_not_the_dangerous_parts() {
         assert_eq!(check_path("/etc//ssh/sshd_config.d/10-nami.conf").unwrap(), "/etc/ssh/sshd_config.d/10-nami.conf");
@@ -687,7 +1052,7 @@ mod tests {
             fs::create_dir_all(base.join("myapp")).unwrap();
             fs::write(base.join("myapp/app.conf"), text).unwrap();
             let file = EtcFile { path: "/etc/myapp/app.conf".into(), hash: hash(&base.join("myapp/app.conf")).unwrap(), mode, on_change: OnChange::default() };
-            (base, EtcState { path: String::new(), files: vec![file] })
+            (base, EtcState { path: String::new(), files: vec![file], secrets: Vec::new() })
         };
         let dest = root.join("etc/myapp/app.conf");
         let backup = root.join("etc/myapp/app.conf.nami-backup");
@@ -725,6 +1090,23 @@ mod tests {
         assert_eq!(fs::read_to_string(&dest).unwrap(), "theirs\n");
         assert!(!backup.exists());
         assert!(load(&state_file(&var)).is_empty());
+
+        // Managed, written anew by its own reload, and gone back from: what was there comes back, or
+        // the change before's.
+        activate(&root, &var, &b1, Some(&s1)).unwrap();
+        fs::write(&dest, "port=1\n").unwrap();
+        as_left(&root, &var).unwrap();
+        activate(&root, &var, &b1, None).unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "theirs\n");
+        assert!(!backup.exists());
+        activate(&root, &var, &b1, Some(&s1)).unwrap();
+        activate(&root, &var, &b2, Some(&s2)).unwrap();
+        fs::write(&dest, "port=2\n").unwrap();
+        as_left(&root, &var).unwrap();
+        activate(&root, &var, &b1, Some(&s1)).unwrap();
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "port = 1\n");
+        assert_eq!(fs::read_dir(root.join("etc/myapp")).unwrap().count(), 3, "app.conf, theirs, and the edit from before");
+        activate(&root, &var, &b1, None).unwrap();
 
         // Managed again, edited, then unmanaged: the edit stays.
         activate(&root, &var, &b1, Some(&s1)).unwrap();

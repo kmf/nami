@@ -336,7 +336,7 @@ pub(crate) fn plan_config(store: &Store, profiles: &Profiles, file: &std::path::
 }
 
 /// The plan, with what it built to get there.
-fn plan_built(store: &Store, profiles: &Profiles, file: &std::path::Path, locked: bool, upgrade: bool) -> Result<(crate::plan::Plan, crate::plan_try::Built)> {
+pub(crate) fn plan_built(store: &Store, profiles: &Profiles, file: &std::path::Path, locked: bool, upgrade: bool) -> Result<(crate::plan::Plan, crate::plan_try::Built)> {
     let cask_upgrade = if upgrade { casks::Upgrade::Newest } else { casks::Upgrade::No };
     apply_config_as(store, profiles, file, locked, upgrade, cask_upgrade, true, true)?.ok_or_else(|| {
         errors::coded_hint(errors::Code::Unsupported, format!("{}: on namiOS the system's file is the whole system, and --plan doesn't cover it yet; nothing was changed", file.display()), "`nami apply --system --dry-run` shows what would change.")
@@ -417,11 +417,12 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             machine::ignore_own_files(top);
         }
     }
-    let index = Index::load(&store).ok();
-    // Lint first: better to say what's wrong than to fail halfway.
-    let tier = if profiles.is_system() { config::Tier::System } else { config::Tier::User };
     let lock_path = lock::path_for(file);
     let mut old_lock = lock::load(&lock_path)?;
+    // (A deploy's packages are from the catalog its nami.lock names, on every server.)
+    let index = if crate::deploy::active() { crate::deploy::server::pinned_index(store, &old_lock, locked)? } else { Index::load(&store).ok() };
+    // Lint first: better to say what's wrong than to fail halfway.
+    let tier = if profiles.is_system() { config::Tier::System } else { config::Tier::User };
     // Your own file: its lock has the downloads you installed too.
     let mine = !profiles.is_system() && !profile::is_root() && same_file(file, &personal_config());
     // A name the catalog no longer has is left out, loudly, so a setup from a years-old repo
@@ -889,7 +890,7 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
     } else {
         None
     };
-    let source = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf()).display().to_string();
+    let source = crate::deploy::seen_as(&std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf())).display().to_string();
     let units = if service_list.is_empty() {
         None
     } else {
@@ -941,12 +942,39 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             if !services_skipped.is_empty() {
                 warnings.push(serde_json::json!({ "reason": "warning", "file": shown_file, "severity": "warning", "message": format!("leaving out the services ({}): they need systemd, which isn't running here", services_skipped.join(", ")) }));
             }
+            if crate::deploy::active() {
+                let unlocked: Vec<String> = cask_wanted.iter().map(|c| c.listed.clone()).chain(formula_wanted.iter().map(|f| f.name.clone())).filter(|p| !old_lock.packages.contains_key(p)).collect();
+                anyhow::ensure!(unlocked.is_empty(), "{}: {}: nami deploy doesn't lock Homebrew's casks and formulae", crate::deploy::seen_as(file).display(), tell::and_list(&unlocked));
+            }
+            let now = lock::load(&lock_path)?;
+            let mut lock = lock::Lock {
+                version: 1,
+                catalog: if upgrade || old_lock.catalog.is_none() { lock::catalog(&store.var_dir()) } else { old_lock.catalog.clone() },
+                packages: locked_now,
+                followed: followed_now,
+                downloads: downloads_now,
+                releases: releases_now,
+                conda: conda_now,
+                layers: now.layers,
+                sources: now.sources,
+                latest: now.latest,
+                ..old_lock.clone()
+            };
+            lock.keep_others(&old_lock, &others);
             let context = PlanContext { file, text: &text, base: &base, sources: &sources, warnings };
             let plan = plan_of(store, profiles, &context, &wanted, units.as_ref(), etc_files.as_ref())?;
-            return Ok(Some((plan, crate::plan_try::Built { wanted, home, units, etc: etc_files, base: base.clone() })));
+            return Ok(Some((plan, crate::plan_try::Built { wanted, home, units, etc: etc_files, lock, base: base.clone() })));
         }
         dry_run_report(store, profiles, file, &wanted, units.as_ref(), etc_files.as_ref())?;
         return Ok(None);
+    }
+    // The file is as it was, or an agent was held to its rules above: but nami.lock may say other
+    // versions, or lack one.
+    if profiles.is_system() {
+        let had = profiles.current_packages()?;
+        if wanted.iter().any(|w| !had.iter().any(|h| h.attr == w.attr && h.paths == w.paths)) {
+            crate::agents::may_upgrade_system()?;
+        }
     }
     let (from_flathub, flathub_left, flathub_now) = flathub::install_pinned(&from_flathub, &old_lock.flathub, upgrade);
     wanted.extend(from_flathub);
@@ -1035,7 +1063,10 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
         first: old_lock.first.clone(),
     };
     new_lock.keep_others(&old_lock, &others);
-    if locked {
+    if locked && crate::deploy::active() {
+        // (The repo's lock may still have a package its file no longer lists.)
+        anyhow::ensure!(new_lock.packages.iter().all(|(n, l)| old_lock.packages.get(n) == Some(l)), "nami.lock would change on this server");
+    } else if locked {
         anyhow::ensure!(new_lock.packages == old_lock.packages, "nami.lock would change; apply without --locked");
     } else if new_lock != old_lock {
         lock::save(&lock_path, &new_lock)?;
@@ -1133,10 +1164,12 @@ fn plan_of(store: &Store, profiles: &Profiles, cx: &PlanContext, wanted: &[Entry
     let have = profiles.current_packages()?;
     // The file whose packages: lists it: the last one read that has it.
     let lister = |entry: &str| -> Option<String> {
-        cx.sources.iter().rev().find(|s| s.listed.written.iter().any(|(n, _)| n == entry) || s.own.get("packages").and_then(serde_yaml::Value::as_sequence).is_some_and(|l| l.iter().any(|p| p.as_str() == Some(entry) || p.as_mapping().is_some_and(|m| m.values().any(|g| g.as_sequence().is_some_and(|g| g.iter().any(|x| x.as_str() == Some(entry)))))))).map(|s| s.name.clone())
+        cx.sources.iter().rev().find(|s| s.listed.written.iter().any(|(n, _)| n == entry) || s.own.get("packages").and_then(serde_yaml::Value::as_sequence).is_some_and(|l| l.iter().any(|p| p.as_str() == Some(entry) || p.as_mapping().is_some_and(|m| m.values().any(|g| g.as_sequence().is_some_and(|g| g.iter().any(|x| x.as_str() == Some(entry)))))))).map(|s| crate::deploy::seen_as(std::path::Path::new(&s.name)).display().to_string())
     };
     let package = |e: &Entry| Package { entry: e.attr.clone(), name: e.name.clone(), version: tell::name_version(&e.name).1, source: crate::plan::source_of(&e.attr), file: lister(&e.attr), paths: e.paths.clone() };
-    let mut plan = Plan { file: cx.file.display().to_string(), scope: if system { "system" } else { "user" }.into(), ..Default::default() };
+    // (A deployed file by its place once it's the computer's: the plan is the same wherever it was unpacked.)
+    let place = |f: &str| crate::deploy::seen_as(std::path::Path::new(f)).display().to_string();
+    let mut plan = Plan { file: place(&cx.file.display().to_string()), scope: if system { "system" } else { "user" }.into(), ..Default::default() };
     for e in &have {
         match wanted.iter().find(|w| w.attr == e.attr) {
             None => plan.packages.remove.push(Package { file: None, ..package(e) }),
@@ -1163,9 +1196,9 @@ fn plan_of(store: &Store, profiles: &Profiles, cx: &PlanContext, wanted: &[Entry
             }
         }
     };
-    let top = cx.file.display().to_string();
+    let top = place(&cx.file.display().to_string());
     for s in cx.sources {
-        add(s.name.clone(), None, crate::plan::file_effects(&s.own, system));
+        add(place(&s.name), None, crate::plan::file_effects(&s.own, system));
     }
     let systemd = !matches!(services::backend(store.root()), services::Backend::Unsupported(_));
     for p in plan.packages.add.iter().map(|p| (&p.entry, &p.file)).chain(plan.packages.change.iter().map(|c| (&c.entry, &c.file))) {
@@ -1181,8 +1214,9 @@ fn plan_of(store: &Store, profiles: &Profiles, cx: &PlanContext, wanted: &[Entry
     }
     plan.warnings = cx.warnings.clone();
     let lock_text = std::fs::read(lock::path_for(cx.file)).unwrap_or_default();
-    let catalog = lock::catalog(&store.var_dir()).map(|c| c.release.clone().or(c.source.clone().map(|s| format!("{s} {}", c.sha256))).unwrap_or(c.sha256)).unwrap_or_default();
-    let mut files: std::collections::BTreeMap<String, String> = cx.sources.iter().map(|s| (s.name.clone(), crate::plan::own_digest(&s.own))).collect();
+    let catalog = if crate::deploy::active() { lock::load(&lock::path_for(cx.file))?.catalog } else { lock::catalog(&store.var_dir()) };
+    let catalog = catalog.map(|c| c.release.clone().or(c.source.clone().map(|s| format!("{s} {}", c.sha256))).unwrap_or(c.sha256)).unwrap_or_default();
+    let mut files: std::collections::BTreeMap<String, String> = cx.sources.iter().map(|s| (place(&s.name), crate::plan::own_digest(&s.own))).collect();
     files.insert(top, crate::catalog::sha256_hex(cx.text.as_bytes()));
     plan.inputs = Inputs {
         files,
@@ -1490,8 +1524,9 @@ pub(crate) fn check(root: &std::path::Path, file: Option<PathBuf>, base: Option<
         let loose: Vec<String> = namis(&file).into_iter().filter(|n| !(yours && oldnames::is_named(n, config::USER_FILE))).collect();
         anyhow::ensure!(loose.is_empty(), "{}: {} at its top: what the computers share goes in {}/ as {} or {} (each lists ../{}/{})", file.display(), loose.join(", "), config::SHARED_DIR, config::SYSTEM_FILE, config::USER_FILE, config::SHARED_DIR, config::USER_FILE);
         let shared = file.join(config::SHARED_DIR);
-        let odd: Vec<String> = namis(&shared).into_iter().filter(|n| !oldnames::is_named(n, config::SYSTEM_FILE) && !oldnames::is_named(n, config::USER_FILE)).collect();
-        anyhow::ensure!(odd.is_empty(), "{}: {}: what's shared is {} (the computers') and {} (yours), nothing else", shared.display(), odd.join(", "), config::SYSTEM_FILE, config::USER_FILE);
+        // A set of any other name (shared/web.nami) says that it's one.
+        let odd: Vec<String> = namis(&shared).into_iter().filter(|n| !oldnames::is_named(n, config::SYSTEM_FILE) && !oldnames::is_named(n, config::USER_FILE)).filter(|n| std::fs::read_to_string(shared.join(n)).is_ok_and(|t| crate::lang::is(&t) && crate::lang::kind(&t) != Some("setup"))).collect();
+        anyhow::ensure!(odd.is_empty(), "{}: {}: what's shared is {} (the computers'), {} (yours), and sets (`setup web {{`)", shared.display(), odd.join(", "), config::SYSTEM_FILE, config::USER_FILE);
         let f: Vec<PathBuf> = config::computers(&file).iter().flat_map(|c| both(&file.join(c))).filter(|f| f.is_file()).collect();
         anyhow::ensure!(!f.is_empty(), "{}: no computers there (a folder per computer, named after it: <hostname>/system.nami and each person's <hostname>/<login>/user.nami)", file.display());
         f

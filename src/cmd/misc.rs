@@ -194,8 +194,21 @@ pub(crate) fn self_update(root: &std::path::Path, check: bool, json: bool) -> Re
 }
 
 /// This version's release notes, as they came with it (built in: nothing's fetched). With
-/// --json, `{"version", "notes"}`, notes null for a version that has none.
-pub(crate) fn self_update_notes(json: bool) -> Result<()> {
+/// --json, `{"version", "notes"}`, notes null for a version that has none. `since`: those of each
+/// release after it, as `releases` too.
+pub(crate) fn self_update_notes(json: bool, since: Option<&str>) -> Result<()> {
+    if let Some(since) = since {
+        anyhow::ensure!(since.split('.').count() == 3 && since.split('.').all(|p| p.parse::<u32>().is_ok()), "--since {since:?} isn't a version, such as 0.46.0");
+        let releases = selfupdate::notes_since(since);
+        if json {
+            let each: Vec<_> = releases.iter().map(|(v, n)| serde_json::json!({ "version": v, "notes": n.trim() })).collect();
+            println!("{}", serde_json::json!({ "version": selfupdate::CURRENT, "notes": selfupdate::NOTES.map(str::trim), "releases": each }));
+            return Ok(());
+        }
+        anyhow::ensure!(!releases.is_empty(), "no release after {since} up to nami {}", selfupdate::CURRENT);
+        println!("{}", releases.iter().map(|(v, n)| format!("# {v}\n\n{}", n.trim())).collect::<Vec<_>>().join("\n\n"));
+        return Ok(());
+    }
     let notes = selfupdate::NOTES.map(str::trim).filter(|n| !n.is_empty());
     if json {
         println!("{}", serde_json::json!({ "version": selfupdate::CURRENT, "notes": notes }));

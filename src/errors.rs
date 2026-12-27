@@ -254,7 +254,11 @@ pub fn classify(e: &anyhow::Error) -> (Code, Option<String>) {
         }
         None
     });
-    let code = code.unwrap_or_else(|| by_words(&format!("{e:#}")));
+    let text = format!("{e:#}");
+    if text.contains("No space left on device") {
+        return (Code::Failed, Some("Free some space on its disk: `nami gc` removes packages no change uses.".into()));
+    }
+    let code = code.unwrap_or_else(|| by_words(&text));
     (code, code.hint().map(str::to_string))
 }
 
@@ -337,6 +341,13 @@ pub const REASONS: &[(&str, Code, &str)] = &[
     ("invalid_file", Code::InvalidFile, "A nami file has problems. `problems` lists each one in the shape of `nami check --json`. `fix` is the first one's."),
     ("invalid_value", Code::InvalidFile, "A nami file has a wrong value, a value of the wrong kind, or YAML that doesn't read."),
     ("went_back", Code::Failed, "The change was made, then a service it started failed or the network went, so nami went back to the change before. `failed` names the services, `went_back_to` the change. The file is unchanged."),
+    ("secret_closed", Code::Denied, "The computer's key can't open a secret in its system.nami. `files` names the files, `computer` and `key` what `nami secret allow` takes. Nothing was changed."),
+    ("uncommitted", Code::Conflict, "`nami deploy` deploys a commit, and the config repo has changes that aren't in one. `files` names them. Nothing was changed."),
+    ("lock_written", Code::Conflict, "A nami.lock in the config repo lacked something. `nami deploy` wrote it and deployed nothing. The fix commits it."),
+    ("server_not_ready", Code::Failed, "A server can't be deployed to: `servers` has each one's `error`. Nothing was changed."),
+    ("contact_lost", Code::Failed, "A server made its change and wasn't reached over a new connection in time, so it went back."),
+    ("go_back_failed", Code::Failed, "A server's change failed, and it couldn't go back all the way."),
+    ("deploy_stopped", Code::Failed, "A deploy failed on a server. `servers` has each one's `result`."),
 ];
 
 /// The reason by the error's words, as one from the daemon is only text.
@@ -442,7 +453,7 @@ fn fixes_by_words(reason: &str, message: &str, hint: Option<&str>, args: &[Strin
             };
             let names: Vec<&String> = args.iter().skip(1).filter(|a| !a.starts_with('-')).collect();
             let mut fix = json!({
-                "description": if system { "Ask an administrator with `nami propose`, or ask the person to make the change" } else { "Ask the person to make the change, or to allow it in their agents.nami" },
+                "description": if what.starts_with("upgrade the computer") { "Ask an administrator to run it, or to allow `system` in /etc/nami/agents.nami" } else if system { "Ask an administrator with `nami propose`, or ask the person to make the change" } else { "Ask the person to make the change, or to allow it in their agents.nami" },
                 "ask": format!("May I {what}?"),
             });
             if system && !verb.is_empty() && !names.is_empty() {
@@ -632,6 +643,8 @@ mod tests {
         assert_eq!(classify(&anyhow::anyhow!("unknown package \"fooo\"; did you mean: foo")).0, Code::NotFound);
         assert_eq!(classify(&anyhow::anyhow!("Not changed: that needs an admin's password.")).0, Code::NeedsAdmin);
         assert_eq!(classify(&anyhow::anyhow!("Temporary failure in name resolution")).0, Code::Network);
+        let (code, hint) = classify(&anyhow::anyhow!("downloading /nix/store/x failed: No space left on device (os error 28)"));
+        assert!(code == Code::Failed && hint.unwrap().contains("nami gc"));
         assert_eq!(classify(&anyhow::anyhow!("user.nami: unknown key `pakages`")).0, Code::InvalidFile);
         assert_eq!(classify(&anyhow::anyhow!("system.nami:12: true or false, not the text \"yes\"")).0, Code::InvalidFile);
         assert_eq!(classify(&anyhow::anyhow!("writing it erases it: run in a terminal to say yes, or pass --yes")).0, Code::NeedsInput);
@@ -675,7 +688,7 @@ mod tests {
             assert!(CODES.iter().any(|(c, _)| c == code) && !about.is_empty());
         }
         let words: Vec<&str> = REASONS.iter().map(|(r, ..)| *r).collect();
-        assert_eq!(words, ["unknown_package", "ambiguous_name", "needs_approval", "needs_try", "try_failed", "plan_changed", "not_admin", "agent_not_allowed", "unknown_key", "unfree_blocked", "invalid_file", "invalid_value", "went_back"]);
+        assert_eq!(words, ["unknown_package", "ambiguous_name", "needs_approval", "needs_try", "try_failed", "plan_changed", "not_admin", "agent_not_allowed", "unknown_key", "unfree_blocked", "invalid_file", "invalid_value", "went_back", "secret_closed", "uncommitted", "lock_written", "server_not_ready", "contact_lost", "go_back_failed", "deploy_stopped"]);
     }
 
     #[test]

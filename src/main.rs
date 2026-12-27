@@ -41,6 +41,7 @@ mod doctor;
 mod config_edit;
 mod daemon;
 mod deb;
+mod deploy;
 mod dlopen;
 mod elf;
 mod errors;
@@ -104,6 +105,7 @@ mod layout;
 mod narinfo;
 mod net;
 mod nix;
+mod npm_global;
 mod openpgp;
 mod other_linux;
 mod plan;
@@ -268,6 +270,19 @@ fn uses_files(command: &Command) -> bool {
     }
 }
 
+/// Commands that move the computer's packages to other versions: an agent's rules come first,
+/// before nami itself or the catalog is updated on the way.
+fn upgrades_system(command: &Command, root: bool) -> bool {
+    match command {
+        Command::Upgrade { dry_run: false, flathub: false, system, mine, .. } => *system || root && !mine,
+        Command::Apply { upgrade: true, dry_run: false, plan: false, try_plan: false, file, system, user, .. } => {
+            *system || !user && (root || file.as_deref().is_some_and(cmd::files::is_system_config))
+        }
+        Command::SystemUse { upgrade: true, dry_run: false, .. } | Command::OsUpdate { set_up: false } | Command::OsGoLive => true,
+        _ => false,
+    }
+}
+
 /// Commands that only change something: with --json they print `{"ok": true}` when they're
 /// done, and nothing else on stdout.
 fn only_changes(command: &Command) -> bool {
@@ -322,6 +337,9 @@ fn run(cli: Parsed) -> Result<()> {
     } {
         agents::may_write_system()?;
     }
+    if upgrades_system(&cli.command, profile::is_root()) {
+        agents::may_upgrade_system()?;
+    }
     // (A scratch root's own files, never the real person's.)
     if uses_files(&cli.command) && (profile::is_root() || root == std::path::Path::new("/")) {
         bring::automatically(&root);
@@ -343,6 +361,18 @@ fn run(cli: Parsed) -> Result<()> {
     }
     if let Command::Catalog { command: CatalogCommand::Verify { path, key } } = &cli.command {
         return cmd::catalog::verify(path, key);
+    }
+    // Needs nothing of this computer's nami but the program.
+    if let Command::Deploy { command, targets, plan, plan_hash, yes, at_once, one_by_one, keep_going, dirty, upgrade, install_nami, ssh_config, json: _, why } = cli.command {
+        if let Some(cli::DeployCommand::Status { targets, ssh_config, json: _ }) = command {
+            return deploy::rollout::status(&root, &targets, ssh_config);
+        }
+        agents::set_why(why);
+        let at_once = if one_by_one { 1 } else { at_once };
+        return deploy::rollout::deploy(&root, &deploy::rollout::Options { targets, plan, at_once, yes, plan_hash, dirty, upgrade, install_nami, keep_going, ssh_config });
+    }
+    if let Command::DeployServer { op, id, base64 } = &cli.command {
+        return deploy::server::command(&root, op, id.as_deref(), *base64);
     }
     if let Command::Recipe { command: RecipeCommand::Show { address, system, json } } = &cli.command {
         return cmd::catalog::recipe_show(&root, address, *system || profile::is_root(), *json);
@@ -535,7 +565,7 @@ fn run(cli: Parsed) -> Result<()> {
         Command::Report { message, yes, no_files, show, json } => return cmd::misc::send_report(&root, message, yes, no_files, show, json),
         // Not under the lock: the new release's setup.sh runs nami commands that take it.
         // What's New, offline: namiOS's window after an update shows it (no store, no daemon).
-        Command::SelfUpdate { notes: true, json, .. } => return cmd::misc::self_update_notes(json),
+        Command::SelfUpdate { notes: true, json, since, .. } => return cmd::misc::self_update_notes(json, since.as_deref()),
         Command::SelfUpdate { check, json, .. } if profile::is_root() || !profile::is_admin() || check => return cmd::misc::self_update(&root, check, json),
         // Not under the lock: it runs `nami let-go`, which takes it.
         Command::SelfUninstall { yes, packages } => return cmd::self_uninstall::run(&root, yes, packages),
@@ -654,7 +684,7 @@ fn run(cli: Parsed) -> Result<()> {
         Command::SystemInit { from } => cmd::setup::system_init(&store, &profiles, from)?,
         Command::Doctor { json, .. } => cmd::misc::doctor(&store, &profiles, json)?,
         Command::Gc { old, keep, older_than, now, .. } => cmd::generations::gc(&store, &profiles, old, keep, older_than, now)?,
-        Command::AttachBundleRuntime { .. } | Command::Completions { .. } | Command::Backup { .. } | Command::Sync { .. } | Command::Desktop(_) | Command::Skill { .. } | Command::Mcp | Command::Proposals { .. } | Command::Propose { .. } | Command::Daemon | Command::OsGoLive | Command::StoreLock { .. } | Command::Secret { .. } | Command::Config { .. } | Command::Check { .. } | Command::Options { .. } | Command::Show { .. } | Command::Import { .. } | Command::Libraries { .. } | Command::Start { .. } | Command::AddToLauncher { .. } | Command::PackageInfo { .. } | Command::OpenPackage { .. } | Command::FileApps { .. } | Command::Search { .. } | Command::Info { .. } | Command::Versions { .. } | Command::Project { .. } | Command::Hook { .. } | Command::Try { .. } | Command::HookEnv { .. } | Command::Allow { .. } | Command::Up { .. } | Command::Down { .. } | Command::Logs { .. } | Command::Storage { .. } | Command::Keep { .. } | Command::Why { .. } | Command::State { .. } | Command::Adopt { .. } => unreachable!(),
+        Command::AttachBundleRuntime { .. } | Command::Completions { .. } | Command::Backup { .. } | Command::Sync { .. } | Command::Desktop(_) | Command::Skill { .. } | Command::Mcp | Command::Proposals { .. } | Command::Propose { .. } | Command::Daemon | Command::OsGoLive | Command::StoreLock { .. } | Command::Secret { .. } | Command::Config { .. } | Command::Check { .. } | Command::Options { .. } | Command::Show { .. } | Command::Import { .. } | Command::Libraries { .. } | Command::Start { .. } | Command::AddToLauncher { .. } | Command::PackageInfo { .. } | Command::OpenPackage { .. } | Command::FileApps { .. } | Command::Search { .. } | Command::Info { .. } | Command::Versions { .. } | Command::Project { .. } | Command::Hook { .. } | Command::Try { .. } | Command::HookEnv { .. } | Command::Allow { .. } | Command::Up { .. } | Command::Down { .. } | Command::Logs { .. } | Command::Storage { .. } | Command::Keep { .. } | Command::Why { .. } | Command::State { .. } | Command::Adopt { .. } | Command::Deploy { .. } | Command::DeployServer { .. } => unreachable!(),
     }
     Ok(())
 }
@@ -687,6 +717,28 @@ fn says_user(command: &Command) -> bool {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_upgrades_the_computer_is_an_agents_only_with_system() {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(what_upgrades_the_computer).unwrap().join().unwrap();
+    }
+
+    fn what_upgrades_the_computer() {
+        let is = |line: &str, root: bool| match Cli::try_parse_from(line.split(' ')) {
+            Ok(c) => upgrades_system(&c.command, root),
+            Err(e) => panic!("{line}: {e}"),
+        };
+        for line in ["nami upgrade --system", "nami apply --system --upgrade", "nami os-update", "nami os-go-live", "nami system-use --from /x --upgrade"] {
+            assert!(is(line, false) && is(line, true), "{line}");
+        }
+        // The computer's as root, the person's own without.
+        for line in ["nami upgrade", "nami apply --upgrade"] {
+            assert!(is(line, true) && !is(line, false), "{line}");
+        }
+        for line in ["nami upgrade --system --dry-run", "nami upgrade --dry-run", "nami upgrade --flathub", "nami apply --system --upgrade --plan", "nami apply --system --upgrade --dry-run", "nami apply --system --upgrade --try", "nami os-update --set-up", "nami apply --system", "nami update --refresh"] {
+            assert!(!is(line, false) && !is(line, true), "{line}");
+        }
+    }
+
     #[test]
     fn network_errors_are_for_later() {
         assert!(crate::errors::offline("fetching https://x/menu: Dns Failed: resolve dns name 'x:443'"));

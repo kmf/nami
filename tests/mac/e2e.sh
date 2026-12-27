@@ -844,8 +844,18 @@ step "an installer package Apple signed itself, with no checksum: cask:font-sf-m
 again nami install --yes cask:font-sf-mono || fail "nami didn't install font-sf-mono"
 grep -q "Signed by: Apple (" "$work/again.log" || fail "nami didn't say Apple signed the installer"
 /usr/sbin/pkgutil --pkgs | grep -qx com.apple.pkg.SFMonoFonts || fail "no receipt of SF Mono's installer"
-nami remove cask:font-sf-mono
-! /usr/sbin/pkgutil --pkgs | grep -qx com.apple.pkg.SFMonoFonts || fail "the receipt of SF Mono's installer is still there"
+# Twice: macOS keeps the receipts of Apple's own packages (System Integrity Protection), so the
+# second install has it from before.
+sfmono() { find /Library/Fonts -name 'SF-Mono-*' | grep . ; }
+sfmono || fail "SF Mono isn't in /Library/Fonts"
+for time in first second; do
+  nami remove cask:font-sf-mono 2>&1 | tee "$work/again.log" || fail "nami didn't remove font-sf-mono (the $time time)"
+  ! sfmono || fail "SF Mono is still in /Library/Fonts (the $time time)"
+  ! /usr/sbin/pkgutil --pkgs | grep -qx com.apple.pkg.SFMonoFonts || grep -q "macOS keeps the receipt com.apple.pkg.SFMonoFonts" "$work/again.log" || fail "the receipt of SF Mono's installer is still there, and nami didn't say so"
+  [ $time = second ] && break
+  again nami install --yes cask:font-sf-mono || fail "nami didn't install font-sf-mono a second time"
+  sfmono || fail "SF Mono isn't in /Library/Fonts the second time"
+done
 
 step "a font from nixpkgs: copied into ~/Library/Fonts, removed and undone with its package"
 nami install fira-code 2>&1 | tee "$work/fonts.log" || fail "nami didn't install fira-code"
@@ -1043,6 +1053,21 @@ nami env | grep -q 'GREETING' || fail "nami env has no GREETING"
 nami hook zsh | grep -q add-zsh-hook || fail "no zsh hook"
 command -v node >/dev/null 2>&1 && [ "$(command -v node)" != "${proj}" ] && echo "(node outside the project: $(command -v node))"
 cd "$work"
+
+step "npm -g with nixpkgs' Node.js: ~/.local, not the store"
+(cd "$proj" && nami run -- npm -g ls) | tee "$work/npm.log"
+grep -q "/.local/lib" "$work/npm.log" || fail "a project's npm -g isn't in ~/.local"
+nami install nodejs
+npm_=$HOME/.local/state/nami/profile/bin/npm
+i=0
+until "$npm_" install -g cowsay > "$work/npm.log" 2>&1; do
+  cat "$work/npm.log"; i=$((i + 1)); [ $i -lt 4 ] || fail "npm install -g cowsay"
+  sleep 15
+done
+"$npm_" -g ls | grep -q cowsay@ || fail "npm -g ls doesn't have cowsay"
+env -i HOME="$HOME" PATH=/usr/bin:/bin /bin/sh -c '. /nix/var/nami/nami.sh; cowsay hi' | grep -q '< hi >' || fail "npm's cowsay isn't on nami.sh's PATH"
+"$npm_" uninstall -g cowsay
+nami remove nodejs
 
 step "a project's environment: its folder by \$NAMI_PROJECT, the Mac's certificates"
 eproj=$work/env; mkdir -p "$eproj"

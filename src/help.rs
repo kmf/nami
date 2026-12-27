@@ -16,6 +16,7 @@ pub const DOCS: &str = "https://namios.dev/docs";
 pub const GROUPS: &[(&str, &[&str])] = &[
     ("Get started", &["install", "remove", "search", "info", "versions", "list", "upgrade", "update"]),
     ("Your setup", &["apply", "check", "config", "show", "options", "secret", "home", "layers", "import", "adopt"]),
+    ("Servers", &["deploy"]),
     ("Changes and backups", &["undo", "history", "diff", "why", "backup", "sync", "keep"]),
     ("Projects", &["new", "shell", "run", "try", "allow", "up", "down", "logs", "project"]),
     ("Ship your apps", &["bundle", "image", "build", "package", "push"]),
@@ -89,6 +90,12 @@ pub const EXAMPLES: &[(&str, &[(&str, &str)])] = &[
     ("config", &[
         ("Set a value", "nami config set env.EDITOR nvim"),
         ("Add to a list", "nami config add packages tree"),
+    ]),
+    ("deploy", &[
+        ("What would change on every server", "nami deploy --plan"),
+        ("Two servers", "nami deploy web1 web2"),
+        ("Every server whose files list the set shared/web.nami", "nami deploy web"),
+        ("Each server's commit, and what was changed since", "nami deploy status"),
     ]),
     ("undo", &[
         ("Undo the last change", "nami undo"),

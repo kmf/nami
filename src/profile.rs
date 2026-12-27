@@ -395,9 +395,12 @@ impl<'a> Profiles<'a> {
                 // What was changed outside nami is put back, without a generation: it would be
                 // the same as this one.
                 if self.files_need_repair(m) || self.services_need_repair(m) {
-                    self.activate_services_and_files(m)?;
+                    self.activate_services_and_files(m, None)?;
                     crate::tell::set_repaired();
                 }
+                // A profile made before npm's scripts (npm_global.rs) gets them.
+                let tree = self.dir.join(format!("{NAME}-{}", m.generation));
+                let _ = crate::npm_global::in_tree(self.store, &tree, &tree);
                 // Even so: a Mac app removed from Applications by hand comes back.
                 self.sync_mac_apps(m);
                 return Ok(None);
@@ -462,6 +465,31 @@ impl<'a> Profiles<'a> {
         Ok(g)
     }
 
+    /// The computer before nami's first change to it, for a deploy that goes back there: a
+    /// generation with nothing in it. Without a catalog to make one with, what nami put in place
+    /// is taken out and no generation is in use.
+    pub fn back_to_nothing(&self) -> Result<()> {
+        anyhow::ensure!(self.system, "a person's first change is undone with `nami undo`");
+        let index = Index::load(self.store).ok();
+        match self.commit_with(index.as_ref(), Vec::new(), Some(Vec::new()), Some(None), Some(Extras::default()), None) {
+            Ok(Some(g)) => {
+                let mut m = self.manifest(g)?;
+                m.config = None;
+                m.start = true;
+                self.write_manifest(g, &m)
+            }
+            Ok(None) => Ok(()),
+            Err(e) => {
+                crate::say!("no empty change could be made ({e:#}): nami's services and /etc files are taken out");
+                self.let_go()?;
+                for name in [NAME, RUNTIME] {
+                    let _ = fs::remove_file(self.dir.join(name));
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// System profile: make sure GPU drivers stay installed (a user needs
     /// them). A new generation only if they weren't already there.
     pub fn enable_graphics(&self, index: &Index) -> Result<()> {
@@ -515,6 +543,15 @@ impl<'a> Profiles<'a> {
                 self.link_tree(&src, path, &tmp)?;
             }
         }
+        // (A bin that is one package's whole folder becomes one of its own, for npm's scripts.)
+        let bin = tmp.join("bin");
+        if let Some(from) = fs::read_link(&bin).ok().filter(|_| bin.join("npm").symlink_metadata().is_ok()).map(|t| t.to_string_lossy().into_owned())
+            && let Some(dir) = self.dir_behind(&from) {
+                fs::remove_file(&bin)?;
+                fs::create_dir(&bin)?;
+                self.link_tree(&dir, &from, &bin)?;
+            }
+        crate::npm_global::in_tree(self.store, &tmp, &tree)?;
         fs::rename(&tmp, &tree)?;
         Ok(tree)
     }
@@ -602,6 +639,7 @@ impl<'a> Profiles<'a> {
         let manifest = self.manifest(generation)?;
         // Flathub's apps of the step before (they're outside the store: followed below).
         let was = if self.system { Vec::new() } else { self.current().ok().flatten().map(|m| m.packages).unwrap_or_default() };
+        let was_etc = if self.system { self.current().ok().flatten().and_then(|m| m.etc) } else { None };
         if self.system {
             self.store.set_caches(&manifest.caches)?;
         }
@@ -644,7 +682,27 @@ impl<'a> Profiles<'a> {
                 crate::bundle_app::follow(&crate::foreign::Places::here(), &was, &manifest.packages);
             }
         }
-        self.activate_services_and_files(&manifest)
+        self.activate_services_and_files(&manifest, was_etc.as_ref())
+    }
+
+    /// Before going back from change `from`, just made, to `to`: stops the services only `from` has,
+    /// while its programs are still the ones in use (a firewall's takes its rules down with one as it
+    /// stops), and takes the /etc files it wrote for its own, as they are.
+    pub fn stop_leaving(&self, from: u64, to: Option<u64>) {
+        if self.system && let Err(e) = crate::etc::as_left(self.store.root(), &self.store.var_dir()) {
+            crate::say!("going back: its /etc files: {e:#}");
+        }
+        let Some(target) = self.services_target().filter(|t| t.live && !t.launchd) else { return };
+        let units = |g: u64| self.manifest(g).ok().and_then(|m| m.services).map(|s| s.units.into_iter().map(|u| u.name).collect::<Vec<_>>()).unwrap_or_default();
+        let stay = to.map(units).unwrap_or_default();
+        let leave: Vec<String> = units(from).into_iter().filter(|u| !stay.contains(u)).collect();
+        if !leave.is_empty() {
+            let mut c = crate::services::systemctl();
+            if target.user {
+                c.arg("--user");
+            }
+            let _ = c.arg("stop").args(&leave).output();
+        }
     }
 
     /// Copies a Mac's apps with a window into Applications (mac_apps.rs). Never fails a change.
@@ -695,8 +753,8 @@ impl<'a> Profiles<'a> {
     }
 
     /// Units that go away stop first, while their files are still there, then the
-    /// files change, then units start or restart.
-    fn activate_services_and_files(&self, manifest: &Manifest) -> Result<()> {
+    /// files change, then units start or restart. `was`: the /etc files of the change before.
+    fn activate_services_and_files(&self, manifest: &Manifest, was: Option<&EtcState>) -> Result<()> {
         let Some(target) = self.services_target() else { return Ok(()) };
         let on_disk = |p: Option<&String>| p.map(|p| self.store.phys(p)).unwrap_or_default();
         // Which /etc files change, before they do: `restart-on:` restarts for them.
@@ -705,13 +763,14 @@ impl<'a> Profiles<'a> {
         for w in services.overrides() {
             crate::say!("{w}");
         }
-        crate::after_apply::watch(&services, self.system);
+        let restarts = if self.system { crate::etc::restarts(&etc_changed, manifest.etc.as_ref(), was) } else { Vec::new() };
+        crate::after_apply::watch(&services, &restarts, self.system);
         services.stop();
         let mut said = Vec::new();
         if self.system {
             said = crate::etc::activate(self.store.root(), &self.store.var_dir(), &on_disk(manifest.etc.as_ref().map(|e| &e.path)), manifest.etc.as_ref())?;
             said.extend(crate::etc::apply_now(self.store.root(), &etc_changed));
-            said.extend(crate::etc::run_changed(self.store.root(), &etc_changed, manifest.etc.as_ref()));
+            said.extend(crate::etc::run_changed(self.store.root(), &etc_changed, manifest.etc.as_ref(), was));
         }
         said.extend(services.finish()?);
         for line in said {
@@ -724,7 +783,7 @@ impl<'a> Profiles<'a> {
     /// (what's changed by hand stays; what nami's replaced comes back).
     pub fn let_go(&self) -> Result<()> {
         let none = Manifest { generation: 0, created: 0, packages: Vec::new(), runtime: Vec::new(), caches: Vec::new(), graphics: false, home: None, services: None, etc: None, config: None, start: false, from: None, by: None };
-        self.activate_services_and_files(&none)
+        self.activate_services_and_files(&none, self.current()?.and_then(|m| m.etc).as_ref())
     }
 
     /// `~/.local/state/nami/profile` -> this user's active profile, for shells and sessions.
@@ -1254,7 +1313,7 @@ pub fn is_root() -> bool {
     fs::metadata("/proc/self").map(|m| m.uid() == 0).unwrap_or(false)
 }
 
-fn normalize(path: &str) -> String {
+pub(crate) fn normalize(path: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
     for c in path.split('/') {
         match c {

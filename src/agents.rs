@@ -267,6 +267,9 @@ pub struct By {
     /// Why, in a sentence: `--why`, or NAMI_WHY.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// `nami deploy`: which commit of which config repo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy: Option<crate::deploy::Origin>,
 }
 
 impl By {
@@ -277,6 +280,9 @@ impl By {
             (Some(a), _) => parts.push(format!("by {a}")),
             (None, Some(p)) => parts.push(format!("by {p}")),
             (None, None) => {}
+        }
+        if let Some(d) = &self.deploy {
+            parts.push(format!("deployed {}", d.words()));
         }
         if let Some(s) = &self.session {
             parts.push(format!("session {s}"));
@@ -289,7 +295,7 @@ impl By {
 }
 
 /// A value from the environment, made safe to keep and show: one line, at most `max` chars.
-fn tidy(v: &str, max: usize) -> Option<String> {
+pub(crate) fn tidy(v: &str, max: usize) -> Option<String> {
     let t: String = v.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     let t: String = t.chars().take(max).collect();
     (!t.is_empty()).then_some(t)
@@ -320,7 +326,7 @@ pub fn by_in(env: &dyn Fn(&str) -> Option<String>, why: Option<String>, person: 
     let agent = agent_in(env);
     let session = agent.as_ref().and_then(|_| env("NAMI_AGENT_SESSION").and_then(|s| tidy(&s, 200)).or_else(|| SESSION_MARKERS.iter().find_map(|k| env(k).and_then(|s| tidy(&s, 200)))));
     let why = why.or_else(|| env("NAMI_WHY")).and_then(|w| tidy(&w, 300));
-    By { agent, person, session, why }
+    By { agent, person, session, why, deploy: None }
 }
 
 fn env_var(k: &str) -> Option<String> {
@@ -348,7 +354,7 @@ pub fn agent() -> Option<String> {
 pub fn by_now() -> By {
     // The daemon runs nami for the person who asked (NAMI_FOR); sudo says who ran it.
     let person = env_var("NAMI_FOR").or_else(|| crate::profile::is_root().then(|| env_var("SUDO_USER")).flatten()).or_else(crate::profile::login);
-    by_in(&env_var, WHY.lock().unwrap().clone(), person)
+    By { deploy: crate::deploy::origin(), ..by_in(&env_var, WHY.lock().unwrap().clone(), person) }
 }
 
 /// What one change does, said kind by kind.
@@ -477,9 +483,9 @@ pub fn change_in(profiles: &crate::profile::Profiles, file: &Path, applied_as: O
     let name = file.display().to_string();
     let now = Read::of(text, &name, base)?;
     let current = profiles.current()?;
-    let abs = |f: &Path| std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf());
+    let abs = |f: &Path| crate::deploy::seen_as(&std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf()));
     let was = current.as_ref().and_then(|m| Some((m, m.config.as_ref()?))).filter(|(_, c)| Path::new(&c.file) == abs(applied_as.unwrap_or(file)));
-    let old = was.and_then(|(m, c)| c.read.clone().or_else(|| Read::since(&c.text, &name, base, m.created)));
+    let old = was.and_then(|(m, c)| c.read.clone().or_else(|| Read::since(&c.text, &name, &crate::deploy::seen_as(base), m.created)));
     let old_files = current.as_ref().and_then(|m| m.home.as_ref()).map(|h| h.files.clone()).unwrap_or_default();
     let mut out = change_between(old.as_ref(), &now, &old_files, profiles.is_system(), &|p| catalog(index, p));
     // What it was isn't known: what's gone from the packages is.
@@ -629,7 +635,7 @@ fn places_of(views: &[&Value], sources: &[crate::flat::Source], base: &Path) -> 
         let at = Path::new(&s.name);
         if at.is_absolute() && at.parent().is_some_and(|d| !folders.iter().any(|(_, f)| same(f, d))) && at.file_name().is_some_and(|n| crate::oldnames::is_named(n, crate::build::RECIPE_FILE)) {
             let dir = at.parent().unwrap_or(at).to_path_buf();
-            folders.push((dir.display().to_string(), dir));
+            folders.push((crate::deploy::seen_as(&dir).display().to_string(), dir));
         }
     }
     for (name, dir) in folders {
@@ -702,6 +708,24 @@ pub fn may_write_system() -> anyhow::Result<()> {
     if no.is_empty() { Ok(()) } else { Err(needs_person(&agent, &no, &policy, true)) }
 }
 
+/// Before the computer's packages, or the versions in its nami.lock, move with its file unchanged
+/// (`nami upgrade --system`, `nami os-update`, an apply of a nami.lock that says others): an agent
+/// needs `system`. The daily update has no agent in its environment. A plan changes nothing.
+pub fn may_upgrade_system() -> anyhow::Result<()> {
+    let Some(agent) = agent() else { return Ok(()) };
+    upgrade_refused(&agent, &policy_for(true)?).map_or(Ok(()), Err)
+}
+
+fn upgrade_refused(agent: &str, policy: &Policy) -> Option<anyhow::Error> {
+    if policy.allow.contains(&Kind::System) {
+        return None;
+    }
+    let message = format!("{agent} may not do this without a person: upgrade the computer's packages. Nothing was changed");
+    // (Not a change to system.nami, so nothing to propose.)
+    let hint = format!("Ask an administrator to run it (sudo nami upgrade), or to allow `system` in {}. --dry-run shows the updates.", rules_said(policy, true));
+    Some(crate::errors::coded_hint(crate::errors::Code::NeedsPerson, message, hint))
+}
+
 fn catalog(index: Option<&crate::index::Index>, p: &str) -> (bool, Vec<crate::effects::Effect>) {
     let unfree = index.and_then(|i| i.get(crate::index::split_version(p).0).ok()).is_some_and(|pkg| pkg.unfree);
     (unfree, crate::effects::of_catalog(p))
@@ -763,6 +787,15 @@ pub fn needs_person(agent: &str, refused: &[String], policy: &Policy, system: bo
         format!("Ask the person to make the change, or to allow it with `allow` or `sources` in {}.", rules_said(policy, system))
     };
     crate::errors::coded_hint(crate::errors::Code::NeedsPerson, message, hint)
+}
+
+/// What this server's rules don't allow an agent of a deploy that makes `change`, each said, and
+/// the rules' file. Any deploy changes system.nami's folder, the rules themselves with it, so it
+/// takes `system` even when nothing the files set up changes. (A plan is made for an agent all the same.)
+pub fn refuses_deploy(mut change: Change) -> anyhow::Result<(Vec<String>, String)> {
+    change.add(Kind::System, "system.nami");
+    let policy = policy_for(true)?;
+    Ok((refused(&policy, &change), rules_said(&policy, true)))
 }
 
 /// Under `try-first: true`, the agent applying now and the rules' file: its apply needs a
@@ -934,7 +967,7 @@ mod tests {
         // An IDE's terminal sets CLAUDECODE alone: a person types there.
         assert_eq!(agent_in(&env(&[("CLAUDECODE", "1")])), None);
         let by = by_in(&env(&[("NAMI_AGENT", "test"), ("NAMI_AGENT_SESSION", "s-42\n"), ("NAMI_WHY", "for the search")]), None, Some("ada".into()));
-        assert_eq!(by, By { agent: Some("test".into()), person: Some("ada".into()), session: Some("s-42".into()), why: Some("for the search".into()) });
+        assert_eq!(by, By { agent: Some("test".into()), person: Some("ada".into()), session: Some("s-42".into()), why: Some("for the search".into()), deploy: None });
         assert_eq!(by.words(), "by test · session s-42 · “for the search”");
         let by = by_in(&env(&[("CLAUDE_CODE_CHILD_SESSION", "1"), ("CLAUDE_CODE_BRIDGE_SESSION_ID", "session_01ab")]), Some("--why wins".into()), None);
         assert_eq!((by.session.as_deref(), by.why.as_deref()), (Some("session_01ab"), Some("--why wins")));
@@ -1040,6 +1073,34 @@ mod tests {
 #[cfg(test)]
 mod merged_tests {
     use super::*;
+
+    /// A deploy that changes nothing but files in /etc/nami, the rules themselves say, takes `system`.
+    #[test]
+    fn a_deploy_always_takes_system() {
+        let policy = Policy { allow: KINDS.iter().map(|(k, ..)| *k).filter(|k| *k != Kind::System).collect(), ..Policy::default() };
+        let mut nothing = Change::default();
+        assert!(refused(&policy, &nothing).is_empty());
+        nothing.add(Kind::System, "system.nami");
+        assert_eq!(refused(&policy, &nothing), ["change system.nami"]);
+        // (This computer has no rules for the system, or an administrator's.)
+        if policy_for(true).is_ok_and(|p| p.from.is_none()) {
+            let (no, rules) = refuses_deploy(Change::default()).unwrap();
+            assert_eq!(no, ["change system.nami"]);
+            assert!(rules.ends_with("(there's none: nami's defaults)"), "{rules}");
+        }
+    }
+
+    #[test]
+    fn an_upgrade_of_the_computer_takes_system() {
+        let policy = |allow: &[Kind]| Policy { allow: allow.iter().copied().collect(), ..Policy::default() };
+        assert!(upgrade_refused("test", &policy(&[Kind::System])).is_none());
+        let e = upgrade_refused("test", &policy(&[Kind::Install, Kind::Remove, Kind::Settings])).unwrap();
+        let (code, hint) = crate::errors::classify(&e);
+        assert_eq!(code, crate::errors::Code::NeedsPerson);
+        assert!(e.to_string().contains("upgrade the computer's packages") && hint.unwrap().contains("sudo nami upgrade"));
+        // An agent has it only when it's allowed.
+        assert!(upgrade_refused("test", &Policy::default()).is_some());
+    }
 
     #[test]
     fn a_change_for_another_computer_is_one() {

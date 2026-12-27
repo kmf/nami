@@ -72,7 +72,7 @@ pub enum Request {
     },
 }
 
-pub const ADMIN_COMMANDS: &[&str] = &["install", "remove", "apply", "layers", "upgrade", "undo", "rollback", "gc", "self-update", "os-update", "system-init", "system-use", "update", "config", "new", "start-once", "package", "recipe"];
+pub const ADMIN_COMMANDS: &[&str] = &["install", "remove", "apply", "layers", "upgrade", "undo", "rollback", "gc", "self-update", "os-update", "system-init", "system-use", "update", "config", "new", "start-once", "package", "recipe", "deploy-server"];
 
 pub fn serve(root: &Path) -> Result<()> {
     let store = Store::open_direct(root, false)?;
@@ -93,6 +93,9 @@ pub fn serve(root: &Path) -> Result<()> {
         eprintln!("nami daemon: no link to {} at its old place: {e}", socket.display());
     }
     eprintln!("nami daemon: listening on {}", socket.display());
+    // A deploy this server didn't finish before it restarted goes back.
+    let ours = root.to_path_buf();
+    std::thread::spawn(move || crate::deploy::server::recover(&ours));
     // A thread per connection: a client that never asks holds up nobody, nor
     // does an admin's command, which locks the store itself.
     let turns = Turns::default();
@@ -442,6 +445,8 @@ pub fn asks_password(args: &[String]) -> Option<String> {
             args.get(2).map(|a| crate::community::folder_name(a).unwrap_or_else(|| a.clone())).unwrap_or_default()
         )),
         "remove" => Some(format!("{} {} being removed from the system, for everyone on this computer.", list(&named), if named.len() == 1 { "is" } else { "are" })),
+        // (Each step of one: a server that asks for a password can't be deployed to without root.)
+        "deploy-server" => Some("This server's settings are changing, for everyone on it (nami deploy).".into()),
         "undo" | "rollback" => Some("This computer is going back to an earlier change, for everyone on it.".into()),
         "start-once" => Some("This computer is starting an earlier version, once, for everyone on it.".into()),
         // (An admin's first login applies the computer's own file before
@@ -638,6 +643,9 @@ fn run_for_admin(conn: &UnixStream, writer: &Arc<Mutex<UnixStream>>, args: Vec<S
         }
         if args.first().is_some_and(|a| a == "new") {
             new_args_ok(&args)?;
+        }
+        if args.first().is_some_and(|a| a == "deploy-server") {
+            crate::deploy::server::args_ok(&args)?;
         }
         if args.first().is_some_and(|a| a == "recipe" || a == "package") {
             recipe_args_ok(&args)?;

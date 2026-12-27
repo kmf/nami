@@ -188,6 +188,10 @@ git add -A && git commit -m "laptop: add htop" && git push
 
 On the other computers, `nami apply github:ada/nami-config` pulls and applies the changes.
 
+## Deploy to servers
+
+[`nami deploy`](deploy.md) applies the folders of Linux servers from your computer over SSH. The servers need no checkout of the repo.
+
 ## Validate the repo
 
 `nami check` validates every computer's and person's file in the repo, and the files they include:

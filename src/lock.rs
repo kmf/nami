@@ -300,6 +300,11 @@ pub fn parse(text: &str) -> Result<Lock> {
     read(text.as_bytes(), &this_system())
 }
 
+/// A lock's text as `system` (`x86_64-linux`) reads it: another computer's, on this one.
+pub fn parse_for(text: &str, system: &str) -> Result<Lock> {
+    read(text.as_bytes(), system)
+}
+
 /// A lock's text, refused when a newer nami wrote it. One another kind of computer wrote has
 /// nothing of this one's packages yet, but what's the same on both.
 fn read(data: &[u8], system: &str) -> Result<Lock> {
@@ -339,7 +344,8 @@ fn read(data: &[u8], system: &str) -> Result<Lock> {
     Ok(lock)
 }
 
-pub fn save(path: &Path, lock: &Lock) -> Result<()> {
+/// The text `system` writes for a lock [`parse_for`] read as it.
+pub fn text_for(lock: &Lock, system: &str) -> Result<String> {
     #[derive(Serialize)]
     struct Written<'a> {
         version: u32,
@@ -375,10 +381,10 @@ pub fn save(path: &Path, lock: &Lock) -> Result<()> {
     let mut systems = lock.elsewhere.clone();
     let (system, top) = match lock.first.as_ref().and_then(|f| systems.remove_entry(f)) {
         Some((first, part)) => {
-            systems.insert(this_system(), lock.part());
+            systems.insert(system.to_string(), lock.part());
             (first, part)
         }
-        None => (this_system(), lock.part()),
+        None => (system.to_string(), lock.part()),
     };
     let written = Written {
         version: VERSION,
@@ -397,8 +403,11 @@ pub fn save(path: &Path, lock: &Lock) -> Result<()> {
         opened: &top.opened,
         systems,
     };
-    let mut data = serde_json::to_vec_pretty(&written)?;
-    data.push(b'\n');
+    Ok(serde_json::to_string_pretty(&written)? + "\n")
+}
+
+pub fn save(path: &Path, lock: &Lock) -> Result<()> {
+    let data = text_for(lock, &this_system())?.into_bytes();
     if fs::read(path).ok().as_deref() == Some(&data[..]) {
         return Ok(());
     }

@@ -611,6 +611,71 @@
     "long_about": "Serve people without root (run as root)\n\nServe users without root (run as root; install.sh sets up a service)",
     "subcommands": {}
   },
+  "deploy": {
+    "about": "Apply a config repo to your servers over SSH",
+    "after_help": "Examples:\n  # What would change on every server\n  $ nami deploy --plan\n\n  # Two servers\n  $ nami deploy web1 web2\n\n  # Every server whose files list the set shared/web.nami\n  $ nami deploy web\n\n  # Each server's commit, and what was changed since\n  $ nami deploy status",
+    "aliases": [],
+    "args": [
+      "Arg { id: \"targets\", help: Some(StyledStr(\"Servers, by their folder's name, or a shared set (`web`: every server whose files list shared/web.nami). Default: every server\")), action: Some(Append), value_parser: Some(ValueParser::string), settings: ArgFlags(0), val_names: [\"TARGETS\"], num_vals: Some(1..), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"plan\", help: Some(StyledStr(\"Show what would change on each server, and the hash of it all; change nothing\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), conflicts: [\"plan_hash\", \"yes\", \"upgrade\"], settings: ArgFlags(0), long: Some(\"plan\"), disp_ord: Some(1), val_names: [\"PLAN\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: [\"plan_hash\", \"yes\", \"upgrade\"]",
+      "Arg { id: \"plan_hash\", help: Some(StyledStr(\"Deploy without asking, only if every server's plan is still the one with this hash (`--plan` prints it)\")), action: Some(Set), value_parser: Some(ValueParser::string), conflicts: [\"upgrade\"], settings: ArgFlags(0), long: Some(\"plan-hash\"), disp_ord: Some(2), val_names: [\"HASH\"], num_vals: Some(1), help_heading: Some(None) } conflicts: [\"upgrade\"]",
+      "Arg { id: \"yes\", help: Some(StyledStr(\"Deploy to the servers named without asking. Without a name, only with --plan-hash\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), short: Some('y'), long: Some(\"yes\"), disp_ord: Some(3), val_names: [\"YES\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"at_once\", help: Some(StyledStr(\"How many servers to change at a time, after the first\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(0), long: Some(\"at-once\"), disp_ord: Some(4), val_names: [\"N\"], num_vals: Some(1), default_vals: [\"4\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"one_by_one\", help: Some(StyledStr(\"One server after another\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), conflicts: [\"at_once\"], settings: ArgFlags(0), long: Some(\"one-by-one\"), disp_ord: Some(5), val_names: [\"ONE_BY_ONE\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: [\"at_once\"]",
+      "Arg { id: \"keep_going\", help: Some(StyledStr(\"Go on with the others when a server isn't ready, or its change fails\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"keep-going\"), disp_ord: Some(6), val_names: [\"KEEP_GOING\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"dirty\", help: Some(StyledStr(\"Deploy the files as they are, with changes that aren't committed; the servers' history says so\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"dirty\"), disp_ord: Some(7), val_names: [\"DIRTY\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"upgrade\", help: Some(StyledStr(\"Write each server's nami.lock anew, with the newest packages, for you to commit; nothing is deployed\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"upgrade\"), disp_ord: Some(8), val_names: [\"UPGRADE\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"install_nami\", help: Some(StyledStr(\"Install nami on servers that don't have it, or update one that's too old, with nami's signed installer\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"install-nami\"), disp_ord: Some(9), val_names: [\"INSTALL_NAMI\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"ssh_config\", help: Some(StyledStr(\"An ssh configuration file other than ~/.ssh/config\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), long: Some(\"ssh-config\"), disp_ord: Some(10), val_names: [\"FILE\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"json\", help: Some(StyledStr(\"Print JSON: with --plan, each server's plan; else each server's result. An error is {\\\"error\\\": {...}}\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(11), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"why\", help: Some(StyledStr(\"Why, in a sentence: kept with the change on each server (NAMI_WHY too)\")), action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(0), long: Some(\"why\"), disp_ord: Some(12), val_names: [\"REASON\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": false,
+    "long_about": "Apply a config repo to your servers over SSH\n\nEach server is a folder of the config repo you're in (else the one in ~/.config/nami) with a system.nami. The folder's name is its ssh host: ~/.ssh/config says its address, login and key.\n\nEvery server plans the commit against its own state, the plans are shown, and you're asked once. They're applied one server first, then --at-once at a time, and a failure stops the rest. A server that can't be reached over a new connection within 60 s of its change goes back by itself.",
+    "subcommands": {
+      "help": {
+        "about": "Print this message or the help of the given subcommand(s)",
+        "after_help": null,
+        "aliases": [],
+        "args": [],
+        "hidden": false,
+        "long_about": null,
+        "subcommands": {}
+      },
+      "status": {
+        "about": "Each server: whether it's reachable, its change, the commit it has, what was changed since, and its failed units",
+        "after_help": null,
+        "aliases": [],
+        "args": [
+          "Arg { id: \"targets\", help: Some(StyledStr(\"Servers or sets, as `nami deploy` takes them. Default: every server\")), action: Some(Append), value_parser: Some(ValueParser::string), settings: ArgFlags(0), val_names: [\"TARGETS\"], num_vals: Some(1..), index: Some(1), help_heading: Some(None) } conflicts: []",
+          "Arg { id: \"ssh_config\", help: Some(StyledStr(\"An ssh configuration file other than ~/.ssh/config\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), long: Some(\"ssh-config\"), disp_ord: Some(0), val_names: [\"FILE\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+          "Arg { id: \"json\", help: Some(StyledStr(\"Print JSON\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(1), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+          "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+          "Arg { id: \"help\", help: Some(StyledStr(\"Print help\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+        ],
+        "hidden": false,
+        "long_about": null,
+        "subcommands": {}
+      }
+    }
+  },
+  "deploy-server": {
+    "about": "A server's side of `nami deploy`",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"op\", action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(1), val_names: [\"OP\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"id\", action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(0), long: Some(\"id\"), disp_ord: Some(0), val_names: [\"ID\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"base64\", action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"base64\"), disp_ord: Some(1), val_names: [\"BASE64\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": null,
+    "subcommands": {}
+  },
   "desktop": {
     "about": "Control the namiOS desktop from scripts",
     "after_help": null,
@@ -2137,6 +2202,7 @@
       "Arg { id: \"check\", help: Some(StyledStr(\"Only say whether there's a newer version\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"check\"), disp_ord: Some(0), val_names: [\"CHECK\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
       "Arg { id: \"json\", help: Some(StyledStr(\"Print JSON\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(1), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
       "Arg { id: \"notes\", help: Some(StyledStr(\"Print this version's release notes, which come with it (nothing is fetched)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), conflicts: [\"check\"], settings: ArgFlags(0), long: Some(\"notes\"), disp_ord: Some(2), val_names: [\"NOTES\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: [\"check\"]",
+      "Arg { id: \"since\", help: Some(StyledStr(\"With --notes: the notes of every release after this version, the newest first\")), action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(0), requires: [(IsPresent, \"notes\")], long: Some(\"since\"), disp_ord: Some(3), val_names: [\"VERSION\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
       "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
       "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
     ],

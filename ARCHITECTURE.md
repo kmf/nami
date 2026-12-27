@@ -450,7 +450,40 @@ nothing changes until an administrator runs `nami proposals apply`, through
 the daemon and polkit. `tests/agents.rs` drives the real binary in a scratch
 root.
 
-## 11. Module map
+## 11. Servers
+
+`nami deploy` ([docs/guide/deploy.md](docs/guide/deploy.md), `src/deploy/`)
+applies a config repo's servers over the computer's own `ssh`. A server runs
+nothing for it but `nami deploy-server <op>`: one JSON request on stdin, one
+marked line of JSON back (`wire.rs`).
+
+1. **Files.** `repo.rs` reads git's objects, never the checkout, so secrets git's
+   filter sealed stay sealed. Each server gets its folder, the folders its files
+   list, and pinned remote sets, as one NAR named by its sha256, unpacked in
+   `/nami/state/deploy/trees/<sha256>`. A path or link that leads out is refused on
+   both sides.
+2. **Plan.** `server.rs` runs `cmd::apply::plan_built` on the unpacked files with
+   `--locked`. `deploy::seen_as` gives them the paths they'll have in
+   `/etc/nami-config`, so units and hashes don't depend on where they were
+   unpacked, and `pinned_index` reads the catalog nami.lock names.
+3. **Locks.** What a nami.lock lacks is resolved by a server of that kind
+   (`deploy-server lock`), one server after another, each seeded with the others'
+   packages and catalog (`locks.rs`), and written in the person's working tree.
+4. **Apply.** `deploy-server apply` starts `deploy-server run <id>` with
+   `systemd-run` (else in a session of its own). It plans again, checks the hash,
+   keeps copies of `/etc/nami`, `/etc/nami-config` and the `/etc` files that change,
+   puts the files in place and applies. `after_apply::check` goes back for a failed
+   service. Then it waits for `deploy-server confirm`, which the deployer runs over a
+   new connection, and goes back without it.
+5. **Recovery.** `recover` goes back for a job whose process is gone: as the daemon
+   starts, and at the next `deploy-server` command.
+
+Its rights are the ssh login's: root, `sudo -n`, `doas -n`, or the daemon's `run`,
+which takes `deploy-server` with one of its ops (`server::OPS`) from an administrator
+polkit doesn't ask for a password. The server's own `agents.nami` decides what an agent
+deploys.
+
+## 12. Module map
 
 ### src/
 
@@ -494,6 +527,7 @@ root.
 - `bundle_app.rs` a bundle installed as one person's app
 
 **System and sharing the computer**
+- `deploy/` `nami deploy` (section 11): `repo.rs` a commit's servers and the files each needs · `ssh.rs` the computer's ssh · `wire.rs` what the two sides say · `locks.rs` nami.lock files that lack something · `rollout.rs` the command · `server.rs` a server's side (`nami deploy-server`)
 - `daemon.rs` the root daemon · `proposals.rs` proposed changes · `skill.rs` nami's Agent Skill
 - `selfupdate.rs` `nami self-update` · `auto_update.rs` the daily timer
 - `doctor.rs` `nami doctor` · `hardware.rs` hardware a package is for · `report.rs` `nami report`
@@ -545,7 +579,7 @@ into it as it is: `file_diff.rs`.
 | `action/` | the GitHub Action for `nami bundle` |
 | `examples/` | example user, project, service and package files, for `nami new` |
 
-## 12. Tests
+## 13. Tests
 
 - **Unit tests** sit next to their code (`#[cfg(test)]`, and
   `src/config/tests.rs`) and touch only temp folders: `cargo test --release`,

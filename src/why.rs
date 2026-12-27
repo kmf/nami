@@ -605,7 +605,7 @@ mod tests {
         let store = crate::store::Store::open_direct_readonly(&store_root).unwrap();
         let profiles = Profiles::system(&store);
         let e = |a: &str| crate::profile::Entry { attr: a.into(), name: a.into(), paths: Vec::new() };
-        let by = |agent: Option<&str>| Some(By { agent: agent.map(String::from), person: Some("ada".into()), session: agent.map(|_| "s-1".to_string()), why: None });
+        let by = |agent: Option<&str>| Some(By { agent: agent.map(String::from), person: Some("ada".into()), session: agent.map(|_| "s-1".to_string()), why: None, deploy: None });
         let dir = store.var_dir().join("profiles");
         std::fs::create_dir_all(&dir).unwrap();
         for (g, packages, from, who) in [(1u64, vec!["htop"], None, by(None)), (2, vec!["htop", "ripgrep"], Some(1), by(Some("test"))), (3, vec!["htop", "ripgrep", "cask:ghostty"], Some(2), None)] {

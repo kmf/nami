@@ -72,7 +72,7 @@ pub fn fallback() -> &'static str {
 /// [`fallback`] for fish, which reads no file of /etc's that nami writes on a Mac: its programs
 /// first on PATH, and the Mac's certificates (mac_certs.rs) for nixpkgs' programs, unless you chose others.
 pub fn fallback_fish() -> &'static str {
-    "if not contains -- \"$HOME/.local/state/nami/profile/bin\" $PATH\n    set -gx PATH \"$HOME/.local/state/nami/profile/bin\" /nix/var/nami/profiles/default/bin /nix/var/nami/bin $PATH\nend\nfor f in /nix/var/nami/ca-certificates.pem /etc/ssl/cert.pem\n    if test -z \"$NIX_SSL_CERT_FILE\"; and test -s $f\n        set -gx NIX_SSL_CERT_FILE $f\n    end\nend\n"
+    "if not contains -- \"$HOME/.local/state/nami/profile/bin\" $PATH\n    set -gx PATH \"$HOME/.local/state/nami/profile/bin\" /nix/var/nami/profiles/default/bin /nix/var/nami/bin $PATH\nend\nif not contains -- \"$HOME/.local/bin\" $PATH\n    set -gx PATH $PATH \"$HOME/.local/bin\"\nend\nfor f in /nix/var/nami/ca-certificates.pem /etc/ssl/cert.pem\n    if test -z \"$NIX_SSL_CERT_FILE\"; and test -s $f\n        set -gx NIX_SSL_CERT_FILE $f\n    end\nend\n"
 }
 
 #[cfg(test)]
