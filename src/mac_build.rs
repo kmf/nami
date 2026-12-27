@@ -91,7 +91,8 @@ impl Builder<'_> {
         let build_dir = top.join("build");
         fs::create_dir(&build_dir)?;
         let allowed = Allowed::of(job, fixed.is_some(), nix_outputs);
-        let renames = renames(outputs, alias, &build_dir.display().to_string());
+        let mut renames = renames(outputs, alias, &build_dir.display().to_string());
+        renames.extend(helpers(&job.inputs, |p| self.store.phys(p), top, alias)?);
         let mut job = job.clone();
         // nami's own builds name /build within a script too (build_kinds.rs, a package's tests).
         let value = |v: &str| if nix_outputs { renamed_env(v, &renames) } else { renamed_all(v, &renames) };
@@ -195,6 +196,36 @@ fn step_folder() -> Result<PathBuf> {
         }
     }
     bail!("no free folder for a build in {}", parent.display())
+}
+
+/// nixpkgs' scripts that take a path only in /nix/store, which is written in them: a step's
+/// outputs are in its folder. The step gets a copy of each that takes both, in the folder under
+/// the same name, so what names it is put back like an output's. What's returned is renamed.
+fn helpers(inputs: &[String], phys: impl Fn(&str) -> PathBuf, top: &Path, alias: &str) -> Result<Vec<(String, String)>> {
+    // The script, and each piece of it with what it becomes.
+    const SCRIPTS: [(&str, &[(&str, &str)]); 2] = [
+        ("remove-references-to", &[("s|^/nix/store/", "s|^/nix/[a-z0-9]*/")]),
+        ("nuke-refs", &[(r"m|^\Q/nix/store\E/", "m|^/nix/[a-z0-9]+/"), (r"s|\Q/nix/store\E/", "s|(/nix/(?:store|b[0-9a-f]{4}))/"), ("|/nix/store/eeee", r"|\$1/eeee")]),
+    ];
+    let mut out = Vec::new();
+    for input in inputs {
+        let base = base_name(input);
+        let Some((name, changes)) = SCRIPTS.iter().find(|(n, _)| base.get(33..) == Some(*n)) else { continue };
+        let Ok(mut text) = fs::read_to_string(phys(input).join("bin").join(name)) else { continue };
+        // (Another version of it, with none of them: as it is.)
+        if !changes.iter().all(|(from, _)| text.contains(from)) {
+            continue;
+        }
+        for (from, to) in *changes {
+            text = text.replace(from, to);
+        }
+        let bin = top.join(base).join("bin");
+        fs::create_dir_all(&bin)?;
+        fs::write(bin.join(name), text)?;
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755))?;
+        out.push((input.clone(), format!("{alias}/{base}")));
+    }
+    Ok(out)
 }
 
 /// What a step's paths become: each output's /nix/store path its own folder's, and Linux's
@@ -584,6 +615,35 @@ mod tests {
         // A job someone sent adds no rules of its own, and one Nix's parameters are in isn't read.
         assert_eq!(Allowed::of(&job(&[], Some(attrs)), false, false).rules, "");
         assert_eq!(Allowed::of(&job(&[("__sandboxProfile", "(allow file* (subpath (param \"X\")))")], None), true, true), Allowed { network: true, ..Default::default() });
+    }
+
+    #[test]
+    fn nixpkgs_scripts_take_a_steps_paths() {
+        let dir = std::env::temp_dir().join(format!("nami-mac-helpers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (h, own) = ("0123456789abcdfghijklmnpqrsvwxyz", "zyxwvsrqpnmlkjihgfdcba9876543210");
+        let script = |name: &str, text: &str| {
+            let base = format!("{h}-{name}");
+            fs::create_dir_all(dir.join("store").join(&base).join("bin")).unwrap();
+            fs::write(dir.join("store").join(&base).join("bin").join(name), text).unwrap();
+            format!("{STORE_DIR}/{base}")
+        };
+        // As nixpkgs has them (what signs a program again left out).
+        let remove = script("remove-references-to", "#!/bin/sh -e\nwhile getopts t: o; do\n  storeId=$(echo \"$OPTARG\" | sed -n \"s|^/nix/store/\\\\([a-z0-9]\\{32\\}\\\\)-.*|\\1|p\")\n  [ -n \"$storeId\" ] || { echo \"-t argument must be a Nix store path\"; exit 1; }\ndone\nshift $(($OPTIND-1))\nsed \"s|$storeId|eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|g\" \"$1\"\n");
+        let nuke = script("nuke-refs", "m|^\\Q/nix/store\\E/([a-z0-9]{32})-.*|\ns|\\Q/nix/store\\E/$excludes[a-z0-9]{32}-|/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-|g\n");
+        let other = script("jq", "/nix/store/");
+        let top = dir.join("b1f3e");
+        let phys = |p: &str| dir.join("store").join(base_name(p));
+        let r = helpers(&[remove.clone(), nuke.clone(), other], phys, &top, "/nix/b1f3e").unwrap();
+        assert_eq!(r, [(remove, format!("/nix/b1f3e/{h}-remove-references-to")), (nuke, format!("/nix/b1f3e/{h}-nuke-refs"))]);
+        fs::write(dir.join("file"), format!("a /nix/b1f3e/{own}-jq-dev/include b")).unwrap();
+        for path in [format!("/nix/b1f3e/{own}-jq-dev"), format!("/nix/store/{own}-jq-dev")] {
+            let out = Command::new("sh").arg(top.join(format!("{h}-remove-references-to/bin/remove-references-to"))).args(["-t", &path]).arg(dir.join("file")).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "a /nix/b1f3e/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-jq-dev/include b", "{path}: {out:?}");
+        }
+        let nuke = fs::read_to_string(top.join(format!("{h}-nuke-refs/bin/nuke-refs"))).unwrap();
+        assert_eq!(nuke, "m|^/nix/[a-z0-9]+/([a-z0-9]{32})-.*|\ns|(/nix/(?:store|b[0-9a-f]{4}))/$excludes[a-z0-9]{32}-|\\$1/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-|g\n");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
