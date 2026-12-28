@@ -90,10 +90,10 @@ pub(crate) enum Command {
         /// Re-resolve everything from the current catalog and update nami.lock
         #[arg(long)]
         upgrade: bool,
-        /// Show what would change (packages, services, /etc files) without switching anything; what's needed is still downloaded
+        /// Show what would change (packages, services, /etc files, macOS preferences) without switching anything; what's needed is still downloaded
         #[arg(long)]
         dry_run: bool,
-        /// Show the plan without changing anything: packages, downloads, builds, services, files and what each package sets up, with the plan's hash (--json: as data)
+        /// Show the plan without changing anything: packages, downloads, builds, services, files, macOS preferences and what each package sets up, with the plan's hash (--json: as data)
         #[arg(long, conflicts_with_all = ["dry_run", "plan_hash", "password_stdin"])]
         plan: bool,
         /// With --plan: what the file lists on another kind of computer (linux-x86, linux-arm, macos-x86, macos-arm), with the versions in nami.lock or that kind's catalog, which is downloaded for it

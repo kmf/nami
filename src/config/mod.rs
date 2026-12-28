@@ -54,7 +54,7 @@ pub struct Config {
     pub cleanup: Option<crate::cleanup::Policy>,
     #[serde(default)]
     pub home: Option<home::Home>,
-    /// GSettings/dconf: schema -> key -> value.
+    /// GSettings schema or macOS preference domain -> key -> value.
     #[serde(default)]
     pub settings: Option<crate::settings::Settings>,
     #[serde(default)]

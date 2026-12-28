@@ -115,6 +115,7 @@ pub struct Diff {
     pub home_added: Vec<String>,
     pub home_removed: Vec<String>,
     pub home_changed: Vec<String>,
+    pub settings: Vec<String>,
     pub services_added: Vec<String>,
     pub services_removed: Vec<String>,
     pub services_changed: Vec<String>,
@@ -131,7 +132,7 @@ impl Diff {
         self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
             && self.runtime_added.is_empty() && self.runtime_removed.is_empty()
             && self.caches_added.is_empty() && self.caches_removed.is_empty()
-            && self.home_added.is_empty() && self.home_removed.is_empty() && self.home_changed.is_empty()
+            && self.home_added.is_empty() && self.home_removed.is_empty() && self.home_changed.is_empty() && self.settings.is_empty()
             && self.services_added.is_empty() && self.services_removed.is_empty() && self.services_changed.is_empty()
             && self.files_added.is_empty() && self.files_removed.is_empty() && self.files_changed.is_empty()
     }
@@ -169,7 +170,7 @@ impl Diff {
         let mut caches = Vec::new();
         caches.extend(self.caches_added.iter().map(|c| format!("+ cache {c}")));
         caches.extend(self.caches_removed.iter().map(|c| format!("− cache {c}")));
-        crate::tell::grouped(&[("Apps", apps), ("Services", services), ("Files", files), ("Caches", caches)])
+        crate::tell::grouped(&[("Apps", apps), ("Services", services), ("Files", files), ("Settings", self.settings.clone()), ("Caches", caches)])
     }
 
     pub fn print(&self) {
@@ -202,6 +203,19 @@ impl<'a> Profiles<'a> {
 
     pub fn user(store: &'a Store, user: &str) -> Self {
         Profiles { store, dir: store.var_dir().join("profiles/per-user").join(user), system: false }
+    }
+
+    /// CFPreferences addresses the calling user even when nami targets a scratch root.
+    pub fn settings(&self, home: Option<&HomeState>, apply: bool) -> Result<Vec<String>> {
+        #[cfg(target_os = "macos")]
+        if !self.system && !is_root() && self.store.root() == Path::new("/") && !crate::config::another_kind() {
+            let dir = std::env::var_os("HOME").ok_or_else(|| anyhow!("missing HOME for user preferences"))?;
+            let empty = crate::settings::Settings::new();
+            return crate::mac_defaults::reconcile(Path::new(&dir), home.map(|h| &h.settings).unwrap_or(&empty), apply);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (home, apply);
+        Ok(Vec::new())
     }
 
     pub fn home_link_base(&self) -> PathBuf {
@@ -403,6 +417,9 @@ impl<'a> Profiles<'a> {
                 let _ = crate::npm_global::in_tree(self.store, &tree, &tree);
                 // Even so: a Mac app removed from Applications by hand comes back.
                 self.sync_mac_apps(m);
+                if !self.settings(m.home.as_ref(), true)?.is_empty() {
+                    crate::tell::set_repaired();
+                }
                 return Ok(None);
             }
             None if packages.is_empty() && home.is_none() && caches.is_empty() && services.is_none() && etc.is_none() => return Ok(None),
@@ -643,6 +660,8 @@ impl<'a> Profiles<'a> {
         if self.system {
             self.store.set_caches(&manifest.caches)?;
         }
+        // Refuse an unreadable backup or an unsupported preference before switching.
+        self.settings(manifest.home.as_ref(), false)?;
         // Runtime first: a profile must never point at newer apps than its drivers.
         for name in [RUNTIME, NAME] {
             if !self.dir.join(format!("{name}-{generation}")).is_dir() {
@@ -669,6 +688,7 @@ impl<'a> Profiles<'a> {
                 crate::say!("warning: couldn't update app menu entries in {}: {e:#}", dest.display());
             }
         self.sync_mac_apps(&manifest);
+        self.settings(manifest.home.as_ref(), true)?;
         // Switching a system under NAMI_ROOT must never edit the caller's home.
         if (!self.system || self.store.root() == Path::new("/"))
             && let Some(home_dir) = std::env::var_os("HOME") {
@@ -962,6 +982,12 @@ impl<'a> Profiles<'a> {
         d.caches_added = cb.difference(&ca).cloned().collect();
         d.caches_removed = ca.difference(&cb).cloned().collect();
 
+        if crate::index::MAC {
+            let empty = crate::settings::Settings::new();
+            let before = a.home.as_ref().map(|h| &h.settings).unwrap_or(&empty);
+            let after = b.home.as_ref().map(|h| &h.settings).unwrap_or(&empty);
+            d.settings = crate::mac_defaults::diff(before, after);
+        }
         let home_files = |m: &Manifest| m.home.as_ref().map(|h| h.files.iter().cloned().collect::<BTreeSet<_>>()).unwrap_or_default();
         let (ha, hb) = (home_files(&a), home_files(&b));
         d.home_added = hb.difference(&ha).cloned().collect();

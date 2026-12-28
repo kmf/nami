@@ -85,6 +85,7 @@ mod lock;
 mod log;
 mod machine;
 mod mac_apps;
+mod mac_defaults;
 mod mac_certs;
 mod mac_shells;
 mod mac_store;

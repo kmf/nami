@@ -848,6 +848,10 @@ fn activate_with(home_dir: &Path, link_base: &Path, state: Option<&HomeState>, k
     fs::create_dir_all(state_file.parent().unwrap())?;
     crate::store::write_atomic(&state_file, &serde_json::to_vec_pretty(&now)?)?;
     hook_shell_rcs_in(home_dir, Some(link_base), now.contains_key(".config/nami/env.sh"), now.contains_key(LOGIN_FILE), |sh| now.contains_key(&format!(".config/nami/shell.{sh}")))?;
+    // Only the active user's profile can apply macOS preferences safely.
+    if crate::index::MAC {
+        return Ok(());
+    }
     let none = crate::settings::Settings::new();
     crate::settings::activate(home_dir, state.map(|h| &h.settings).unwrap_or(&none))
 }

@@ -36,6 +36,9 @@ ureq = { version = "~3.5", default-features = false, features = ["rustls"] }
 # nami reads is in them, and every bundle's runtime is smaller.
 zstd = { version = "0.14", default-features = false, features = ["arrays"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFPreferences", "CFString", "CFNumber"] }
+
 [profile.release]
 lto = true
 strip = true

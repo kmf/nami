@@ -297,19 +297,33 @@ user ada {
     },
     Option_ {
         key: "settings",
-        kind: "schema { key value }",
-        summary: "Desktop settings (GNOME and other GSettings apps), applied with gsettings. Keys you remove are reset to their defaults; rollback restores earlier values. In system.nami they're what everyone starts with (each person can still change theirs); in user.nami, yours. A tuple or a dictionary is GVariant text, after `gvariant`; a relocatable schema takes its path, `schema:/path/`.",
+        kind: "schema or domain { key value }",
+        summary: "On macOS, set personal preferences directly in user.nami by bundle identifier or NSGlobalDomain. Use text, booleans, integers or decimals. Removing a key restores its original value if it still has the value nami set. On Linux, gsettings applies GNOME and other desktop settings. Removed keys reset to their defaults. Rollback restores earlier values. In system.nami they set defaults for everyone. In user.nami they apply to you. Write tuples and dictionaries as GVariant text after `gvariant` and give a relocatable schema its path, `schema:/path/`.",
         example: r#"user ada {
-	settings {
-		org.gnome.desktop.interface {
-			color-scheme "prefer-dark"
-			clock-format "24h"
+	on macos {
+		settings {
+			com.apple.dock {
+				autohide true
+				orientation "left"
+				autohide-delay 0.0
+			}
+			NSGlobalDomain {
+				KeyRepeat 2
+			}
 		}
-		org.gnome.desktop.wm.preferences {
-			num-workspaces 4
-		}
-		org.gnome.desktop.input-sources {  // GVariant text, for types other than text, numbers and lists
-			sources gvariant "[('xkb', 'us'), ('xkb', 'dk')]"
+	}
+	on linux {
+		settings {
+			org.gnome.desktop.interface {
+				color-scheme "prefer-dark"
+				clock-format "24h"
+			}
+			org.gnome.desktop.wm.preferences {
+				num-workspaces 4
+			}
+			org.gnome.desktop.input-sources {  // GVariant text, for types other than text, numbers and lists
+				sources gvariant "[('xkb', 'us'), ('xkb', 'dk')]"
+			}
 		}
 	}
 }"#,
