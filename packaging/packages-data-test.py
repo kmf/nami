@@ -153,7 +153,7 @@ class PackagesData(unittest.TestCase):
             json.dump([{"repo": "ada/nami-packages", "commit": "a" * 40, "dir": repo}], f)
         draw = os.path.join(self.dir, "draw")
         with open(draw, "w") as f:
-            f.write('#!/bin/sh\n[ -d "$1" ] && for l in light dark; do printf "\\211PNG\\r\\n\\032\\n" > "${4%.png}-$l.png"; done\n')
+            f.write('#!/bin/sh\n[ -d "$1" ] && for l in light dark; do printf "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\015IHDR\\0\\0\\001\\270\\0\\0\\001\\360" > "${4%.png}-$l.png"; done\n')
         os.chmod(draw, 0o755)
         pictures = [sys.executable, "-I", os.path.join(os.path.dirname(SCRIPT), "plugin-pictures.py"), "--list", os.path.join(self.site, "menu", "community.json"),
                     "--repos", repos, "--base", self.site, "--out", os.path.join(self.site, "menu", "plugins"), "--", draw]
@@ -161,7 +161,7 @@ class PackagesData(unittest.TestCase):
         live, files = self.run_it("pictured", with_one)
         got = json.loads(files[live["community"]])[0]["plugin"]
         self.assertTrue(os.path.exists(os.path.join(self.site, "menu", "plugins", got.pop("picture") + "-dark.png")))
-        self.assertEqual(got, want)
+        self.assertEqual(got, {**want, "size": [440, 496]})
         # Drawn before: not again. One outside its repo: never.
         self.assertIn("0 plugins drawn", subprocess.run(pictures, check=True, capture_output=True, text=True).stdout)
         shutil.rmtree(os.path.join(self.site, "menu", "plugins"))

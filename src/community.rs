@@ -1381,7 +1381,7 @@ const ALL_TIME: Duration = Duration::from_secs(200 * 60);
 /// Less room on the disk than this, and what's left isn't tested this time.
 const LEAST_ROOM: u64 = 2 << 30;
 /// The most packages of one repo that are listed.
-pub const MOST_IN_A_REPO: usize = 100;
+pub const MOST_IN_A_REPO: usize = 200;
 /// The status of one there was no time or room to test, or whose release couldn't be looked up: not shown, and tried the next time.
 pub const UNTESTED: &str = "untested";
 

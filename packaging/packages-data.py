@@ -70,7 +70,7 @@ the search with the catalog's: a JSON list, the most starred first, of
    ["tested_on"], ["plugin"]}
 (the bracketed ones only when there are some). "tested_on" is the day the index tested
 the commit. "plugin" is the plugin for namiOS's desktop it installs: {"id", "name", "about",
-["places"], ["hosts"], ["commands"], ["files"], ["runs"], ["picture"]}, its picture's files being
+["places"], ["hosts"], ["commands"], ["files"], ["runs"], ["picture"], ["size"]}, its picture's files being
 menu/plugins/<picture>-light.png and -dark.png. "effects" is what the package
 does besides installing its program (its services, files, shell lines,
 groups, builds, downloads), as the index works it out, and "effect_tags"
@@ -238,8 +238,11 @@ def plugin(r):
         e["files"] = True
     k = picture_key(r["address"], r.get("commit"))
     try:
-        get(f"{source}/menu/plugins/{k}-light.png")
+        png = get(f"{source}/menu/plugins/{k}-light.png")
         e["picture"] = k
+        # Its size in pixels (a PNG's first chunk): the widget's size on /plugins.
+        if isinstance(png, bytes) and png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) >= 24:
+            e["size"] = [int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")]
     except OSError:
         pass
     return e

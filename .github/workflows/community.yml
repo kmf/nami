@@ -143,14 +143,14 @@ jobs:
       - name: nami, its app and a software renderer
         run: |
           curl -fsSL https://namios.dev/install | sh -s -- --no-app
-          export PATH="/nix/var/nami/bin:$HOME/.local/state/nami/profile/bin:$PATH"
-          nami install --user --yes nami-gui mesa
+          # (nami-gui is a package for everyone: in system.nami.)
+          sudo env NAMI_TEST=1 /nix/var/nami/bin/nami install --yes nami-gui mesa
       - name: Draw the plugins
         env:
           WORK: ${{ runner.temp }}/community
           REPOS_SHA256: ${{ needs.discover.outputs.sha256 }}
         run: |
-          p=$HOME/.local/state/nami/profile
+          p=/nix/var/nami/profiles/default
           export PATH="$p/bin:$PATH" VK_DRIVER_FILES="$p/share/vulkan/icd.d/lvp_icd.x86_64.json"
           STEP=pictures sh packaging/community-update.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

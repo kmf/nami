@@ -62,7 +62,7 @@ pub enum DesktopCommand {
     /// The sound's volume: show it, or set it (40, +5, -5)
     #[command(allow_negative_numbers = true)]
     Volume {
-        /// A percentage (0-100), or a step (+5, -10)
+        /// A percentage (0-100, or 0-150 with over-amplification on), or a step (+5, -10)
         level: Option<String>,
     },
     /// Mute the sound (on), unmute it (off), or switch (toggle; the default)
@@ -206,7 +206,8 @@ pub fn level_of(said: &str, now: u32) -> Result<u32> {
     let bad = || coded(Code::InvalidArgs, format!("\"{said}\" isn't a volume: a percentage (40) or a step (+5, -5)"));
     let n = |s: &str| s.parse::<i64>().map_err(|_| bad());
     let v = if let Some(up) = t.strip_prefix('+') { now as i64 + n(up)? } else if t.starts_with('-') { now as i64 + n(t)? } else { n(t)? };
-    Ok(v.clamp(0, 100) as u32)
+    // (The desktop stops at 100 unless over-amplification is on.)
+    Ok(v.clamp(0, 150) as u32)
 }
 
 fn until_of(said: &str) -> Result<String> {
@@ -513,7 +514,7 @@ mod tests {
         assert_eq!(level_of("40%", 10).unwrap(), 40);
         assert_eq!(level_of("+5", 10).unwrap(), 15);
         assert_eq!(level_of("-15", 10).unwrap(), 0);
-        assert_eq!(level_of("250", 10).unwrap(), 100);
+        assert_eq!(level_of("250", 10).unwrap(), 150);
         let e = level_of("loud", 10).unwrap_err();
         assert_eq!(crate::errors::classify(&e).0, Code::InvalidArgs);
     }

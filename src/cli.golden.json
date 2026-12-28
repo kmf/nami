@@ -956,7 +956,7 @@
         "after_help": null,
         "aliases": [],
         "args": [
-          "Arg { id: \"level\", help: Some(StyledStr(\"A percentage (0-100), or a step (+5, -10)\")), action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(64), val_names: [\"LEVEL\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+          "Arg { id: \"level\", help: Some(StyledStr(\"A percentage (0-100, or 0-150 with over-amplification on), or a step (+5, -10)\")), action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(64), val_names: [\"LEVEL\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
           "Arg { id: \"json\", help: Some(StyledStr(\"Print JSON (errors too: {\\\"error\\\": {\\\"code\\\", \\\"message\\\", \\\"hint\\\"}})\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(2), long: Some(\"json\"), disp_ord: Some(18), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
           "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(82), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
           "Arg { id: \"help\", help: Some(StyledStr(\"Print help\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"

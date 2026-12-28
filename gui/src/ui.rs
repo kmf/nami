@@ -608,6 +608,11 @@ pub fn level(id: impl Into<ElementId>, percent: f32) -> Stateful<Div> {
         .child(div().absolute().top_0().left(px(knob - TRACK / 2.)).size(px(TRACK)).rounded_full().bg(rgb(color::level_knob())).shadow(knob_shadow()))
 }
 
+/// A mark at `x` on a level, such as 100% on one that goes on to 150%.
+pub fn level_mark(x: f32) -> Div {
+    div().absolute().top(px((TRACK - 8.) / 2.)).left(px(x - 1.)).w(px(2.)).h(px(8.)).rounded_full().bg(gpui::rgba(0x8080_80c0))
+}
+
 pub fn level_glyph(icon: &str) -> Div {
     div().absolute().top_0().left_0().w(px(GLYPH_ROOM)).h(px(TRACK)).flex().items_center().justify_center().child(crate::icons::glyph(icon, 14., color::on_accent()))
 }
