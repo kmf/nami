@@ -676,7 +676,12 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
         if depth == 0 {
             crate::blocked::reading(None);
         }
-        let (value, its_own) = loaded?;
+        let (mut value, its_own) = loaded?;
+        // (A Mac's preferences are only the person's own yet: the question before an install
+        // doesn't show a package's.)
+        if crate::lang::Facts::now().system == "macos" && let Some(m) = value.as_mapping_mut() {
+            m.remove("settings");
+        }
         // A person's own folder, or one from a repo: all of its personal part applies, anywhere.
         if scope == Scope::User && !named
             && let Some(n) = NAMED.with(|n| n.borrow().get(&real).cloned()) {

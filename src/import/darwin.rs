@@ -151,7 +151,7 @@ impl Reader {
             set.push(format!("`defaults write {domain} {k} {value}`"));
         }
         if !set.is_empty() {
-            self.found.skip(what, format!("macOS settings aren't in a nami file: {}", set.join(", ")));
+            self.found.skip(what, format!("macOS preferences go in `settings` in your user.nami, by domain (-g is NSGlobalDomain). The commands that set them: {}", set.join(", ")));
         }
     }
 

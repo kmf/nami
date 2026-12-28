@@ -547,6 +547,7 @@ pub fn describe(root: &Path, var_dir: &Path, new: Option<&EtcState>) -> Vec<Stri
         let kept = if !had && dest.symlink_metadata().is_ok() { format!("; the file there is kept as {}.nami-backup", s.path) } else { String::new() };
         out.push(format!("{} {} (it has a secret{kept})", if had { "update" } else { "write" }, s.path));
     }
+    out.extend(crate::tmpfiles::off(root, new).iter().map(crate::tmpfiles::Off::describe));
     out
 }
 
@@ -660,7 +661,9 @@ pub fn status(root: &Path, active: Option<&EtcState>) -> Vec<(String, bool)> {
     });
     let wrote = Wrote::read(&crate::migrate::var_dir(root));
     let secrets = active.into_iter().flat_map(|s| &s.secrets).map(|s| (s.path.clone(), !s.in_place(&root.join(s.path.trim_start_matches('/')), &wrote, None)));
-    plain.chain(secrets).collect()
+    // Its folders only when they're off: they're not files nami wrote.
+    let folders = crate::tmpfiles::off(root, active).into_iter().map(|o| (o.folder, true));
+    plain.chain(secrets).chain(folders).collect()
 }
 
 /// Make /etc under `root` match `new`, copying from the active generation's `.etc`.

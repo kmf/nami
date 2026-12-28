@@ -369,6 +369,39 @@ Every apply sets these values again. To manage a value outside nami, remove it f
 
 KDE, niri and sway store settings in files: use [home/](program-settings.md).
 
+## macOS preferences
+
+On a Mac, `settings` contains preferences, by the app's bundle identifier. `NSGlobalDomain` has the ones every app reads.
+
+`~/.config/nami/user.nami`
+
+```hcl
+user ada {
+  on macos {
+    settings {
+      NSGlobalDomain {
+        KeyRepeat 2
+      }
+      com.apple.dock {
+        autohide true
+        autohide-delay 0.0
+        orientation "left"
+      }
+    }
+  }
+}
+```
+
+- **Types**: text, `true` and `false`, integers (`0`) and decimals (`0.0`). Lists and dictionaries are not supported.
+- **Changes made elsewhere**: `nami apply` sets the values again. `nami apply --plan` lists the keys that differ.
+- **Removed keys**: the next apply restores the value from before nami set it. If another program changed the value since, nami leaves it. The earlier values are in `~/.local/state/nami/defaults.json`.
+- **Managed keys**: a key enforced by an administrator is skipped.
+- **When it takes effect**: some apps read their preferences only as they start. `killall Dock` restarts the Dock.
+
+To find a key, run `defaults read com.apple.dock` before and after changing the setting in the app.
+
+In `system.nami`, and in a package, `settings` is left out on a Mac. GSettings schemas such as `org.gnome.*` are left out as well.
+
 ## User services
 
 A service in `user.nami` runs as your account, in your session (`systemctl --user`).

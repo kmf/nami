@@ -25,6 +25,18 @@ use crate::build::{Recipe, Source, Sources};
 use crate::foreign::update::{self as gh, Release};
 use crate::lock::Pins;
 
+/// The release to build couldn't be looked up: no network, or GitHub's limit on lookups. It
+/// says nothing about the package.
+#[derive(Debug)]
+pub struct NoLookup(String);
+
+impl std::fmt::Display for NoLookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NoLookup {}
+
 pub const LATEST: &str = "latest";
 const SYSTEM: &str = crate::index::SYSTEM;
 
@@ -220,7 +232,7 @@ pub fn decide(name: &str, want: &Wanted, have: Option<&Pin>, others: &BTreeMap<S
                 None => Ask::Newest { prerelease: want.prerelease },
             };
             let rel = lookup(repo, ask).map_err(|e| match gh::not_reached(&e) {
-                Some(why) => anyhow!("{name} follows github.com/{repo}'s releases, and none is pinned for it here yet: couldn't look one up ({why})"),
+                Some(why) => NoLookup(format!("{name} follows github.com/{repo}'s releases, and none is pinned for it here yet: couldn't look one up ({why})")).into(),
                 None => e.context(format!("looking up github.com/{repo}'s releases")),
             })?;
             let rel = rel.ok_or_else(|| match &same {
@@ -396,8 +408,10 @@ mod tests {
         assert_eq!(pin, old);
         assert_eq!(said.as_deref(), Some("fd: couldn't look for a newer release (GitHub's limit on lookups is reached for now); it stays at 10.2.0"));
         // With nothing pinned there's nothing to keep: said, as an error.
-        let e = decide("fd", &musl(), None, &BTreeMap::new(), Mode::Pinned, &failing).unwrap_err().to_string();
-        assert!(e.contains("none is pinned for it here yet: couldn't look one up"), "{e}");
+        let e = decide("fd", &musl(), None, &BTreeMap::new(), Mode::Pinned, &failing).unwrap_err();
+        assert!(e.to_string().contains("none is pinned for it here yet: couldn't look one up"), "{e}");
+        // And told apart from a package that doesn't build, whatever is said around it.
+        assert!(e.context("in package.nami").downcast_ref::<NoLookup>().is_some());
         // Any other failure is an error, not a silent stay.
         let broken = |_: &str, _: Ask| -> Result<Option<Release>> { Err(anyhow!("api.github.com said 500")) };
         assert!(decide("fd", &musl(), Some(&old), &BTreeMap::new(), Mode::Upgrade, &broken).is_err());

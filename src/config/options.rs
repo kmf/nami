@@ -298,7 +298,7 @@ user ada {
     Option_ {
         key: "settings",
         kind: "schema { key value }",
-        summary: "Desktop settings (GNOME and other GSettings apps), applied with gsettings. Keys you remove are reset to their defaults; rollback restores earlier values. In system.nami they're what everyone starts with (each person can still change theirs); in user.nami, yours. A tuple or a dictionary is GVariant text, after `gvariant`; a relocatable schema takes its path, `schema:/path/`.",
+        summary: "Desktop settings (GNOME and other GSettings apps), applied with gsettings. Keys you remove are reset to their defaults; rollback restores earlier values. In system.nami they're what everyone starts with (each person can still change theirs); in user.nami, yours. A tuple or a dictionary is GVariant text, after `gvariant`; a relocatable schema takes its path, `schema:/path/`. On a Mac, in user.nami: preferences by bundle identifier, or NSGlobalDomain, each text, true/false or a number. A key you remove gets the value it had before, unless something else changed it since.",
         example: r#"user ada {
 	settings {
 		org.gnome.desktop.interface {
@@ -310,6 +310,14 @@ user ada {
 		}
 		org.gnome.desktop.input-sources {  // GVariant text, for types other than text, numbers and lists
 			sources gvariant "[('xkb', 'us'), ('xkb', 'dk')]"
+		}
+	}
+	on macos {
+		settings {
+			com.apple.dock {
+				autohide true
+				autohide-delay 0.0
+			}
 		}
 	}
 }"#,

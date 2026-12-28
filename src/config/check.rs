@@ -598,6 +598,12 @@ fn check_file_in(text: &str, name: &str, base: &Path, index: Option<&Index>) -> 
     for (schema, keys) in config.settings.iter().flatten() {
         for (key, value) in keys {
             let line = find_line(text, Some(schema), key).max(find_line(text, Some("settings"), schema));
+            if crate::lang::Facts::now().system == "macos" && !crate::mac_defaults::is_gsettings(schema) {
+                if let Err(e) = crate::mac_defaults::check(schema, key, value) {
+                    out.push(diag(line, Severity::Error, e.to_string(), None));
+                }
+                continue;
+            }
             if let Err(e) = crate::settings::gvariant(value) {
                 out.push(diag(line, Severity::Error, format!("settings.{schema}.{key}: {e}"), None));
                 continue;

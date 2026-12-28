@@ -1145,6 +1145,49 @@ if [ -n "$big" ]; then
   drop /nix/var/nami-measure sudo
 fi
 
+step "settings: macOS preferences, set, repaired, undone"
+cp "$uf" "$work/user.nami.before"
+defaults delete dev.namios.e2e 2>/dev/null || true
+defaults write dev.namios.e2e size -string big
+dock=$(defaults read com.apple.dock autohide 2>/dev/null || echo none)
+cat > "$uf" <<'EOF'
+user ada {
+	on macos {
+		settings {
+			dev.namios.e2e {
+				size 42
+				delay 0.25
+			}
+			com.apple.dock {
+				autohide true
+			}
+			org.gnome.desktop.interface {
+				color-scheme "prefer-dark"
+			}
+		}
+	}
+}
+EOF
+nami check "$uf" || fail "nami check refuses macOS preferences"
+nami apply --plan > "$work/prefs.log" 2>&1; cat "$work/prefs.log"
+grep -q '^Settings' "$work/prefs.log" && grep -q 'set dev.namios.e2e size' "$work/prefs.log" || fail "the plan doesn't list the preferences"
+[ "$(defaults read dev.namios.e2e size)" = big ] || fail "a plan wrote a preference"
+nami apply 2>&1 | tee "$work/prefs.log"
+grep -q "leaving out settings (desktop settings)" "$work/prefs.log" || fail "GNOME's settings weren't said to be left out"
+[ "$(defaults read-type dev.namios.e2e size)" = "Type is integer" ] && [ "$(defaults read dev.namios.e2e size)" = 42 ] || fail "size isn't 42"
+[ "$(defaults read dev.namios.e2e delay)" = 0.25 ] && [ "$(defaults read com.apple.dock autohide)" = 1 ] || fail "delay or autohide isn't set"
+! defaults read org.gnome.desktop.interface 2>/dev/null || fail "GNOME's settings were written as preferences"
+defaults write dev.namios.e2e size -int 7
+nami apply
+[ "$(defaults read dev.namios.e2e size)" = 42 ] || fail "a preference changed elsewhere wasn't set again"
+nami undo
+[ "$(defaults read dev.namios.e2e size)" = big ] || fail "undo didn't put back the value from before nami"
+! defaults read dev.namios.e2e delay 2>/dev/null || fail "undo left a preference that wasn't there before"
+[ "$(defaults read com.apple.dock autohide 2>/dev/null || echo none)" = "$dock" ] || fail "undo didn't put back the Dock's"
+cp "$work/user.nami.before" "$uf"
+nami apply
+defaults delete dev.namios.e2e
+
 step "user.nami: apply, history, diff, undo"
 cat > "$uf" <<'EOF'
 from nixpkgs import {

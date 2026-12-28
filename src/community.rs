@@ -1159,6 +1159,8 @@ pub struct Tested {
     pub failed: Option<String>,
     /// The last lines the step that failed printed.
     pub output: Vec<String>,
+    /// It failed only because the release it follows couldn't be looked up now.
+    pub no_lookup: bool,
 }
 
 /// How a recipe is tested. `build`: None reads it only (unit tests); Some builds what it
@@ -1177,14 +1179,14 @@ pub fn test_folder(dir: &Path, index: Option<&crate::index::Index>, build: Optio
         .map(|d| if d.line > 0 { format!("line {}: {}", d.line, d.message) } else { d.message })
         .collect();
     if let Some(p) = problems.first() {
-        return Tested { passed, output: failed::clean(&problems.join("\n")), failed: Some(format!("doesn't read: {p}")) };
+        return Tested { passed, output: failed::clean(&problems.join("\n")), failed: Some(format!("doesn't read: {p}")), no_lookup: false };
     }
     let shown = match read_folder(dir) {
         Ok(s) => s,
-        Err(e) => return Tested { passed, output: failed::clean(&format!("{e:#}")), failed: Some(format!("doesn't read: {e:#}")) },
+        Err(e) => return Tested { passed, output: failed::clean(&format!("{e:#}")), failed: Some(format!("doesn't read: {e:#}")), no_lookup: false },
     };
     passed.push("parses".into());
-    let Some(builder) = build else { return Tested { passed, failed: None, output: Vec::new() } };
+    let Some(builder) = build else { return Tested { passed, failed: None, output: Vec::new(), no_lookup: false } };
     let mut built = Vec::new();
     if shown.builds {
         match builder.build(dir) {
@@ -1195,7 +1197,7 @@ pub fn test_folder(dir: &Path, index: Option<&crate::index::Index>, build: Optio
             Err(e) => {
                 let said = format!("{e:#}");
                 let logs = crate::layout::cache(&builder.store().var_dir()).join("logs");
-                return Tested { passed, output: failed::build_output(&said, &logs), failed: Some(short(&format!("doesn't build: {said}"))) };
+                return Tested { passed, output: failed::build_output(&said, &logs), failed: Some(short(&format!("doesn't build: {said}"))), no_lookup: e.downcast_ref::<crate::follow::NoLookup>().is_some() };
             }
         }
     }
@@ -1208,10 +1210,10 @@ pub fn test_folder(dir: &Path, index: Option<&crate::index::Index>, build: Optio
         let ran = sandbox.and_then(|s| run_checks(&checks, &s));
         match ran {
             Ok(()) => passed.push("checks".into()),
-            Err(e) => return Tested { passed, output: failed::clean(&format!("{e:#}")), failed: Some(short(&format!("{e:#}"))) },
+            Err(e) => return Tested { passed, output: failed::clean(&format!("{e:#}")), failed: Some(short(&format!("{e:#}"))), no_lookup: false },
         }
     }
-    Tested { passed, failed: None, output: Vec::new() }
+    Tested { passed, failed: None, output: Vec::new(), no_lookup: false }
 }
 
 /// Whether the test runs its checks.nami. A recipe that sets something up (services, files,
@@ -1364,7 +1366,7 @@ const ALL_TIME: Duration = Duration::from_secs(200 * 60);
 const LEAST_ROOM: u64 = 2 << 30;
 /// The most packages of one repo that are listed.
 pub const MOST_IN_A_REPO: usize = 100;
-/// The status of one there was no time or room to test: not shown, and tried the next time.
+/// The status of one there was no time or room to test, or whose release couldn't be looked up: not shown, and tried the next time.
 pub const UNTESTED: &str = "untested";
 
 /// What a package of a repo being listed does, for the list: its own effects, then those of the
@@ -1404,7 +1406,7 @@ pub fn with_results(list: &mut List, found: &[Found], tested: &List, before: Opt
                 Some(b) => *r = b.clone(),
                 None => {
                     r.status = UNTESTED.into();
-                    r.reason = Some("no time to test it yet".into());
+                    r.reason = Some("not tested yet".into());
                     r.tested_on.clear();
                 }
             },
@@ -1475,6 +1477,11 @@ pub fn make_saving(found: &[Found], before: Option<&List>, made: &str, index: Op
             }
             let mut tested = test_folder(&folder, index, build, true);
             crate::build::until(None);
+            // Its entry stays as it was, or waits for the next time.
+            if tested.no_lookup {
+                eprintln!("  not tested: {}", tested.failed.unwrap_or_default());
+                continue;
+            }
             let mut r = entry(f, &path, dir, &mut tested, index);
             r.tested_on = made.get(..10).unwrap_or_default().to_string();
             if !r.listed() {

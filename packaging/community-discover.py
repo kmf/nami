@@ -53,6 +53,9 @@ MAX_DOWNLOAD = 60 << 20
 MAX_UNPACKED = 400 << 20
 MAX_KEPT = 20 << 20
 MAX_FILES = 5000
+# The same for a repo with a package that builds from the repo's other files (`source ../..`).
+MAX_KEPT_WHOLE = 100 << 20
+MAX_FILES_WHOLE = 20_000
 MAX_ALL = 4 << 30
 
 
@@ -149,10 +152,36 @@ class Unpacked(io.RawIOBase):
 
 
 def unpack(data, dest):
-    """A codeload tarball, its top folder stripped; nothing outside dest, no links. Returns
-    how much it wrote."""
+    """A codeload tarball's package folders, its top folder stripped; nothing outside dest, no
+    links. All of the repo where a package reaches out of packages/, as one that builds its own
+    repo's code does. Returns how much it wrote."""
+    wrote = unpack_some(data, dest, False)
+    if not reaches_out(dest):
+        return wrote
+    try:
+        return unpack_some(data, dest, True)
+    except ValueError as e:
+        # (Its other packages are still read; the one that needs the rest says it doesn't build.)
+        print(f"{os.path.basename(dest)}: only its package folders ({e})", file=sys.stderr)
+        shutil.rmtree(dest)
+        return unpack_some(data, dest, False)
+
+
+def reaches_out(dest):
+    """Whether a package file there names something above packages/."""
+    for at, _, names in os.walk(dest):
+        for n in names:
+            if n in ("package.nami", "package.nami.yaml", "recipe.nami"):
+                with open(os.path.join(at, n), encoding="utf-8", errors="replace") as f:
+                    if re.search(r"\.\./\.\.(?![\w.])", f.read()):
+                        return True
+    return False
+
+
+def unpack_some(data, dest, whole):
     os.makedirs(dest, exist_ok=True)
     kept = files = 0
+    most, most_files = (MAX_KEPT_WHOLE, MAX_FILES_WHOLE) if whole else (MAX_KEPT, MAX_FILES)
     with tarfile.open(fileobj=Unpacked(data), mode="r|") as t:
         for m in t:
             parts = m.name.split("/", 1)
@@ -162,11 +191,11 @@ def unpack(data, dest):
             if rel.startswith("..") or os.path.isabs(rel) or not (m.isfile() or m.isdir()):
                 continue
             # Only what the list reads: package folders.
-            if not (rel == "packages" or rel.startswith("packages/") or rel.startswith("examples")):
+            if not whole and not (rel == "packages" or rel.startswith("packages/") or rel.startswith("examples")):
                 continue
             kept, files = kept + m.size, files + 1
-            if kept > MAX_KEPT or files > MAX_FILES:
-                raise ValueError(f"its packages are more than {MAX_KEPT >> 20} MB or {MAX_FILES} files")
+            if kept > most or files > most_files:
+                raise ValueError(f"its {'files' if whole else 'packages'} are more than {most >> 20} MB or {most_files} files")
             target = os.path.join(dest, rel)
             if m.isdir():
                 os.makedirs(target, exist_ok=True)
@@ -174,6 +203,8 @@ def unpack(data, dest):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with t.extractfile(m) as src, open(target, "wb") as out:
                 shutil.copyfileobj(src, out)
+            # (A build runs the repo's scripts, as in the tarball nami installs from.)
+            os.chmod(target, 0o755 if m.mode & 0o100 else 0o644)
     return kept
 
 

@@ -40,6 +40,10 @@ pub struct Home {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub aliases: BTreeMap<String, String>,
+    /// The person's macOS preferences, by domain and key: their file's `settings`, on a Mac
+    /// (src/cmd/apply.rs mac_only).
+    #[serde(skip)]
+    pub defaults: crate::settings::Settings,
     /// `bash`/`zsh`/`fish` -> lines run at the end of that interactive shell's startup.
     #[serde(default)]
     pub shell: BTreeMap<String, String>,
@@ -102,7 +106,7 @@ pub fn secret_file(rel: &str, value: &Value) -> Result<SecretFile> {
 
 /// A generation's home: the store path with the rendered files, and the top-level entries
 /// linked into ~.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HomeState {
     pub path: String,
     pub files: Vec<String>,
@@ -116,10 +120,17 @@ pub struct HomeState {
     pub secret_env: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: crate::settings::Settings,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub defaults: crate::settings::Settings,
 }
 
 /// Render `home` and add it to the store. Secrets are only checked here, never written.
 pub fn build(store: &Store, home: &Home, base: &Path, settings: crate::settings::Settings) -> Result<HomeState> {
+    for (domain, keys) in &home.defaults {
+        for (key, value) in keys {
+            crate::mac_defaults::check(domain, key, value)?;
+        }
+    }
     let dir = store.cache_dir().join(format!("home-build-{}", std::process::id()));
     if dir.exists() {
         crate::store::remove_tree(&dir)?;
@@ -187,7 +198,7 @@ pub fn build(store: &Store, home: &Home, base: &Path, settings: crate::settings:
         files.sort();
         mutable.sort();
         let path = store.add_path(&dir, "home-files")?;
-        Ok(HomeState { path, files, mutable, modes, secret_files, secret_env, settings })
+        Ok(HomeState { path, files, mutable, modes, secret_files, secret_env, settings, defaults: home.defaults.clone() })
     })();
     crate::store::remove_tree(&dir)?;
     result
@@ -1350,7 +1361,7 @@ servers:
         fs::create_dir_all(&home).unwrap();
         let keys = crate::secrets::Keys::of(age::x25519::Identity::generate());
         for bad in ["../outside", ".config/../../outside", "/etc/x"] {
-            let mut state = HomeState { path: tmp.display().to_string(), files: Vec::new(), mutable: Vec::new(), modes: Default::default(), secret_files: Vec::new(), secret_env: Vec::new(), settings: Default::default() };
+            let mut state = HomeState { path: tmp.display().to_string(), ..Default::default() };
             state.files.push(bad.into());
             assert!(activate_with(&home, &tmp, Some(&state), &keys).is_err(), "{bad}");
             state.files.clear();
@@ -1381,7 +1392,7 @@ servers:
         symlink(&repo, generation.join(".config/zed/settings.json")).unwrap();
         symlink(&notes, generation.join("notes.txt")).unwrap();
         let keys = crate::secrets::Keys::of(age::x25519::Identity::generate());
-        let state = HomeState { path: String::new(), files: vec![".config/zed/settings.json".into(), "notes.txt".into()], mutable: Vec::new(), modes: Default::default(), secret_files: Vec::new(), secret_env: Vec::new(), settings: Default::default() };
+        let state = HomeState { files: vec![".config/zed/settings.json".into(), "notes.txt".into()], ..Default::default() };
         let dest = home.join(".config/zed/settings.json");
         let apply = || activate_with(&home, &generation, Some(&state), &keys).unwrap();
         // The app saves over the link: a file of its own, as a rename leaves it.
@@ -1465,7 +1476,7 @@ servers:
         let token = crate::secrets::marked_for("ghp_123", &public);
         let files: Mapping = serde_yaml::from_str(&format!(".config/rclone/rclone.conf:\n  s3: {{ type: s3, secret_access_key: '{}' }}\n.netrc: {{ content: '{}', mode: '0400' }}\n", crate::secrets::marked_for("AKIA", &public), crate::secrets::marked_for("machine x password y\n", &public))).unwrap();
         let secret_files: Vec<SecretFile> = files.iter().map(|(k, v)| secret_file(k.as_str().unwrap(), v).unwrap()).collect();
-        let state = HomeState { path: tmp.display().to_string(), files: Vec::new(), mutable: Vec::new(), modes: Default::default(), secret_files, secret_env: vec![("GITHUB_TOKEN".into(), token)], settings: Default::default() };
+        let state = HomeState { path: tmp.display().to_string(), secret_files, secret_env: vec![("GITHUB_TOKEN".into(), token)], ..Default::default() };
         let home = tmp.join("home");
         fs::create_dir_all(&home).unwrap();
         activate_with(&home, &tmp, Some(&state), &keys).unwrap();
@@ -1543,7 +1554,7 @@ servers:
         symlink(old_base.join(".config/app/conf"), home.join(".config/app/conf")).unwrap();
         let listed: BTreeMap<&str, Managed> = [(".config/app/conf", Managed { mutable: false, written: None, spec: None, secret: false, linked: None })].into_iter().collect();
         fs::write(home.join(".local/state/nami/home-files.json"), serde_json::to_vec(&listed).unwrap()).unwrap();
-        let state = HomeState { path: String::new(), files: vec![".config/app/conf".into()], mutable: Vec::new(), modes: Default::default(), secret_files: Vec::new(), secret_env: Vec::new(), settings: Default::default() };
+        let state = HomeState { files: vec![".config/app/conf".into()], ..Default::default() };
         let keys = crate::secrets::Keys::of(age::x25519::Identity::generate());
         activate_with(&home, &link_base, Some(&state), &keys).unwrap();
         assert_eq!(fs::read_link(home.join(".config/app/conf")).ok(), Some(link_base.join(".config/app/conf")));
@@ -1571,7 +1582,7 @@ servers:
         files.sort();
         symlink("default-2", profile.join("default")).unwrap();
         symlink("nami", t.join("nix/var/tray")).unwrap();
-        let state = HomeState { path: String::new(), files: files.clone(), mutable: Vec::new(), modes: Default::default(), secret_files: Vec::new(), secret_env: Vec::new(), settings: Default::default() };
+        let state = HomeState { files: files.clone(), ..Default::default() };
         let keys = crate::secrets::Keys::of(age::x25519::Identity::generate());
         let old_base = t.join("nix/var/tray/profiles/per-user/ada/default/.home");
         let plain = || Managed { mutable: false, written: None, spec: None, secret: false, linked: None };

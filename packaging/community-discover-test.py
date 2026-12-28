@@ -19,6 +19,7 @@ def tarball(files):
     with tarfile.open(fileobj=out, mode="w:gz") as t:
         for name, data in files:
             m = tarfile.TarInfo("repo-abc/" + name)
+            m.mode = 0o755 if name.endswith(".sh") else 0o644
             if data is None:
                 m.type, m.linkname = tarfile.SYMTYPE, "/etc/passwd"
                 t.addfile(m)
@@ -39,6 +40,20 @@ class Discover(unittest.TestCase):
     def test_only_package_folders_and_no_links(self):
         d.unpack(tarball([("packages/x/package.nami", b"x"), ("packages/x/link", None), ("src/big", b"y"), ("packages/../../../out", b"z")]), self.dest)
         self.assertEqual([f for _, _, fs in os.walk(self.tmp.name) for f in fs], ["package.nami"])
+
+    def test_a_package_of_its_own_repos_code_gets_the_repo(self):
+        files = [("packages/x/package.nami", b"package x {\n\tsource ../..\n}\n"), ("packages/y/package.nami", b"package y {\n\trequires ../x\n}\n"), ("bootstrap.sh", b"#!/bin/sh\n"), ("src/a", b"a"), ("src/link", None), ("../../out", b"z")]
+        there = lambda: sorted(os.path.relpath(os.path.join(at, f), self.tmp.name) for at, _, fs in os.walk(self.tmp.name) for f in fs)
+        self.assertEqual(d.unpack(tarball(files), self.dest), sum(len(b) for n, b in files if b and ".." not in n))
+        self.assertEqual(there(), ["r/bootstrap.sh", "r/packages/x/package.nami", "r/packages/y/package.nami", "r/src/a"])
+        self.assertTrue(os.access(os.path.join(self.dest, "bootstrap.sh"), os.X_OK) and not os.access(os.path.join(self.dest, "src/a"), os.X_OK))
+        # Too big for that: its package folders are still read.
+        was, d.MAX_FILES_WHOLE = d.MAX_FILES_WHOLE, 3
+        try:
+            d.unpack(tarball(files), self.dest)
+        finally:
+            d.MAX_FILES_WHOLE = was
+        self.assertEqual(there(), ["r/packages/x/package.nami", "r/packages/y/package.nami"])
 
     def test_what_unpacks_too_big_is_refused(self):
         for limit, files in [("MAX_UNPACKED", [("src/zeros", bytes(3 << 20))]), ("MAX_KEPT", [("packages/x/zeros", bytes(3 << 20))])]:
