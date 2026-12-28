@@ -249,6 +249,21 @@ widget {
 - A small one has room for a line, a headline and a line or a button. Make the headline short: a number and its unit.
 - A press beside the controls opens the panel if the plugin has `bar`, else its page in Settings.
 
+## share
+
+Text, a link or an image from another app, through the Share sheet (`Super+S`, or Share… in Files):
+
+```nami
+share {
+	text word
+	link word
+}
+```
+
+- `text`, `link` and `image`, one or more. Each names a plain text line in `data`, such as `word ""`.
+- The plugin is among the apps in the Share sheet when its `share` block takes what is shared. Chosen, its panel opens with the text in that line, in place of what the line had. The plugin needs a `view`, whatever `places` has.
+- `text`: the text, up to 64 KB. `link`: a web address alone; without `link` it goes to `text`. `image`: the path of the image's file, for a function of a package that takes a `file`.
+
 ## Your own functions
 
 For the computer's own commands, files, or logic that std doesn't have. A folder `functions/<name>` with a `package.nami` and a program:

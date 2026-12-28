@@ -174,3 +174,23 @@ fn a_packages_functions() {
     assert!(ask("run \"./x\"\naccess {\nnetwork {\na.example.com\n}\n}").unwrap_err().contains("can't reach the network"));
     assert!(ask("run \"./x\"\naccess {\nfiles {\nb\n}\n}").unwrap_err().contains("doesn't take as text"));
 }
+
+#[test]
+fn what_is_shared_goes_into_a_line() {
+    let with = |share: &str, places: &str, data: &str| {
+        let src = format!("plugin \"A\" {{\n\tplaces {{\n\t\t{places}\n\t}}\n\tshare {{\n{share}\n\t}}\n\tdata {{\n{data}\n\t}}\n\tview {{\n\t\ttext word\n\t}}\n}}\n");
+        read(&src, &|_| None).map(|p| p.unwrap().program.share).map_err(|all| all.iter().map(|m| format!("{}: {}", m.line, m.message)).collect::<Vec<_>>().join("\n"))
+    };
+    let both = with("text word\nlink word", "settings", "word \"\"").unwrap();
+    assert_eq!(both.into_iter().collect::<Vec<_>>(), [("link".to_string(), "word".to_string()), ("text".into(), "word".into())]);
+    for (share, data, says) in [
+        ("film word", "word \"\"", "6: share has no film. It has one or more of: text, link, image, one to a line."),
+        ("text", "word \"\"", "6: text takes the name of a line in data"),
+        ("text word", "word 5", "6: text word: word has to be plain text in data, as what's shared is put there"),
+        ("text word\ntext word", "word \"\"", "7: text is given twice"),
+        ("text wrod", "word \"\"", "wrod"),
+    ] {
+        let said = with(share, "settings", data).unwrap_err();
+        assert!(said.contains(says), "{share}: {said}");
+    }
+}
