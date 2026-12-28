@@ -83,6 +83,19 @@ echo "== repair files without changing the declaration"
 rm /etc/demo/settings.json
 repair_hash=$(nami apply --plan | awk '/^Plan / {print $NF}')
 check "the reviewed plan restores a deleted file" "nami apply --plan-hash '$repair_hash' && grep -q 8080 /etc/demo/settings.json"
+echo "== repair the folders a tmpfiles.d file declares"
+cp /etc/nami/system.nami /tmp/before-folders
+sed -i 's|^\tfiles {|\tfiles {\n\t\t/etc/tmpfiles.d/demo.conf `\n\t\t\td /srv/demo 2770 root daemon -\n\t\t\t`|' /etc/nami/system.nami
+check "the folder is made" "nami apply && [ \"\$(stat -c %U:%G:%a /srv/demo)\" = root:daemon:2770 ]"
+check "and then there is nothing to change" "nami apply | grep 'Nothing to change'"
+chown nobody /srv/demo && chmod 755 /srv/demo && echo keep > /srv/demo/file
+check "the plan and status say it was changed" "nami apply --plan | grep 'update /srv/demo' && nami status | grep '/srv/demo was changed by hand'"
+check "its owner and permissions are put back" "nami apply && [ \"\$(stat -c %U:%G:%a /srv/demo)\" = root:daemon:2770 ] && grep -x keep /srv/demo/file"
+rm -r /srv/demo
+check "a removed one is made again" "nami apply 2>&1 | grep 'created /srv/demo' && [ \"\$(stat -c %U:%G:%a /srv/demo)\" = root:daemon:2770 ]"
+check "and then there is nothing to change" "nami apply | grep 'Nothing to change'"
+cp /tmp/before-folders /etc/nami/system.nami
+check "without the file, the folder stays" "nami apply && test -d /srv/demo"
 echo "== repair services without changing the declaration"
 check "a service stopped by hand stays stopped" "systemctl stop web.service && nami apply | grep 'Nothing to change' && ! systemctl is-active web.service && systemctl start web.service"
 changes=$(nami history --system | wc -l)

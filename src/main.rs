@@ -141,6 +141,7 @@ mod store_lock;
 mod style;
 mod sys;
 mod tell;
+mod tmpfiles;
 mod up;
 mod uptodate;
 mod wifi;

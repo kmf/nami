@@ -741,7 +741,8 @@ impl<'a> Profiles<'a> {
     }
 
     fn files_need_repair(&self, m: &Manifest) -> bool {
-        self.system && m.etc.is_some() && !crate::etc::changes(self.store.root(), &self.store.var_dir(), m.etc.as_ref()).is_empty()
+        self.system && m.etc.is_some()
+            && (!crate::etc::changes(self.store.root(), &self.store.var_dir(), m.etc.as_ref()).is_empty() || !crate::tmpfiles::off(self.store.root(), m.etc.as_ref()).is_empty())
     }
 
     // Use the same checks as --plan before skipping activation.
@@ -770,6 +771,7 @@ impl<'a> Profiles<'a> {
         if self.system {
             said = crate::etc::activate(self.store.root(), &self.store.var_dir(), &on_disk(manifest.etc.as_ref().map(|e| &e.path)), manifest.etc.as_ref())?;
             said.extend(crate::etc::apply_now(self.store.root(), &etc_changed));
+            said.extend(crate::tmpfiles::put_back(&crate::tmpfiles::off(self.store.root(), manifest.etc.as_ref()), &etc_changed));
             said.extend(crate::etc::run_changed(self.store.root(), &etc_changed, manifest.etc.as_ref(), was));
         }
         said.extend(services.finish()?);

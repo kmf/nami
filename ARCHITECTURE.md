@@ -516,7 +516,7 @@ deploys.
 **Profiles and what a file sets up**
 - `profile.rs` profiles, generations, switching · `ops.rs` install, remove, upgrade, undo
 - `home.rs` dotfiles, environment, aliases · `drift.rs` settings files apps may edit · `settings.rs` desktop settings (GSettings)
-- `services.rs` systemd units · `etc.rs` files in `/etc` · `runtime.rs` GPU drivers, fonts, locales · `desktop.rs` app menu entries
+- `services.rs` systemd units · `etc.rs` files in `/etc` · `tmpfiles.rs` the folders its `tmpfiles.d` files declare · `runtime.rs` GPU drivers, fonts, locales · `desktop.rs` app menu entries
 
 **Building**
 - `build.rs` recipes and the sandbox · `build_kinds.rs` kinds of project · `vendor.rs` dependencies from lock files · `build_errors.rs` failed builds in words · `archive.rs` tar and zip
