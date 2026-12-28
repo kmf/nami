@@ -1,9 +1,10 @@
 use super::*;
 
-fn examples(name: &str) -> (String, std::path::PathBuf) {
-    let dir = std::path::Path::new(option_env!("NAMI_TREE").unwrap_or(env!("CARGO_MANIFEST_DIR"))).ancestors().find(|d| d.join("namios/examples/plugins").is_dir()).unwrap().join("namios/examples/plugins");
+/// None: nami's public repo, which has no namiOS and so none of its examples.
+fn examples(name: &str) -> Option<(String, std::path::PathBuf)> {
+    let dir = std::path::Path::new(option_env!("NAMI_TREE").unwrap_or(env!("CARGO_MANIFEST_DIR"))).ancestors().find(|d| d.join("namios/examples/plugins").is_dir())?.join("namios/examples/plugins");
     let dir = Some(dir.join("packages").join(name).join("plugin")).filter(|d| d.is_dir()).unwrap_or(dir.join(name));
-    (std::fs::read_to_string(dir.join("plugin.nami")).unwrap(), dir)
+    Some((std::fs::read_to_string(dir.join("plugin.nami")).unwrap(), dir))
 }
 
 /// A plugin with these lines in `data`, and this view.
@@ -20,12 +21,13 @@ const REPLY: &str = "reply fetch.json \"https://a.example.com/x\" list {\nline t
 
 #[test]
 fn the_examples_are_read() {
-    let packages = examples("currency").1.ancestors().nth(2).unwrap().to_path_buf();
+    let Some((_, currency)) = examples("currency") else { return };
+    let packages = currency.ancestors().nth(2).unwrap().to_path_buf();
     let mut names: Vec<String> = std::fs::read_dir(packages).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     assert!(names.len() >= 30, "{names:?}");
     names.extend(["departures", "dns", "weather"].map(String::from));
     for name in &names {
-        let (text, dir) = examples(name);
+        let (text, dir) = examples(name).unwrap();
         let p = read(&text, &|at| std::fs::read_to_string(dir.join(at)).ok());
         assert!(p.as_ref().is_ok_and(|p| p.as_ref().is_some_and(|p| p.notes.is_empty())), "{name}: {p:#?}");
         // And by nami, which has no more than the file.
@@ -35,8 +37,11 @@ fn the_examples_are_read() {
 
 #[test]
 fn what_a_plugin_reaches_is_read_from_it() {
+    if examples("weather").is_none() {
+        return;
+    }
     let read = |name: &str| {
-        let (text, dir) = examples(name);
+        let (text, dir) = examples(name).unwrap();
         read(&text, &|at| std::fs::read_to_string(dir.join(at)).ok()).unwrap().unwrap().program
     };
     assert_eq!(read("weather").hosts, ["geocoding.example.com", "api.example.com"]);
@@ -51,7 +56,7 @@ fn what_a_plugin_reaches_is_read_from_it() {
 
 #[test]
 fn lines_are_in_the_order_they_need() {
-    let (text, _) = examples("currency");
+    let Some((text, _)) = examples("currency") else { return };
     let p = read(&text, &|_| None).unwrap().unwrap();
     let names: Vec<&str> = p.program.data.iter().map(|l| l.name.as_str()).collect();
     let at = |n: &str| names.iter().position(|x| *x == n).unwrap();
