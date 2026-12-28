@@ -44,7 +44,7 @@ pub fn note_once(line: &str) {
     }
 }
 
-pub(super) fn quietly<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn quietly<T>(f: impl FnOnce() -> T) -> T {
     let was = QUIET.with(|q| q.replace(true));
     let out = f();
     QUIET.with(|q| q.set(was));
@@ -538,8 +538,98 @@ pub fn packages_dir(base: &Path) -> Option<std::path::PathBuf> {
 /// One of nami's own packages no catalog program is called (`- sync`), with no folder of that
 /// name in a packages/ folder, is its copy in the cache ([`crate::new::built_in_package`]).
 pub(crate) fn resolve_names(value: &mut Value, base: &Path) {
-    resolve_own(value, base);
+    resolve_own(value, base, false);
     resolve_names_with(value, base, crate::new::cache_home().as_deref());
+}
+
+/// Whether the file at `base` that `text` is of says where each name is from, by its imports: then
+/// a folder that has the name too isn't it. (In YAML a name alone is the folder's. A package's
+/// setup is read as YAML, so its file is asked; what nami generates imports nothing.)
+pub(crate) fn says_where_from(text: &str, name: &str, base: &Path) -> bool {
+    let says = |t: &str| crate::lang::is(t) && !t.starts_with(crate::lang::GENERATED);
+    says(text) || is_package_nami(name) && crate::folder_rule::text_of(&crate::oldnames::find_in(base, "package.nami")).is_ok_and(|t| says(&t))
+}
+
+/// [`resolve_names`] for a file that isn't a package's, by its own `text`: what a file in nami's
+/// language imports from nixpkgs or nami is theirs, whatever packages/ has. nami's own copied
+/// there is still nami's. `parsed`: read by [`super::parse`], so nami's own say so (`nami:`).
+pub(crate) fn resolve_names_of(text: &str, value: &mut Value, base: &Path, parsed: bool) {
+    if !says_where_from(text, "", base) {
+        return resolve_names(value, base);
+    }
+    if !parsed {
+        for p in value.get_mut("packages").and_then(Value::as_sequence_mut).into_iter().flatten() {
+            if let Some(n) = p.as_str().filter(|n| is_bare_name(n) && own_copy(n, base).is_some()) {
+                *p = Value::String(format!("{OWN_PREFIX}{n}"));
+            }
+        }
+    }
+    resolve_own(value, base, true);
+    for p in value.get_mut("packages").and_then(Value::as_sequence_mut).into_iter().flatten() {
+        if let Some(n) = p.as_str().and_then(|n| n.strip_prefix(CATALOG_PREFIX)) {
+            *p = Value::String(n.to_string());
+        } else if let Some(d) = p.as_str().filter(|n| is_bare_name(n)).and_then(|n| Some(packages_dir(base)?.join(n))).filter(|d| crate::folder_rule::kept(d)) {
+            *p = Value::String(super::merge::relative_to(&d, &absolute(base)));
+        } else if let Some(d) = p.as_str().filter(|n| is_bare_name(n) && crate::new::is_built_in(n)).and_then(|n| own_package(n, base, true)) {
+            *p = Value::String(d);
+        }
+    }
+}
+
+/// The folder in packages/ that is nami's own `name`, copied there by nami.
+fn own_copy(name: &str, base: &Path) -> Option<std::path::PathBuf> {
+    let name = crate::oldnames::package(name).unwrap_or(name);
+    packages_dir(base).and_then(|d| crate::oldnames::package_folder(&d, name)).filter(|d| crate::new::is_own_copy(d, name) || crate::folder_rule::kept(d))
+}
+
+/// The names `text` imports from nixpkgs or nami, for any computer, while packages/ has another
+/// folder of that name, which until 0.48 was taken instead: each with where an import finds that folder.
+pub fn folders_not_meant(text: &str, base: &Path) -> Vec<(String, String)> {
+    let Some(dir) = packages_dir(base).filter(|_| says_where_from(text, "", base)) else { return Vec::new() };
+    let at = super::merge::relative_to(&dir, &absolute(base));
+    let at = if at.starts_with('.') { at } else { format!("./{at}") };
+    let mut out = Vec::new();
+    packages_everywhere(&mut crate::lang::raw(text).unwrap_or_default(), &mut |name| {
+        let n = imported_name(name);
+        if is_bare_name(n) && !out.iter().any(|(o, _)| o == n) && crate::oldnames::is_file(&dir.join(n).join("package.nami")) && !crate::new::is_own_copy(&dir.join(n), n) {
+            out.push((n.to_string(), at.clone()));
+        }
+        None
+    });
+    out
+}
+
+/// `text` with those `names` imported from where [`folders_not_meant`] says, in its `on` blocks too.
+pub fn folders_meant(text: &str, names: &[(String, String)]) -> anyhow::Result<String> {
+    let mut v = crate::lang::raw(text).map_err(|e| anyhow::anyhow!("{e}"))?;
+    packages_everywhere(&mut v, &mut |name| names.iter().find(|(n, _)| n == imported_name(name)).map(|(n, from)| format!("{from}/{n}")));
+    crate::lang::put_raw(text, &v).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// `git` of `nixpkgs:git` and `nami:git`.
+pub(crate) fn imported_name(listed: &str) -> &str {
+    listed.strip_prefix(OWN_PREFIX).unwrap_or(crate::index::strip_nixpkgs(listed))
+}
+
+/// Each name a file ([`crate::lang::raw`]) lists in `packages`, its `on` blocks' too, renamed to what `f` gives.
+fn packages_everywhere(v: &mut Value, f: &mut dyn FnMut(&str) -> Option<String>) {
+    let Value::Mapping(m) = v else { return };
+    for (k, v) in m.iter_mut() {
+        match k.as_str() {
+            Some("packages") => for p in v.as_sequence_mut().into_iter().flatten() {
+                match p {
+                    Value::String(s) => if let Some(new) = f(s) { *s = new },
+                    Value::Mapping(m) if m.len() == 1 => {
+                        let (k, v) = m.iter().next().map(|(k, v)| (k.clone(), v.clone())).unwrap_or_default();
+                        if let Some(new) = k.as_str().and_then(&mut *f) { *m = [(new.into(), v)].into_iter().collect() }
+                    }
+                    _ => {}
+                }
+            },
+            Some(on) if crate::lang::is_on(on) => packages_everywhere(v, f),
+            _ => {}
+        }
+    }
 }
 
 pub(crate) fn resolve_names_with(value: &mut Value, base: &Path, cache: Option<&Path>) {
@@ -585,7 +675,8 @@ pub(crate) fn resolve_names_with(value: &mut Value, base: &Path, cache: Option<&
 /// packages (the ones it ships, copied into a computer's packages/) list each other by name:
 /// those are rewritten into the folder's path, as [`resolve_names`] does, and returned.
 /// `from_repo`: a community package, read from its repo.
-pub(crate) fn resolve_package_names(value: &mut Value, base: &Path, from_repo: bool) -> Vec<String> {
+/// `imports`: its file says where each is from ([`says_where_from`]).
+pub(crate) fn resolve_package_names(value: &mut Value, base: &Path, from_repo: bool, imports: bool) -> Vec<String> {
     let mut by_name = Vec::new();
     if from_repo {
         // (Nothing beside it is nami's: as this nami has it.)
@@ -598,7 +689,7 @@ pub(crate) fn resolve_package_names(value: &mut Value, base: &Path, from_repo: b
         }
     } else {
         let had: Vec<Option<usize>> = value.get("packages").and_then(Value::as_sequence).into_iter().flatten().enumerate().map(|(i, p)| p.as_str().filter(|n| n.starts_with(OWN_PREFIX)).map(|_| i)).collect();
-        resolve_own(value, base);
+        resolve_own(value, base, imports);
         by_name.extend(had.into_iter().flatten().filter_map(|i| value["packages"][i].as_str().filter(|p| !p.starts_with(OWN_PREFIX)).map(String::from)));
     }
     let dir = packages_dir(base);
@@ -628,7 +719,7 @@ pub(crate) fn names_beside(text: &str, base: &Path) -> Vec<(String, String)> {
     let Some(dir) = packages_dir(base) else { return Vec::new() };
     let here = absolute(base);
     let mut copy = v.clone();
-    let by_name = resolve_package_names(&mut copy, base, false);
+    let by_name = resolve_package_names(&mut copy, base, false, says_where_from(text, "", base));
     v.get("packages").and_then(Value::as_sequence).into_iter().flatten().filter_map(Value::as_str)
         .filter(|n| is_bare_name(n) && crate::oldnames::is_file(&dir.join(n).join("package.nami")) && dir.join(n) != here)
         .map(|n| (n.to_string(), super::merge::relative_to(&dir.join(n), &here)))
@@ -643,21 +734,29 @@ pub const CATALOG_PREFIX: &str = "nixpkgs:";
 /// as this nami has it. (`from nami import base`, in someone's package.)
 pub const OWN_PREFIX: &str = "nami:";
 
-/// Where nami's own `name` is, for a file at `base`: a path to its folder.
-fn own_package(name: &str, base: &Path) -> Option<String> {
+/// Where nami's own package that `entry` says (`nami:hello`) is, as this nami has it.
+pub fn own_build(entry: &str) -> Option<String> {
+    let name = entry.strip_prefix(OWN_PREFIX)?;
+    Some(crate::new::any_own_package(name, &crate::new::cache_home()?).filter(|_| crate::new::is_package(name))?.display().to_string())
+}
+
+/// Where nami's own `name` is, for a file at `base`: a path to its folder. `imports`: only nami's own
+/// in packages/ is taken from there, never another folder of the name.
+fn own_package(name: &str, base: &Path, imports: bool) -> Option<String> {
     let name = crate::oldnames::package(name).unwrap_or(name);
     if !crate::new::is_package(name) {
         return None;
     }
-    match packages_dir(base).and_then(|d| crate::oldnames::package_folder(&d, name)) {
+    let there = if imports { own_copy(name, base) } else { packages_dir(base).and_then(|d| crate::oldnames::package_folder(&d, name)) };
+    match there {
         Some(d) => Some(super::merge::relative_to(&d, &absolute(base))),
         None => crate::new::any_own_package(name, &crate::new::cache_home()?).map(|d| d.display().to_string()),
     }
 }
 
-fn resolve_own(value: &mut Value, base: &Path) {
+fn resolve_own(value: &mut Value, base: &Path, imports: bool) {
     for p in value.get_mut("packages").and_then(Value::as_sequence_mut).into_iter().flatten() {
-        if let Some(at) = p.as_str().and_then(|n| n.strip_prefix(OWN_PREFIX)).and_then(|n| own_package(n, base)) {
+        if let Some(at) = p.as_str().and_then(|n| n.strip_prefix(OWN_PREFIX)).and_then(|n| own_package(n, base, imports)) {
             *p = Value::String(at);
         }
     }

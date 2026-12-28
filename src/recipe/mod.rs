@@ -9,6 +9,7 @@ pub(crate) mod fork_github;
 pub(crate) mod merge;
 mod from_source;
 pub(crate) mod names;
+pub(crate) mod publish;
 mod update;
 pub mod upstream;
 pub(crate) mod wants;

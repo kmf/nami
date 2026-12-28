@@ -53,6 +53,15 @@ check "nami shell: a shell with them" "as_alice 'cd ~/app && echo \"jq --version
 check "nami env, for direnv" "as_alice 'cd ~/app && nami env' | grep -q \"^export PATH='/nix/store/.*jq\""
 check "and for fish" "as_alice 'cd ~/app && nami env --fish' | grep -q '^set -gx PATH '"
 
+echo "== an import says whose: nami's hello, nixpkgs' hello"
+as_alice 'mkdir -p ~/ours && cd ~/ours && printf "from nami import hello\n\nproject ours {\n\tpackages {\n\t\thello\n\t}\n}\n" > project.nami'
+as_alice 'cd ~/ours && nami run -- hello' > /tmp/ours.out 2>&1; sed 's/^/       /' /tmp/ours.out | tail -5
+check "from nami: nami's own build runs" "as_alice 'cd ~/ours && nami run -- sh -c \"readlink -f \\\$(command -v hello)\"' > /tmp/ours.path && test -s /tmp/ours.path && as_alice 'cd ~/ours && nami run -- hello'"
+check "nami.lock has it as nami's, with no path of alice's" "grep -q '\"nami:hello\"' /home/alice/ours/nami.lock && ! grep -q /home/alice /home/alice/ours/nami.lock"
+check "--locked runs it from the lock" "as_alice 'cd ~/ours && nami run --locked -- hello'"
+as_alice 'mkdir -p ~/theirs/packages/hello && cd ~/theirs && sed "s/from nami/from nixpkgs/" ~/ours/project.nami > project.nami && cp ~/app/tools/greet/package.nami packages/hello/ && sed -i "s/^package greet/package hello/" packages/hello/package.nami'
+check "from nixpkgs: nixpkgs' hello, with a folder packages/hello there" "as_alice 'cd ~/theirs && nami run -- hello' | grep -q 'Hello, world' && ! as_alice 'cd ~/theirs && nami run -- sh -c \"readlink -f \\\$(command -v hello)\"' | grep -qxFf /tmp/ours.path"
+
 echo "== pinned, like flake.lock"
 check "nami.lock pins every tool" "grep -q '\"jq\"' /home/alice/app/nami.lock && grep -q '\"./tools/greet\"' /home/alice/app/nami.lock && grep -q sha256 /home/alice/app/nami.lock"
 check "--locked works from the lock" "as_alice 'cd ~/app && nami run --locked -- hello' | grep -q 'Hello, world'"
@@ -126,6 +135,9 @@ command -v hello >/dev/null || echo "out: no hello"
 [ -z "${WHO:-}" ] && echo "out: WHO gone"
 SH
 as_alice 'bash hook-test.sh' > /tmp/hook.out 2>&1
+check "cd in: nothing of a project you haven't allowed, and how to" "! grep -q '^in: ' /tmp/hook.out && as_alice 'cd ~/t && nami hook-env' 2>&1 | grep -q 'has a project; .nami allow. loads it here'"
+as_alice 'cd ~/t && nami allow' >/dev/null 2>&1
+as_alice 'bash hook-test.sh' > /tmp/hook.out 2>&1
 check "cd in: the project's tools and env" "grep -qx 'in: hello' /tmp/hook.out && grep -qx 'in: WHO=tasks' /tmp/hook.out"
 check "staying: nothing reloads" "grep -qx 'again: same project' /tmp/hook.out"
 check "cd out: tools gone, PATH exactly as before, env restored" "grep -qx 'out: no hello' /tmp/hook.out && grep -qx 'out: PATH as before' /tmp/hook.out && grep -qx 'out: WHO gone' /tmp/hook.out"
@@ -159,7 +171,7 @@ check "with the lock, another user gets the pinned commit, not where the tag poi
 check "--upgrade follows the tag" "as_alice '$G nami apply --upgrade ~/spec/user.nami' >/dev/null 2>&1 && as_alice greet | grep -qx 'greetings, version two' && grep -q '\"rev\": \"$B\"' /home/alice/spec/nami.lock"
 
 echo "== dotfiles repos, and nami apply"
-as_alice 'mkdir -p ~/dots && printf "from nami import hello\n\nuser alice {\n\tpackages {\n\t\thello\n\t}\n\taliases {\n\t\tgs \"git status\"\n\t}\n}\n" > ~/dots/user.nami'
+as_alice 'mkdir -p ~/dots && printf "from nixpkgs import hello\n\nuser alice {\n\tpackages {\n\t\thello\n\t}\n\taliases {\n\t\tgs \"git status\"\n\t}\n}\n" > ~/dots/user.nami'
 check "a dotfiles repo's user.nami isn't a project" "as_alice 'cd ~/dots && nami run -- true' 2>&1 | grep -q 'no project.nami in /home/alice/dots or above'"
 check "naming it says what it is" "as_alice 'nami shell ~/dots/user.nami </dev/null' 2>&1 | grep -q 'is a system or user file, not a project'"
 as_alice 'cat > dots-hook.sh' <<'SH'

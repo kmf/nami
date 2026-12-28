@@ -135,19 +135,32 @@ pub fn bring(starts: &[PathBuf], root: &Path) -> Result<Vec<String>> {
         return Ok(Vec::new());
     }
     let before: Vec<Option<String>> = starts.iter().map(|s| whole(s)).collect();
-    let mut git: Option<Option<Git>> = None;
-    let mut done = Vec::new();
-    let mut said = Vec::new();
-    let result = (|| -> Result<()> {
-        for one in &all {
-            said.push(write(one, &mut git, root, &mut done).with_context(|| one.real.display().to_string())?);
-        }
+    write_all(&all, root, || {
         for (s, was) in starts.iter().zip(&before) {
             if was.is_some() && whole(&new_name(s)) != *was {
                 bail!("{} would mean something else", s.display());
             }
         }
         Ok(())
+    })
+}
+
+/// Files in the language, each as listed and as it really is, with its new text: all or none, the
+/// one before kept as [`bring`] keeps it.
+pub fn rewrite(files: Vec<(PathBuf, PathBuf, String)>, root: &Path) -> Result<()> {
+    let all = files.into_iter().map(|(listed, real, new)| Ok(One { was: std::fs::read_to_string(&real)?, listed, real, new })).collect::<Result<Vec<_>>>()?;
+    write_all(&all, root, || Ok(())).map(drop)
+}
+
+fn write_all(all: &[One], root: &Path, check: impl FnOnce() -> Result<()>) -> Result<Vec<String>> {
+    let mut git: Option<Option<Git>> = None;
+    let mut done = Vec::new();
+    let mut said = Vec::new();
+    let result = (|| -> Result<()> {
+        for one in all {
+            said.push(write(one, &mut git, root, &mut done).with_context(|| one.real.display().to_string())?);
+        }
+        check()
     })();
     if let Err(e) = result {
         for d in done.iter().rev() {

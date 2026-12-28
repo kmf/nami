@@ -159,7 +159,7 @@ system laptop {
 EOF
 check "seal: the password, in place" "$A nami secret seal $S/system.nami && grep -qP '^\t{3}password secret \"YWdl.*\"  // the router.s\$' $S/system.nami && grep -q '^alice age1' $W/cfg/.nami-recipients"
 check "show: by its place, or its name" "[ \"\$($A nami secret show $S/system.nami wifi.home.password)\" = 'home pass 1' ] && [ \"\$($A nami secret show $S/system.nami home.password)\" = 'home pass 1' ]"
-check "nami check: no problems, and alice can open it" "$A nami check $S/system.nami </dev/null >$W/out2 2>&1; grep -q 'system.nami:7: note: wifi.home.password: you can open it here' $W/out2 && grep -q 'No problems' $W/out2"
+check "nami check: no problems, and alice can open it" "$A nami check $S/system.nami </dev/null >$W/out2 2>&1; grep -q 'system.nami:9: note: wifi.home.password: you can open it here' $W/out2 && grep -q 'No problems' $W/out2"
 sed 's/\tcafe { }/\tcafe {\n\t\t\tpasword "x"\n\t\t}/' "$S/system.nami" > "$S/typo.nami"
 check "a typo in it: said, with its line" "! $A nami check $S/typo.nami >$W/out2 2>&1; grep -q 'typo.nami:[1-9][0-9]*: error: wifi.cafe: pasword: did you mean password?' $W/out2"
 rm -f "$S/typo.nami"

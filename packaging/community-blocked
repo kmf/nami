@@ -1,0 +1,11 @@
+# Community packages that are left out of the list, whatever their topic says. nami refuses to
+# install one of them or upgrade to it, and tells who has it, with the reason. One a line:
+#
+#   <what>[@<commit>[..<commit>]] <why, in a sentence>
+#
+# <what> is an owner (eve), a repo (eve/nami-packages) or one package
+# (eve/nami-packages/packages/x). With a commit only that one is blocked, and with two every one
+# from the first to the last (both too). Commits are written in full.
+#
+# After a change, run the Community packages workflow with only_blocked: it signs the live list
+# again without them, and tests nothing. Computers fetch the list once a day.

@@ -356,6 +356,13 @@ built with `nami build ./mytool` ([docs/guide/recipes.md](docs/guide/recipes.md)
 - **Writing recipes** (`src/recipe/`): `nami recipe from-url` and `new`
   (`from_source.rs`, `wants.rs`, `upstream.rs`), `from-deb` (`from_deb.rs`,
   `src/deb.rs`) and `update` (`update.rs`).
+- **Publishing packages** (`src/cmd/publish.rs`): `nami package publish` reads
+  the files and the checkout (`src/recipe/publish.rs`), tests the package with
+  the daily run's own `community::test_folder`, on the files as that run
+  unpacks them, and pushes through `src/recipe/fork_github.rs`. The daily run
+  (`packaging/community-update.sh`) signs what failed as
+  `community-failed.json` (`src/community/failed.rs`), which
+  `nami package status` reads.
 - **Without rebuilding**: `replace` swaps a library in built packages
   (`src/replace.rs`); `src/python_env.rs` makes a Python with packages as
   `python3.withPackages` does.

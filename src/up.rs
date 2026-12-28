@@ -273,7 +273,8 @@ fn fill(name: &str, spec: Spec, project_dir: &Path) -> Result<Service> {
         name: name.to_string(),
         entry: name.to_string(),
         about: spec.about,
-        packages: spec.packages,
+        // (`from nami import hello` in a service file: nami's build of it, not nixpkgs'.)
+        packages: spec.packages.into_iter().map(|p| crate::config::own_build(&p).unwrap_or(p)).collect(),
         init: spec.init.as_deref().map(|t| shell("init", t)).transpose()?,
         ready: spec.ready.as_deref().map(|t| shell("ready", t)).transpose()?,
         ready_timeout: spec.ready_timeout.as_ref().map(seconds).transpose().context("ready-timeout")?.unwrap_or(READY_TIMEOUT),

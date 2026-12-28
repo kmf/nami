@@ -107,7 +107,7 @@ fn from_where(m: &mut Mapping, kind: &str, folder: &str, base: Option<&Path>) ->
     let mut now = HashMap::new();
     let alone = matches!(kind, "package" | "project" | "service");
     let ours = kind == "package" && crate::new::is_package(folder);
-    let beside = base.filter(|_| !alone).and_then(crate::config::packages_dir);
+    let beside = base.filter(|_| !alone || kind == "project").and_then(crate::config::packages_dir);
     // Where nixpkgs' program never has the setup nami has for it, that goes unsaid.
     let whole = kind == "setup" || kind == "system" && crate::config::is_whole_computer(&Value::Mapping(m.clone()));
     let mine = |n: &str| crate::new::sets_up(n) && (kind == "user" || kind == "system" && !whole);
@@ -117,13 +117,27 @@ fn from_where(m: &mut Mapping, kind: &str, folder: &str, base: Option<&Path>) ->
         }
         // (`nixpkgs:atuin` is atuin, where nothing else has the name.)
         if let Some(n) = n.strip_prefix("nixpkgs:").filter(|n| !crate::new::is_package(n)) {
-            return beside.as_ref().is_none_or(|d| !d.join(n).is_dir()).then(|| n.to_string());
+            return Some(n.to_string());
         }
         // (A setup or a service it lists is in nami's language too: ./work.nami.)
         if let Some(n) = n.strip_suffix(".nami.yaml") {
             return Some(format!("{n}.nami"));
         }
-        if !crate::config::is_bare_name(n) || matches!(kind, "project" | "service") {
+        if !crate::config::is_bare_name(n) {
+            return None;
+        }
+        // A name alone was the folder of that name in packages/: named by where it is, as an import
+        // says one place. (nami's own, copied there by nami, is still what an import from nami takes,
+        // where it takes nami's setup at all.)
+        let now = crate::oldnames::package(n).unwrap_or(n);
+        if let Some(d) = beside.as_ref().map(|d| if crate::oldnames::is_file(&d.join(now).join("package.nami")) { d.join(now) } else { d.join(n) }).filter(|d| crate::oldnames::is_file(&d.join("package.nami"))) {
+            let alone = crate::new::sets_up(now) && if kind == "user" { crate::new::sets_up_system(now) } else { !whole };
+            if kind == "project" || alone || !crate::new::is_own_copy(&d, now) {
+                let at = crate::config::relative_to(&d, &std::fs::canonicalize(base?).ok()?);
+                return Some(if at.starts_with('.') { at } else { format!("./{at}") });
+            }
+        }
+        if matches!(kind, "project" | "service") {
             return None;
         }
         let own = crate::new::is_package(crate::oldnames::package(n).unwrap_or(n));
@@ -136,11 +150,6 @@ fn from_where(m: &mut Mapping, kind: &str, folder: &str, base: Option<&Path>) ->
             // (A name alone had nami's setup only with a folder of it in packages/: else it's the
             // program, and stays so.)
             here if own && crate::new::in_nixpkgs(crate::oldnames::package(n).unwrap_or(n)) && base.is_some() && !mine(n) && here.as_ref().is_none_or(|d| !crate::oldnames::is_file(&d.join(crate::oldnames::package(n).unwrap_or(n)).join("package.nami"))) => Some(format!("nixpkgs:{n}")),
-            _ if own => None,
-            Some(d) if crate::oldnames::is_file(&d.join(n).join("package.nami.yaml")) => {
-                let at = crate::config::relative_to(&d.join(n), &std::fs::canonicalize(base?).ok()?);
-                Some(if at.starts_with('.') { at } else { format!("./{at}") })
-            }
             _ => None,
         }
     };
@@ -538,6 +547,30 @@ mod tests {
         let read = |t: &str, n: &str| crate::config::merged(t, n, &d).unwrap();
         let plain = |v: Value| serde_json::to_string(&v).unwrap().replace("nixpkgs:", "");
         assert_eq!(plain(read(&std::fs::read_to_string(&f).unwrap(), "system.nami.yaml")), plain(read(&t, "system.nami")));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A name alone in YAML was the folder of that name in packages/: converted it's imported from
+    /// there, and means the same.
+    #[test]
+    fn a_name_alone_is_the_folder_it_was() {
+        let d = std::env::temp_dir().join(format!("nami-convert-folder-{}", std::process::id()));
+        for p in ["git", "jq", "docker"] {
+            std::fs::create_dir_all(d.join("packages").join(p)).unwrap();
+            std::fs::write(d.join("packages").join(p).join("package.nami"), format!("package {p} {{\n\tenvironment {{\n\t\tFOLDER_{p} \"1\"\n\t}}\n}}\n")).unwrap();
+        }
+        let yaml = "packages:\n  - git\n  - jq\n  - docker\n  - htop\n";
+        for (file, now) in [("system.nami.yaml", "system.nami"), ("user.nami.yaml", "user.nami"), ("project.nami.yaml", "project.nami")] {
+            let t = text_of(&d.join(file), yaml).unwrap();
+            assert!(t.starts_with("from ./packages import {\n\tgit\n\tjq\n\tdocker\n}\nfrom nixpkgs import htop\n"), "{file}: {t}");
+            let read = |t: &str, n: &str| match file.starts_with("project") {
+                true => crate::config::load_project(t, n, &d).unwrap().0,
+                false => crate::config::merged(t, n, &d).unwrap(),
+            };
+            let (was, is) = (read(yaml, file), read(&t, now));
+            assert!(["git", "jq", "docker"].iter().all(|p| serde_json::to_string(&is).unwrap().contains(&format!("FOLDER_{p}"))), "{file}: {is:?}");
+            assert_eq!(was.get("env"), is.get("env"), "{file}");
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -19,6 +19,9 @@ pub struct Forked {
     pub listed: String,
     pub file: PathBuf,
     pub forked_from: String,
+    /// The program added to the copy's packages, so it installs what the original does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added: Option<String>,
 }
 
 /// Where your recipes go: the packages/ folder nearest your file (your config repo's), else
@@ -28,11 +31,23 @@ pub fn packages_dir(file: &Path) -> PathBuf {
     crate::config::packages_dir(base).unwrap_or_else(|| base.join(crate::config::PACKAGES_DIR))
 }
 
-/// `forked-from:` after the comments at its top, which say what it is.
-pub fn with_forked_from(text: &str, from: &str) -> String {
-    if crate::lang::is(text) {
+/// The text with a forked-from line saying `from`: in the language, one of the package's lines; in
+/// YAML, after the comments at its top, which say what it is. A file with a merge's conflicts
+/// in it doesn't parse: there the line goes right under `package <name> {`, by text.
+pub fn with_forked_from(text: &str, from: &str) -> Result<String> {
+    let at = package_line(text);
+    if crate::lang::is(text) || at.is_some() || (crate::recipe::merge::has_markers(text) && text.lines().any(|l| l.starts_with("package ") && l.trim_end().ends_with('{'))) {
         let op = crate::config_edit::Op::Set { path: vec![FORKED_FROM.into()], value: from.into() };
-        return crate::config_edit::apply(text, &op).unwrap_or_else(|_| text.to_string());
+        if !crate::recipe::merge::has_markers(text)
+            && let Ok(t) = crate::config_edit::apply(text, &op)
+        {
+            return Ok(t);
+        }
+        let line = forked_from_line(from)?;
+        let at = at.ok_or_else(|| anyhow!("no `package <name> {{` line outside the conflict's markers to write its {FORKED_FROM} line under"))?;
+        let had = without_forked_from(&text.split_inclusive('\n').skip(at + 1).collect::<String>());
+        let head: String = text.split_inclusive('\n').take(at + 1).collect();
+        return Ok(format!("{head}{line}\n{had}"));
     }
     let mut out = String::new();
     let mut put = false;
@@ -50,7 +65,64 @@ pub fn with_forked_from(text: &str, from: &str) -> String {
     if !put {
         out += &format!("{FORKED_FROM}: {from}\n");
     }
-    out
+    Ok(out)
+}
+
+/// The forked-from line as an edit writes it in a package.
+fn forked_from_line(from: &str) -> Result<String> {
+    let op = crate::config_edit::Op::Set { path: vec![FORKED_FROM.into()], value: from.into() };
+    let one = crate::config_edit::apply("package x {\n\tsummary \"x\"\n}\n", &op)?;
+    one.lines().find(|l| l.starts_with(&format!("\t{FORKED_FROM} "))).map(String::from).context("writing its forked-from line")
+}
+
+/// Which line is `package <name> {`, outside a conflict's markers.
+fn package_line(text: &str) -> Option<usize> {
+    use crate::recipe::merge::{OURS, THEIRS};
+    let mut inside = false;
+    for (i, l) in text.lines().enumerate() {
+        if l == OURS {
+            inside = true;
+        } else if l.starts_with(THEIRS) {
+            inside = false;
+        } else if !inside && l.starts_with("package ") && l.split("//").next().unwrap_or(l).trim_end().ends_with('{') {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The program a package installs from its repo and not from a folder a person's file lists: the
+/// catalog's of the folder's name, where the package file lists packages and names no program
+/// (config/merge.rs: such a folder is only what it lists). None: both install the same.
+pub fn program_left_out(text: &str, folder: &str, in_catalog: impl Fn(&str) -> Result<bool>) -> Result<Option<String>> {
+    let v: serde_yaml::Value = crate::yaml_text::from_str(text).unwrap_or_default();
+    let named = v.get("name").is_some_and(|n| n.is_string()) || v.get("extends").is_some_and(|n| n.is_string());
+    let builds = crate::build::split_package(text).is_ok_and(|(b, _)| b.is_some());
+    let listed = crate::config::listed_packages(text);
+    let has = lists_program(text, folder);
+    Ok((!named && !builds && !listed.is_empty() && !has && in_catalog(folder)?).then(|| folder.to_string()))
+}
+
+/// Whether a package file lists the catalog's `program`, at any version.
+fn lists_program(text: &str, program: &str) -> bool {
+    crate::config::listed_packages(text).iter().any(|(n, _)| crate::index::split_version(crate::index::strip_nixpkgs(n)).0 == program)
+}
+
+/// The package file with the catalog's `program` in its packages, and its import.
+pub fn with_program(text: &str, program: &str) -> Result<String> {
+    let mut out = text.to_string();
+    for op in crate::config::add_package(text, program)? {
+        out = crate::config_edit::apply(&out, &op)?;
+    }
+    Ok(out)
+}
+
+/// [`with_program`], in the folder `dir`.
+fn add_program(dir: &Path, program: &str) -> Result<()> {
+    let file = crate::oldnames::find_in(dir, crate::build::RECIPE_FILE);
+    let text = std::fs::read_to_string(&file).with_context(|| format!("no package file in {}", dir.display()))?;
+    std::fs::write(&file, with_program(&text, program)?)?;
+    Ok(())
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<()> {
@@ -151,14 +223,24 @@ pub fn list_instead(file: &Path, what: &str, name: &str, catalog: bool, listed: 
 
 /// Copy `what` (a recipe's address, or a catalog package's name) into `file`'s packages/ folder
 /// and list the copy in `file` instead. `fetched` is the folder an address was fetched to, at
-/// its commit (None for a catalog package, which takes `version`).
-pub fn fork_into(file: &Path, what: &str, fetched: Option<(&Path, &str)>, version: Option<&str>) -> Result<Forked> {
+/// its commit (None for a catalog package, which takes `version`). The copy installs what the
+/// original does: in a person's own file (`own`), it also lists the program of its name when it
+/// would be left out.
+pub fn fork_into(file: &Path, what: &str, fetched: Option<(&Path, &str)>, version: Option<&str>, own: bool, in_catalog: impl Fn(&str) -> Result<bool>) -> Result<Forked> {
     let name = copy_name(what, fetched.is_some())?;
     let folder = packages_dir(file).join(&name);
     if folder.exists() {
         bail!("{} is there already: change that one, or move it away first", folder.display());
     }
-    let forked_from = write_copy(&folder, what, fetched, version)?;
+    let added = match fetched.filter(|_| own) {
+        Some((dir, _)) => program_left_out(&std::fs::read_to_string(crate::oldnames::find_in(dir, crate::build::RECIPE_FILE)).unwrap_or_default(), &name, in_catalog)?,
+        None => None,
+    };
+    let written = write_copy(&folder, what, fetched, version).and_then(|from| added.iter().try_for_each(|p| add_program(&folder, p)).map(|()| from));
+    if written.is_err() {
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+    let forked_from = written?;
     // The file lists the copy: in place of the address (or the catalog's name), else added.
     let base = file.parent().unwrap_or(Path::new("."));
     // (Both as the file system has them: on a Mac /var is /private/var, and a path reached
@@ -166,7 +248,7 @@ pub fn fork_into(file: &Path, what: &str, fetched: Option<(&Path, &str)>, versio
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let listed = format!("./{}", crate::recipe::relative_to(&real(&folder), &real(&crate::config::absolute(base))).display());
     list_instead(file, what, &name, fetched.is_none(), &listed)?;
-    Ok(Forked { folder, listed, file: file.to_path_buf(), forked_from })
+    Ok(Forked { folder, listed, file: file.to_path_buf(), forked_from, added })
 }
 
 /// A copy in a GitHub repo that `file` lists, by its name or address: its address, without a ref.
@@ -188,7 +270,8 @@ pub fn without_forked_from(text: &str) -> String {
 pub fn set_forked_from(dir: &Path, from: &str) -> Result<()> {
     let recipe = crate::oldnames::find_in(dir, crate::build::RECIPE_FILE);
     let text = std::fs::read_to_string(&recipe).with_context(|| format!("no package file in {}", dir.display()))?;
-    std::fs::write(&recipe, with_forked_from(&text, from))?;
+    let with = with_forked_from(&text, from).with_context(|| format!("{}: its {FORKED_FROM} line is not written. Fix the file, then add the line in its `package` block: `{}`", recipe.display(), forked_from_line(from).unwrap_or_default().trim()))?;
+    std::fs::write(&recipe, with)?;
     Ok(())
 }
 
@@ -202,6 +285,20 @@ impl AsCopied {
         let to = at.0.join(dir.file_name().unwrap_or_default());
         copy_dir(dir, &to)?;
         crate::convert::folder(&to);
+        Ok(at)
+    }
+
+    /// The original as a copy of it has it: with the program `nami package fork` added to `copy`,
+    /// which is then neither yours nor a change there.
+    fn beside(dir: &Path, copy: &Path, in_catalog: impl Fn(&str) -> bool) -> Result<AsCopied> {
+        let at = AsCopied::of(dir)?;
+        let read = |d: &Path| std::fs::read_to_string(crate::oldnames::find_in(d, crate::build::RECIPE_FILE)).unwrap_or_default();
+        let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if lists_program(&read(copy), &name)
+            && let Some(p) = program_left_out(&read(&at.dir()), &name, |n| Ok(in_catalog(n)))?
+        {
+            add_program(&at.dir(), &p)?;
+        }
         Ok(at)
     }
 
@@ -246,7 +343,8 @@ pub fn apply_upstream(dir: &Path, store: &Store, catalog_version: impl Fn(&str) 
         ensure!(new.is_dir(), "{} has no {} any more: your copy was left unchanged", r.repo_text(), r.path);
         let forked_from = at_commit(&was, &sha)?;
         crate::convert::folder(dir);
-        let (old, new) = (AsCopied::of(&old)?, AsCopied::of(&new)?);
+        let known = |n: &str| catalog_version(n).is_some();
+        let (old, new) = (AsCopied::beside(&old, dir, known)?, AsCopied::beside(&new, dir, known)?);
         let label = format!("{}@{}", crate::community::without_ref(&was), &sha[..12]);
         let files = crate::recipe::merge::merge_folder(&old.dir(), dir, &new.dir(), &label, |_, t| without_forked_from(t))?;
         let conflicts = files.iter().filter(|(_, t)| *t == crate::recipe::merge::Took::Conflict).map(|(p, _)| p.clone()).collect();
@@ -288,7 +386,16 @@ pub fn find_copy(what: &str, file: &Path) -> Result<PathBuf> {
 pub fn forked_from(dir: &Path) -> Result<String> {
     let text = std::fs::read_to_string(crate::oldnames::find_in(dir, crate::build::RECIPE_FILE)).with_context(|| format!("no package file in {}", dir.display()))?;
     let v: serde_yaml::Value = crate::yaml_text::from_str(&text)?;
-    v.get(FORKED_FROM).and_then(|f| f.as_str()).map(String::from).ok_or_else(|| anyhow!("{} says nothing of where it was copied from (no {FORKED_FROM}: line)", dir.display()))
+    v.get(FORKED_FROM).and_then(|f| f.as_str()).map(String::from).ok_or_else(|| {
+        let file = crate::oldnames::find_in(dir, crate::build::RECIPE_FILE);
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        let (place, colon) = if crate::lang::is(&text) { ("in its `package` block", "") } else { ("at its top", ":") };
+        crate::errors::coded_hint(
+            crate::errors::Code::InvalidFile,
+            format!("{} has no {FORKED_FROM} line, so where it was copied from isn't known", file.display()),
+            format!("Add it {place}, with the repo it's from and the commit whose changes your copy has: `{FORKED_FROM}{colon} github:ada/nami-packages/packages/{name}@0123456789abcdef0123456789abcdef01234567`; for a copy of a catalog package, `{FORKED_FROM}{colon} {name}@1.0`"),
+        )
+    })
 }
 
 /// Each file's changes between two copies of a recipe folder.
@@ -323,7 +430,8 @@ pub fn upstream(dir: &Path, store: &Store, catalog_version: impl Fn(&str) -> Opt
         let spec = format!("{owner}/{repo}/{}", r.path);
         let (old, _, _) = crate::project::fetch_github(store, &format!("{spec}@{then}"))?;
         let (new, sha, _) = crate::project::fetch_github(store, &spec)?;
-        let changes = if sha == then { Vec::new() } else { folder_changes(&AsCopied::of(&old)?.dir(), &AsCopied::of(&new)?.dir(), &r.path) };
+        let known = |n: &str| catalog_version(n).is_some();
+        let changes = if sha == then { Vec::new() } else { folder_changes(&AsCopied::beside(&old, dir, known)?.dir(), &AsCopied::beside(&new, dir, known)?.dir(), &r.path) };
         return Ok(Upstream { forked_from: from, now: sha, changes });
     }
     let (name, then) = crate::index::split_version(&from);
@@ -345,14 +453,20 @@ mod tests {
 
     #[test]
     fn forked_from_goes_after_the_comments() {
-        let t = with_forked_from("// fzf\npackage fzf {\n\tversion 1\n}\n", "github:ada/r/packages/fzf@abc");
+        let t = with_forked_from("// fzf\npackage fzf {\n\tversion 1\n}\n", "github:ada/r/packages/fzf@abc").unwrap();
         assert_eq!(crate::lang::from_str(&t).unwrap()[FORKED_FROM], "github:ada/r/packages/fzf@abc", "{t}");
         assert_eq!(without_forked_from(&t), "// fzf\npackage fzf {\n\tversion 1\n}\n");
-        let t = with_forked_from("# fzf\n# more\nname: fzf\n", "github:ada/r/packages/fzf@abc");
+        let t = with_forked_from("# fzf\n# more\nname: fzf\n", "github:ada/r/packages/fzf@abc").unwrap();
         assert_eq!(t, "# fzf\n# more\nforked-from: github:ada/r/packages/fzf@abc\nname: fzf\n");
         // A copy of a copy says where it came from last.
-        let t = with_forked_from("forked-from: github:bob/x/packages/fzf@1\nname: fzf\n", "github:ada/r/packages/fzf@2");
+        let t = with_forked_from("forked-from: github:bob/x/packages/fzf@1\nname: fzf\n", "github:ada/r/packages/fzf@2").unwrap();
         assert_eq!(t, "forked-from: github:ada/r/packages/fzf@2\nname: fzf\n");
+        // One with a merge's markers doesn't read, and keeps the line for when they're fixed.
+        let markers = format!("// fzf\npackage fzf {{\n\tforked-from github:bob/x/packages/fzf@1\n{}\n\tversion 1\n{}\n\tversion 2\n{} github:bob/x/packages/fzf@2\n}}\n// More.\n", crate::recipe::merge::OURS, crate::recipe::merge::SEP, crate::recipe::merge::THEIRS);
+        let m = with_forked_from(&markers, "github:bob/x/packages/fzf@2").unwrap();
+        assert!(m.starts_with("// fzf\npackage fzf {\n\tforked-from github:bob/x/packages/fzf@2\n") && m.ends_with("\n}\n// More.\n") && m.matches("forked-from").count() == 1 && crate::recipe::merge::has_markers(&m), "{m}");
+        let fixed: String = m.split_inclusive('\n').filter(|l| !l.starts_with(['<', '=', '>']) && *l != "\tversion 2\n").collect();
+        assert_eq!(crate::lang::from_str(&fixed).unwrap()[FORKED_FROM], "github:bob/x/packages/fzf@2", "{fixed}");
         // And it reads: forked-from: is no part of the build or the setup.
         let (build, setup) = crate::build::split_package(&t).unwrap();
         assert!(build.is_none() && !setup.contains_key("forked-from"));
@@ -365,7 +479,7 @@ mod tests {
         std::fs::write(&file, "packages:\n  - firefox\n  - github:ada/nami-packages/packages/fzf\n").unwrap();
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/community/ada-nami-packages/packages/fzf");
         let sha = "0123456789abcdef0123456789abcdef01234567";
-        let f = fork_into(&file, "github:ada/nami-packages/packages/fzf", Some((&src, sha)), None).unwrap();
+        let f = fork_into(&file, "github:ada/nami-packages/packages/fzf", Some((&src, sha)), None, true, |_| Ok(false)).unwrap();
         assert_eq!(f.folder, home.join("packages/fzf"));
         assert_eq!(f.listed, "./packages/fzf");
         assert_eq!(f.forked_from, format!("github:ada/nami-packages/packages/fzf@{sha}"));
@@ -375,7 +489,7 @@ mod tests {
         let real = |p: &Path| std::fs::canonicalize(p).unwrap();
         assert_eq!(real(&find_copy("fzf", &file).unwrap()), real(&f.folder));
         // Once only.
-        assert!(fork_into(&file, "github:ada/nami-packages/packages/fzf", Some((&src, sha)), None).unwrap_err().to_string().contains("there already"));
+        assert!(fork_into(&file, "github:ada/nami-packages/packages/fzf", Some((&src, sha)), None, true, |_| Ok(false)).unwrap_err().to_string().contains("there already"));
         // The copy changed upstream: what changed is said, file by file.
         let newer = scratch("newer");
         copy_dir(&src, &newer).unwrap();
@@ -392,7 +506,7 @@ mod tests {
         let home = scratch("catalog");
         let file = home.join("user.nami");
         std::fs::write(&file, "packages:\n  - jq\n").unwrap();
-        let f = fork_into(&file, "jq", None, Some("1.7.1")).unwrap();
+        let f = fork_into(&file, "jq", None, Some("1.7.1"), true, |_| Ok(true)).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "packages:\n  - ./packages/jq\n");
         let text = std::fs::read_to_string(f.folder.join("package.nami")).unwrap();
         assert!(text.contains("\tforked-from jq@1.7.1\n\textends jq\n") && text.contains("from nixpkgs import jq\n"), "{text}");
@@ -423,6 +537,99 @@ mod tests {
         assert_eq!(copy_name("github:bob/tools/packages/fzf@main", true).unwrap(), "fzf");
         assert_eq!(copy_name("jq@1.7", false).unwrap(), "jq");
         assert_eq!(without_forked_from("# fzf\nforked-from: github:bob/x/packages/fzf@1\nname: fzf\n"), "# fzf\nname: fzf\n");
+    }
+
+    /// A copy installs what its original does from its repo, in either format, in a person's file
+    /// and the computer's; the line added for it is no change of yours.
+    #[test]
+    fn a_copy_installs_what_the_original_does() {
+        let known = |n: &str| Ok(["neovim", "fd", "fzf"].contains(&n));
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let yaml = "# Neovim.\npackages:\n  - wl-clipboard     # the clipboard\nenv:\n  EDITOR: nvim\n";
+        let nami = "// Neovim.\nfrom nixpkgs import wl-clipboard\n\npackage neovim {\n\tpackages {\n\t\twl-clipboard\n\t}\n\tenvironment {\n\t\tEDITOR \"nvim\"\n\t}\n}\n";
+        for (i, (text, as_yaml)) in [(yaml, true), (nami, false)].into_iter().enumerate() {
+            for (own, user) in [(true, "user.nami"), (true, "user.nami.yaml"), (false, "system.nami")] {
+                let home = scratch(&format!("same-{i}-{user}"));
+                let src = home.join("repo/packages/neovim");
+                std::fs::create_dir_all(&src).unwrap();
+                std::fs::write(src.join(if as_yaml { "package.nami.yaml" } else { "package.nami" }), text).unwrap();
+                let file = home.join(user);
+                std::fs::write(&file, if user.ends_with("yaml") { "packages:\n  - github:bob/tools/packages/neovim\n" } else { "" }).unwrap();
+                let f = fork_into(&file, "github:bob/tools/packages/neovim", Some((&src, sha)), None, own, known).unwrap();
+                assert_eq!(f.added.as_deref(), own.then_some("neovim"), "{user}");
+                let copy = std::fs::read_to_string(f.folder.join("package.nami")).unwrap();
+                assert_eq!(lists_program(&copy, "neovim"), own, "{copy}");
+                if user != "system.nami" {
+                    let read = crate::config::load_text(&std::fs::read_to_string(&file).unwrap(), &file.display().to_string(), &home).unwrap();
+                    assert!(["neovim", "wl-clipboard"].iter().all(|p| read.packages.iter().any(|x| crate::index::strip_nixpkgs(x) == *p)), "{:?}\n{copy}", read.packages);
+                    // Beside the original, the line isn't yours; one you take out isn't put back.
+                    let was = AsCopied::beside(&src, &f.folder, |n| known(n).unwrap()).unwrap();
+                    assert_eq!(std::fs::read_to_string(was.dir().join("package.nami")).unwrap(), without_forked_from(&copy));
+                    let out = copy.replace("import neovim, wl-clipboard", "import wl-clipboard").replace("import wl-clipboard, neovim", "import wl-clipboard").replace("\t\tneovim\n", "");
+                    std::fs::write(f.folder.join("package.nami"), out).unwrap();
+                    let was = AsCopied::beside(&src, &f.folder, |n| known(n).unwrap()).unwrap();
+                    assert!(!lists_program(&std::fs::read_to_string(was.dir().join("package.nami")).unwrap(), "neovim"));
+                }
+                std::fs::remove_dir_all(&home).unwrap();
+            }
+        }
+        // A stack has no program of its name; one that lists it, names it or lists nothing has it.
+        for (text, folder) in [(yaml, "media-stack"), ("packages:\n  - fd\n  - nixpkgs:fzf\n", "fzf"), ("packages:\n  - fzf: 0.60\n", "fzf"), ("extends: fzf\npackages:\n  - fd\n", "fzf"), ("name: fzf\npackages:\n  - fd\n", "fzf"), ("env:\n  A: b\n", "fzf")] {
+            assert_eq!(program_left_out(text, folder, known).unwrap(), None, "{text}");
+        }
+    }
+
+    /// A conflict keeps the forked-from line, at the new commit, and the file reads once it's
+    /// resolved with either side.
+    #[test]
+    fn a_conflict_keeps_where_it_came_from() {
+        use crate::recipe::merge::{merge3, OURS, SEP, THEIRS};
+        let (one, two) = (format!("github:bob/tools/packages/fzf@{}", "1".repeat(40)), format!("github:bob/tools/packages/fzf@{}", "2".repeat(40)));
+        let file = |v: &str| format!("// fzf\npackage fzf {{\n\tversion {v}\n\tsummary \"a finder\"\n}}\n");
+        let yours = with_forked_from(&file("0.76.1"), &one).unwrap();
+        let merged = merge3(&file("0.75.0"), &without_forked_from(&yours), &file("0.76.0"), "bob");
+        assert_eq!(merged.conflicts, 1);
+        let text = with_forked_from(&merged.text, &two).unwrap();
+        assert!(text.contains(&format!("package fzf {{\n\tforked-from {two}\n{OURS}\n")), "{text}");
+        assert_eq!(with_forked_from(&text, &two).unwrap(), text, "written once");
+        let resolved = |mine: bool| -> String {
+            let mut side = None;
+            text.lines().filter(|l| {
+                match *l {
+                    OURS => side = Some(true),
+                    SEP => side = Some(false),
+                    l if l.starts_with(THEIRS) => side = None,
+                    _ => return side.is_none_or(|s| s == mine),
+                }
+                false
+            }).map(|l| format!("{l}\n")).collect()
+        };
+        for (mine, version) in [(true, "0.76.1"), (false, "0.76.0")] {
+            let d = scratch(&format!("conflict-{mine}"));
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("package.nami"), resolved(mine)).unwrap();
+            assert_eq!(forked_from(&d).unwrap(), two);
+            let v: serde_yaml::Value = crate::yaml_text::from_str(&resolved(mine)).unwrap();
+            assert_eq!(v["version"].as_str(), Some(version));
+            assert_eq!(without_forked_from(&resolved(mine)), file(version));
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+        // The conflict in the imports, above it: the same.
+        let above = format!("{OURS}\nfrom nixpkgs import fd\n{SEP}\nfrom nixpkgs import bat\n{THEIRS} bob\n\npackage fzf {{ // mine\n\tversion 1\n}}\n");
+        assert!(with_forked_from(&above, &two).unwrap().contains(&format!("package fzf {{ // mine\n\tforked-from {two}\n\tversion 1\n")));
+        // The conflict in that line: an error with the line to add, the file as the merge left it.
+        let d = scratch("conflict-over");
+        std::fs::create_dir_all(&d).unwrap();
+        let over = format!("{OURS}\npackage fzf {{\n{SEP}\npackage fzf-bin {{\n{THEIRS} bob\n\tversion 1\n}}\n");
+        std::fs::write(d.join("package.nami"), &over).unwrap();
+        let e = format!("{:#}", set_forked_from(&d, &two).unwrap_err());
+        assert!(e.contains(&format!("`forked-from {two}`")) && e.contains("is not written"), "{e}");
+        assert_eq!(std::fs::read_to_string(d.join("package.nami")).unwrap(), over);
+        // One that lost it: the line to add.
+        std::fs::write(d.join("package.nami"), file("1")).unwrap();
+        let e = crate::errors::json_of(&forked_from(&d).unwrap_err())["error"].to_string();
+        assert!(e.contains("has no forked-from line") && e.contains("`forked-from github:ada/nami-packages/packages/"), "{e}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

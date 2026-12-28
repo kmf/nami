@@ -114,11 +114,11 @@ impl Job {
 }
 
 /// What nami runs for a job: an apply of its side's files (`yours`, else the computer's), or for
-/// an AUR package or a tap's cask file said yes to, `nami install --yes` of exactly that yes. Its file lists the
+/// an AUR or community package or a tap's cask file said yes to, `nami install --yes` of exactly that yes. Its file lists the
 /// package already (set aside, as for an apply), so the install adds nothing to it: it puts the
 /// commit said yes to into nami.lock, then applies. A failure puts nami.lock back.
 pub fn job_args(yours: bool, approved: Option<&str>) -> Vec<String> {
-    let mut args: Vec<String> = match approved.filter(|t| crate::nami::is_aur(t) || crate::nami::is_file_yes(t)) {
+    let mut args: Vec<String> = match approved.filter(|t| crate::nami::is_aur(t) || crate::nami::is_file_yes(t) || crate::nami::is_community_yes(t)) {
         Some(t) => vec!["install".into(), "--yes".into(), t.into()],
         None => vec!["apply".into()],
     };
@@ -620,7 +620,10 @@ mod tests {
         assert_eq!(job_args(false, None), ["apply", "--system"]);
         assert_eq!(job_args(true, Some(&token)), ["install", "--yes", token.as_str()]);
         assert_eq!(job_args(false, Some(&token)), ["install", "--yes", token.as_str(), "--system"]);
-        // Only the AUR's: a tap's or a community package's #approved= is applied as before.
+        // A community package's: at the commit its question showed.
+        let github = format!("github:ada/p/packages/x#approved={}", "a".repeat(40));
+        assert_eq!(job_args(true, Some(&github)), ["install", "--yes", github.as_str()]);
+        // A tap's without a file's digest is applied as before.
         let tap = format!("cask:ada/tools/agy#approved={}", "a".repeat(40));
         assert_eq!(job_args(true, Some(&tap)), ["apply"]);
         // A tap's cask whose file runs: installed at the yes to that file, as the AUR's are.

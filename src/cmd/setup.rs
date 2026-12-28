@@ -181,6 +181,10 @@ pub(crate) fn system_use(from: &std::path::Path) -> Result<PathBuf> {
     if ours != file && std::fs::read_to_string(&ours).is_ok_and(|o| o == theirs) {
         std::fs::remove_file(&ours)?;
     }
+    // Its files are read as they were there: a mark here is for the ones they replace.
+    if !oldnames::find_in(from, "nami.lock").is_file() && let Ok(l) = crate::lock::load(&dir.join("nami.lock")) && l.by_import {
+        crate::lock::save(&dir.join("nami.lock"), &crate::lock::Lock { by_import: false, ..l })?;
+    }
     // Remember the checkout: nami's edits to system.nami go there too, and the repo's is the truth.
     if let Ok(src) = std::fs::canonicalize(from) {
         let note = dir.join(REPO_NOTE);

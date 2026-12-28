@@ -84,7 +84,7 @@ G init -q --bare "$W/gh/acme/dev.git"
 G clone -q "$W/gh/acme/dev.git" "$W/acme" 2>/dev/null
 mkdir -p "$W/acme/scripts"
 cat > "$W/acme/node-service.nami" <<'EOF'
-from nami import hello
+from nixpkgs import hello
 
 setup node-service {
 	packages {

@@ -1161,8 +1161,7 @@ fn live_kegs(store: &crate::store::Store) -> BTreeSet<String> {
 /// Takes away the kegs nami poured that no kept store path needs, and their `opt` links. How
 /// many went, and their size.
 pub fn sweep(store: &crate::store::Store) -> (usize, u64) {
-    // (A scratch store's formulae say nothing of the kegs this computer needs.)
-    if !crate::index::MAC && store.root() != Path::new("/") && std::env::var_os("NAMI_HOMEBREW_PREFIX").is_none() {
+    if !sweeps(store.root(), std::env::var_os("NAMI_HOMEBREW_PREFIX").is_some_and(|p| !p.is_empty())) {
         return (0, 0);
     }
     let px = Prefix::here();
@@ -1171,6 +1170,12 @@ pub fn sweep(store: &crate::store::Store) -> (usize, u64) {
         linux::mend(store, &px);
     }
     gone
+}
+
+/// Whether a store at `root` decides which kegs stay. A scratch store's formulae say nothing of
+/// the kegs this computer needs: it sweeps only a prefix of its own.
+fn sweeps(root: &Path, own_prefix: bool) -> bool {
+    root == Path::new("/") || own_prefix
 }
 
 fn sweep_in(px: &Prefix, live: &BTreeSet<String>, records: Option<&Path>) -> (usize, u64) {
@@ -1622,6 +1627,13 @@ mod tests {
 
     /// Cleaning up takes the kegs nami poured that nothing needs, and their opt links; never
     /// Homebrew's own, nor one just poured.
+    #[test]
+    fn a_scratch_store_never_sweeps_the_computers_kegs() {
+        assert!(sweeps(Path::new("/"), false));
+        assert!(!sweeps(Path::new("/tmp/nami-scratch"), false));
+        assert!(sweeps(Path::new("/tmp/nami-scratch"), true));
+    }
+
     #[test]
     fn sweeping_takes_only_namis_unneeded_kegs() {
         let root = std::env::temp_dir().join(format!("nami-sweep-{}", std::process::id()));

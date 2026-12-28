@@ -15,7 +15,7 @@ as_alice() { su - alice -c "$1"; }
 S=/home/alice/.config/Code/User/settings.json
 as_alice 'cat > ~/user.nami' <<'NAMI'
 // Alice's laptop
-from nami import hello
+from nixpkgs import hello
 
 user alice {
 	packages {

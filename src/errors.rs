@@ -330,7 +330,9 @@ pub fn json_with_args(e: &anyhow::Error, args: &[String]) -> serde_json::Value {
 pub const REASONS: &[(&str, Code, &str)] = &[
     ("unknown_package", Code::NotFound, "A package name the catalog doesn't have. The fix uses the closest name. `choices` has the others."),
     ("ambiguous_name", Code::InvalidArgs, "A name that is more than one package. `choices` has a fix for each."),
-    ("needs_approval", Code::NeedsInput, "A package from someone's repo (a community package, the AUR, a tap), or one built from a registry's code. The fix installs the commit or version shown, with --yes."),
+    ("needs_approval", Code::NeedsInput, "A package from someone's repo (a community package, the AUR, a tap), or one built from a registry's code. The fix installs the commit or version shown, with --yes. Also `nami package publish`, whose fix publishes what was shown."),
+    ("program_not_listed", Code::Failed, "`nami package publish`: the package installs the catalog's program of its name from GitHub, and not from its folder. `lines` are the ones to add. Nothing was published."),
+    ("test_failed", Code::Failed, "`nami package publish`: the package fails the test nami's daily run makes. `step` is read, build or checks, `output` its last lines. Nothing was published."),
     ("needs_try", Code::Denied, "The plan wasn't tried, and `--tried` or the rules for agents (`try-first true`) ask for a passing try first. Nothing was changed. The fix tries it."),
     ("try_failed", Code::Denied, "The plan was tried and a check failed. `failed` names the checks. Nothing was changed."),
     ("plan_changed", Code::Conflict, "The plan isn't the one with this hash any more. `changed` says what changed. The fix applies the new plan."),
@@ -688,7 +690,7 @@ mod tests {
             assert!(CODES.iter().any(|(c, _)| c == code) && !about.is_empty());
         }
         let words: Vec<&str> = REASONS.iter().map(|(r, ..)| *r).collect();
-        assert_eq!(words, ["unknown_package", "ambiguous_name", "needs_approval", "needs_try", "try_failed", "plan_changed", "not_admin", "agent_not_allowed", "unknown_key", "unfree_blocked", "invalid_file", "invalid_value", "went_back", "secret_closed", "uncommitted", "lock_written", "server_not_ready", "contact_lost", "go_back_failed", "deploy_stopped"]);
+        assert_eq!(words, ["unknown_package", "ambiguous_name", "needs_approval", "program_not_listed", "test_failed", "needs_try", "try_failed", "plan_changed", "not_admin", "agent_not_allowed", "unknown_key", "unfree_blocked", "invalid_file", "invalid_value", "went_back", "secret_closed", "uncommitted", "lock_written", "server_not_ready", "contact_lost", "go_back_failed", "deploy_stopped"]);
     }
 
     #[test]

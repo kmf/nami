@@ -146,7 +146,7 @@ fn commit(dir: &Path) -> Option<Commit> {
 }
 
 /// `git@github.com:ada/shop.git` as `https://github.com/ada/shop`, without a name or password in it.
-fn web_address(remote: &str) -> Option<String> {
+pub fn web_address(remote: &str) -> Option<String> {
     let rest = match remote.split_once("://") {
         Some(("https" | "http" | "ssh" | "git", r)) => r.to_string(),
         Some(_) => return None,
@@ -187,6 +187,11 @@ pub fn secret(f: &str, at: &Path) -> Option<&'static str> {
     let m = at.symlink_metadata().ok()?;
     let data = (m.is_file() && m.len() <= MOST).then(|| fs::read(at).ok()).flatten()?;
     secret_text(f, &String::from_utf8_lossy(&data))
+}
+
+/// The same of a file that isn't on the disk: `data` is what's in it.
+pub fn secret_in(f: &str, data: &[u8]) -> Option<&'static str> {
+    secret_name(f).or_else(|| secret_text(f, &String::from_utf8_lossy(data)))
 }
 
 fn secret_name(f: &str) -> Option<&'static str> {

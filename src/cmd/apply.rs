@@ -12,7 +12,7 @@ use crate::store::Store;
 use crate::cmd::files::{CHILD_APPS, base_of, default_config, ensure_system_config, is_system_config, personal_config, system_config};
 use crate::cmd::generations::clean_up_early;
 use crate::cmd::setup::{repo_note_seen, repo_note_set_seen, repo_system_file, sha256_hex, system_use};
-use crate::{appstore, auto_update, bundle_app, casks, formulae, cleanup, config, config_edit, errors, etc, flathub, foreign, hardware, home, import, index, lock, log, machine, oldnames, ops, profile, project, python_env, replace, schema, services, store, style, tell};
+use crate::{folder_rule, appstore, auto_update, bundle_app, casks, formulae, cleanup, config, config_edit, errors, etc, flathub, foreign, hardware, home, import, index, lock, log, machine, oldnames, ops, profile, project, python_env, replace, schema, services, store, style, tell};
 
 pub(crate) fn check_default(cwd: &std::path::Path) -> Option<PathBuf> {
     project::find(cwd).map(|f| config::path_from(cwd, &f))
@@ -395,10 +395,16 @@ fn print_tried(t: &crate::plan_try::Tried) -> Result<()> {
     Ok(())
 }
 
+/// [`folder_rule`]'s correction of `file`, before it's read.
+pub(crate) fn settle(store: &Store, profiles: &Profiles, file: &std::path::Path, locked: bool, dry_run: bool) -> folder_rule::Settled {
+    folder_rule::settle_setup(profiles, file, folder_rule::Write::when(dry_run, locked || crate::deploy::active()), store.root())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, locked: bool, upgrade: bool, cask_upgrade: casks::Upgrade, dry_run: bool, planning: bool) -> Result<Option<(crate::plan::Plan, crate::plan_try::Built)>> {
     // One apply of a profile at a time, the file read once it's this one's turn.
     let _turn = if dry_run { None } else { profiles.apply_turn() };
+    let settled = settle(store, profiles, file, locked, dry_run);
     let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     anyhow::ensure!(
         !project::has_project_keys(&text) && file.file_name().is_none_or(|n| !crate::oldnames::is_named(n, project::FILE)),
@@ -445,7 +451,7 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
     // The ways of writing YAML a nami file leaves out: it applies as it did, and says the plain way.
     let shown_file = file.display().to_string();
     let mut warnings: Vec<serde_json::Value> = Vec::new();
-    for d in config::strict_yaml(&text).iter().chain(&said) {
+    for d in config::strict_yaml(&text).iter().chain(&config::folder_notes(&text, &base)).chain(&settled.said).chain(&said) {
         eprintln!("{}", d.shown(&shown_file, style::err()));
         warnings.push(crate::fixes::diagnostic(d, &shown_file, &text));
     }
@@ -487,6 +493,12 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             read = crate::agents::Read::of(&text, &shown_file, &base).ok();
             config = config::load_text(&text, &shown_file, &base)?;
         }
+    }
+    // Community packages it has that have been blocked since: said, never removed by itself.
+    for h in crate::blocked::found() {
+        let (said, _) = h.said(&text, &shown_file, tier == config::Tier::System);
+        eprintln!("{}", style::err().line(&format!("⚠ {said}")));
+        warnings.push(serde_json::json!({ "reason": "warning", "file": shown_file, "severity": "warning", "message": said }));
     }
     // keep: copies of what's from outside nixpkgs, taken before the websites and added to.
     crate::keep::set_current(config.keep.as_deref().map(|k| crate::keep::Keep::open(k, &base)).transpose().with_context(|| format!("{}: keep:", file.display()))?);
@@ -1061,6 +1073,7 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
         conda: conda_now,
         elsewhere: old_lock.elsewhere.clone(),
         first: old_lock.first.clone(),
+        by_import: old_lock.by_import,
     };
     new_lock.keep_others(&old_lock, &others);
     if locked && crate::deploy::active() {
@@ -1069,6 +1082,8 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
     } else if locked {
         anyhow::ensure!(new_lock.packages == old_lock.packages, "nami.lock would change; apply without --locked");
     } else if new_lock != old_lock {
+        // (Not a change by itself.)
+        new_lock.by_import = !settled.waits();
         lock::save(&lock_path, &new_lock)?;
         let shown = if lock_path.parent() == file.parent() { lock::path_for(file).file_name().map_or_else(|| lock_path.display().to_string(), |n| n.to_string_lossy().into_owned()) } else { lock_path.display().to_string() };
         println!("{}", style::out().dim(&format!("Versions saved in {shown}")));
@@ -1312,6 +1327,10 @@ fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wa
 /// Change the nami file, keeping its comments, and apply it, so the file stays the one
 /// source of truth. If the apply fails, the file is put back.
 pub(crate) fn edit_and_apply(store: &Store, profiles: &Profiles, file: &std::path::Path, ops: &[config_edit::Op], upgrade: bool) -> Result<()> {
+    // Before the edit: put back, it's the corrected file.
+    for d in settle(store, profiles, file, false, false).said.iter().filter(|d| d.severity == config::Severity::Note) {
+        eprintln!("{}", d.shown(&file.display().to_string(), style::err()));
+    }
     let repo = repo_system_file().filter(|_| is_system_config(file));
     let mut files = vec![file.to_path_buf()];
     files.extend(repo.clone());
@@ -1507,7 +1526,7 @@ pub(crate) fn check(root: &std::path::Path, file: Option<PathBuf>, base: Option<
             let found = store.as_ref().ok_or_else(|| anyhow::anyhow!("no package catalog here yet")).and_then(|s| crate::cmd::plan_for::catalog(s, f));
             found.map_err(|e| eprintln!("{}", style::err().line(&format!("warning: no catalog for {f} ({e:#}): the names of nixpkgs' packages aren't checked")))).ok()
         }
-        None => store.and_then(|s| Index::load(&s).ok()),
+        None => store.as_ref().and_then(|s| Index::load(s).ok()),
     };
     // A config repo: each computer's files; a computer's folder: its
     // system.nami and each person's <login>/user.nami.
@@ -1536,7 +1555,17 @@ pub(crate) fn check(root: &std::path::Path, file: Option<PathBuf>, base: Option<
     let mut all = serde_json::Map::new();
     let mut failed = false;
     for file in &files {
-        let (diags, text) = check_file(file, base.clone(), index.as_ref())?;
+        // What applying it would correct, where it's the file in use here.
+        let settled = match file {
+            f if project::is_project(f) => folder_rule::settle_project(f, folder_rule::Write::Later),
+            f => match &store {
+                Some(s) if is_system_config(f) => settle(s, &Profiles::system(s), f, false, true),
+                Some(s) if *f == personal_config() => Profiles::personal(s).map(|p| settle(s, &p, f, false, true)).unwrap_or_default(),
+                _ => Default::default(),
+            },
+        };
+        let (mut diags, text) = check_file(file, base.clone(), index.as_ref())?;
+        diags.extend(settled.said);
         failed |= diags.iter().any(|d| d.severity == config::Severity::Error);
         if json {
             // Each with its reason, JSON Pointer and fix, as an error says them.

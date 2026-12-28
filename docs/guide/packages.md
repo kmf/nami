@@ -380,7 +380,7 @@ package stack {
 
 A path in an import is relative to the package's folder: `from .. import web` is the folder beside it. A package in a repo imports that repo's packages by path and other repos' packages by address (`from github.com/ada/more import db`).
 
-A community package that lists others asks before it installs. The question lists each one with its effects.
+A community package that lists others asks before it installs. The question lists each one with its effects. It lists packages only, not nami files.
 
 ## Debug a failed build
 
@@ -461,11 +461,13 @@ nami installs the commit it showed and pins it in `nami.lock`, as with [sets fro
 | Command | Effect |
 |---|---|
 | `nami package show <name or address>`, `nami info` | List the same effects without installing. |
-| `--yes` | Skips the question in scripts. |
+| `--yes` | Skips the question in scripts. A community package needs the commit it was shown at: `nami install --yes github:ada/nami-packages/packages/syncthing#approved=<commit>`. Without it nami changes nothing and prints this command with the commit filled in. A package your file lists and `nami.lock` pins needs none. |
 | `nami package fork --system` | Asks the same question before copying a package into the computer's own folder. |
 | `nami remove` | Lists what is removed with a package: its units are stopped and removed, its files and groups removed. |
 
 A package that only installs its program installs without a question.
+
+The community list can block a package, a repository or single commits of one, with a reason. nami does not install a blocked package or upgrade to a blocked commit. If one is already installed, `nami update`, `nami apply` and `nami doctor` name it, the reason and the `nami remove` command. nami never removes it by itself. If the list is more than 30 days old, a search or an install says so once, with its date, and still uses it.
 
 ## Fork a package
 
@@ -574,10 +576,52 @@ packages/
     checks.nami   # optional: commands that show it works
 ```
 
-Add the topic `nami-packages` to the repo (on GitHub, the gear next to **About**). Once a day, nami's list finds repos with that topic and tests each package:
+`nami package publish` publishes one, by its name or its folder:
+
+```sh
+nami package publish hello-ada             # asks before anything leaves the computer
+nami package publish hello-ada --dry-run   # everything except publishing
+nami package status hello-ada              # listed or not, and why
+```
+
+It uses GitHub's `gh` and its login. It tests the package with the code of the daily test below, shows what becomes public, and asks:
+
+```text
+Becomes public on github.com/ada/nami-packages (a new public repo)
+  packages/hello-ada/checks.nami   new
+  packages/hello-ada/package.nami  new
+  packages/hello-ada/src/hello.sh  new
+  README.md                        new
+  author   Ada Lovelace <ada@example.com>
+  licence  none
+  topic    nami-packages, by which nami's list finds the repo
+hello-ada 1.0 · it reads, it builds, its checks pass
+Effects
+  built from source on this computer
+Publish hello-ada on github.com/ada/nami-packages, for everyone? [y/N]
+```
+
+- **Where it goes.** A package in a checkout of a GitHub repo is committed and pushed there. Any other is copied into your repo `nami-packages`, or the one named with `--github=<repo>`. If that repo doesn't exist, it is made, public. The topic `nami-packages` is added.
+- **What it refuses.** A package that lists other packages and not the program of its name: from GitHub it installs that program, from its folder in user.nami only what it lists. nami says the lines to add. Secrets, private keys and `.env` files; files from outside the package's folder; a checkout with other uncommitted changes, or behind GitHub; an archived repo; a package, repo or owner that nami's list has blocked, with the reason; more than the list takes (below). A private repo too, unless `--make-public` is given: that makes its whole history public.
+- **Agents.** With `NAMI_AGENT` set, nothing is published, even with `--yes`: a person runs the command.
+
+Once a day, nami's list finds the public repos with that topic and tests each package that has a new commit:
 
 - It validates package.nami as `nami check` does.
 - It builds the package in nami's sandbox.
 - It runs the commands in checks.nami in nami's sandbox, as the user nobody and without network. The `PATH` has the build output and bash, coreutils, grep, sed, awk, find, diff and which. For a package that sets something up (services, files, shell lines), the checks require a computer it has set up and are not run here.
 
+The list takes repos up to 50 MB, with at most 20 MB, 5000 files and 100 packages in `packages/` and `examples`. A build ends after 30 minutes; the packages of one repo get 45 minutes together.
+
 A package that passes is listed in `nami search`, on [namios.dev/packages](https://namios.dev/packages) and in the nami app as a community package, with the repo's name, stars and licence, and its effects. One that fails is left out until a new commit fixes it. The first comment lines of package.nami are its description. A copy made with `nami package fork` names the package it came from, and the original shows how many copies it has.
+
+`nami package status` gives the commit that was tested and, for a package that failed, the step and the last lines of its output:
+
+```text
+hello-ada: not listed. At commit 5fbe7a732f23, the build failed
+  | Running phase: installPhase
+  | no such library: zlib
+  It is tested again when the repo has a new commit.
+```
+
+It also says when a package is blocked, with the reason, and when the last run had no time to test it. The output of a failed one is public: it is in the signed file `community-failed.json`, beside the list.

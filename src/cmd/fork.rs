@@ -38,6 +38,9 @@ fn original(store: &Store, what: &str) -> Result<(Option<(PathBuf, String)>, Opt
         let (repo, path) = community::repo_and_path(what).context("a community package is github:owner/repo/packages/<name>")?;
         let at = crate::gitref::parse(what, crate::gitref::Use::Repo)?.git_ref.map(|r| format!("@{r}")).unwrap_or_default();
         let (dir, sha, _) = crate::project::fetch_github(store, &format!("{repo}/{path}{at}"))?;
+        if let Some(why) = crate::blocked::why(&format!("https://github.com/{repo}"), &path, &sha, false) {
+            return Err(crate::blocked::refusal(&crate::blocked::message(community::without_ref(what), &sha, &why)));
+        }
         return Ok((Some((dir, sha)), None));
     }
     ensure!(!what.contains(':') && !what.contains('/'), "{what}: fork a catalog package by its name, or a community package as github:owner/repo/packages/<name>");
@@ -57,12 +60,17 @@ pub(crate) fn fork(root: &Path, what: &str, system: bool, json: bool) -> Result<
     let file = recipe_file(root, system);
     let (fetched, version) = original(&store, what)?;
     let what = if fetched.is_some() { what.to_string() } else { index::split_version(what).0.to_string() };
-    let forked = copies::fork_into(&file, &what, fetched.as_ref().map(|(d, s)| (d.as_path(), s.as_str())), version.as_deref())?;
+    // (A computer's file installs the program of the folder's name; a person's, only what it lists.)
+    let in_catalog = |n: &str| Ok(Index::load(&store)?.get(n).is_ok());
+    let forked = copies::fork_into(&file, &what, fetched.as_ref().map(|(d, s)| (d.as_path(), s.as_str())), version.as_deref(), !system, in_catalog)?;
     if json {
         println!("{}", serde_json::to_string(&forked)?);
     } else {
         let o = style::out();
         println!("{}", o.line(&format!("✓ Copied to {} · {} lists {} now", forked.folder.display(), file_name(&forked.file), forked.listed)));
+        if let Some(p) = &forked.added {
+            println!("  Added {p} to its packages: a folder in your own file installs only the packages it lists.");
+        }
         println!("  {}", o.dim(&format!("Change it, then `nami apply`. `nami package diff {}` shows what changes where it came from.", file_name(&forked.folder))));
     }
     Ok(())
@@ -193,7 +201,7 @@ pub(crate) fn diff(root: &Path, name: &str, apply: bool, system: bool, json: boo
         }
         let before = effects_of(&dir, system);
         let applied = copies::apply_upstream(&dir, &store, catalog_version(&store))?;
-        let fixed = applied.as_ref().map(|a| format!("forked-from: says {} already", a.forked_from)).unwrap_or_default();
+        let fixed = applied.as_ref().map(|a| format!("Its forked-from line has {} now", a.forked_from)).unwrap_or_default();
         return said_applied(applied.as_ref(), &dir.display().to_string(), &before, &effects_of(&dir, system), json, &fixed, None);
     }
     let up = copies::upstream(&dir, &store, catalog_version(&store))?;
@@ -287,7 +295,7 @@ fn said_applied(applied: Option<&Applied>, place: &str, before: &[String], after
     {
         println!("{}", o.line(&format!("✓ Pushed {} · {address} pinned at it in nami.lock", &sha[..12])));
     } else if !json {
-        println!("{}", o.line(&format!("✓ forked-from: says {} now", a.forked_from)));
+        println!("{}", o.line(&format!("✓ Its forked-from line has {} now", a.forked_from)));
     }
     Ok(())
 }

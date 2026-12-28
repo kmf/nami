@@ -79,6 +79,13 @@ pub fn search_said() -> String {
 
 #[cfg(test)]
 #[test]
+fn the_question_says_what_the_packages_it_lists_do() {
+    let s: Shown = serde_json::from_str(r#"{"address":"github:ada/x/packages/a","effects":[],"includes":[{"address":"github:ada/x/packages/b","effects":[{"kind":"setting","key":"setuid","text":"setuid root: bin/x"}]}]}"#).unwrap();
+    assert_eq!(s.lines().iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(), ["github:ada/x/packages/b: setuid root: bin/x"]);
+}
+
+#[cfg(test)]
+#[test]
 fn a_catalogs_size_counted() {
     assert_eq!(count_said(146_202).as_deref(), Some("146,202"));
     assert_eq!(count_said(87_731).as_deref(), Some("87,731"));
@@ -720,6 +727,12 @@ pub fn is_file_yes(token: &str) -> bool {
     token.starts_with("cask:") && token.split_once("#approved=").is_some_and(|(_, s)| s.contains('-'))
 }
 
+/// A yes to a community package at the commit its question showed
+/// (`github:owner/repo/packages/x#approved=<commit>`).
+pub fn is_community_yes(token: &str) -> bool {
+    token.starts_with("github:") && token.contains("#approved=")
+}
+
 #[cfg(test)]
 #[test]
 fn a_taps_cask_and_a_yes_to_its_file() {
@@ -788,14 +801,30 @@ pub struct Shown {
     pub files_left_out: Vec<String>,
     pub effects: Vec<Effect>,
     pub effect_tags: Vec<String>,
-    /// An AUR package's yes to what's shown (`aur:x#approved=<commit>[-<digest>]`): Install
+    /// The packages it lists, and what each does: installing it does all of that too.
+    pub includes: Vec<Included>,
+    /// An AUR or community package's yes to what's shown (`aur:x#approved=<commit>[-<digest>]`): Install
     /// installs at it, so what's built is what was shown.
     pub approved: Option<String>,
     /// Your own files its files take the place of, each kept beside it (`~/.config/x.toml`).
     pub replaces: Vec<String>,
 }
 
+/// A package another lists, and what it does.
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+#[serde(default)]
+pub struct Included {
+    pub address: String,
+    pub effects: Vec<Effect>,
+}
+
 impl Shown {
+    /// All it does, a line each, then what the packages it lists do, each after its name.
+    pub fn lines(&self) -> Vec<(&'static str, String)> {
+        let theirs = self.includes.iter().flat_map(|i| effect_lines(&i.effects).into_iter().map(|(g, l)| (g, format!("{}: {l}", i.address))));
+        effect_lines(&self.effects).into_iter().chain(theirs).collect()
+    }
+
     /// From `nami package show --json`: its own files under `package_files` (or the older
     /// `recipe_files`, or `files` when that's a map of names to text, not the paths it writes).
     pub fn from_json(mut v: serde_json::Value) -> Result<Shown, String> {

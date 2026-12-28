@@ -253,6 +253,8 @@ pub fn read(file: &Path) -> Result<Project> {
 /// Includes are merged as a system file's are: lists joined, maps key by key,
 /// the project's own file winning. Also returns the layers it used.
 pub fn read_with_layers(file: &Path) -> Result<(Project, Vec<crate::layers::Used>)> {
+    // (`prepare_for` corrects it.)
+    crate::folder_rule::settle_project(file, crate::folder_rule::Write::Later);
     let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let base = file.parent().unwrap_or(Path::new("."));
     // What's wrong in an `on` block is said on every computer.
@@ -391,6 +393,15 @@ pub fn packages(store: &Store, profiles: &Profiles, file: &Path, locked: bool) -
 }
 
 fn prepare_for(store: &Store, profiles: &Profiles, file: &Path, locked: bool, upgrade: bool, only_packages: bool) -> Result<Env> {
+    let trusted = allowed(&trust_file(), file);
+    let settled = crate::folder_rule::settle_project(file, crate::folder_rule::Write::when(false, locked));
+    for d in &settled.said {
+        eprintln!("{}", d.shown(&file.display().to_string(), crate::style::err()));
+    }
+    // (The hook goes on loading it: the correction is nami's own.)
+    if settled.corrected && trusted {
+        allow(&trust_file(), file, true)?;
+    }
     let project = read(file)?;
     let dir = fs::canonicalize(file.parent().unwrap_or(Path::new(".")))?;
     let services = crate::up::resolve(&project.services, &dir).with_context(|| format!("in {}", file.display()))?;
@@ -642,11 +653,13 @@ fn prepare_for(store: &Store, profiles: &Profiles, file: &Path, locked: bool, up
         conda: conda_now,
         elsewhere: old_lock.elsewhere.clone(),
         first: old_lock.first.clone(),
+        by_import: old_lock.by_import,
     };
     new_lock.keep_others(&old_lock, &others);
     if locked {
         ensure!(new_lock.packages == old_lock.packages, "{lock_name} would change; run without --locked");
     } else if new_lock != old_lock {
+        new_lock.by_import = !settled.waits();
         lock::save(&lock_path, &new_lock)?;
         eprintln!("wrote {}", lock_path.display());
     }

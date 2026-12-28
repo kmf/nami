@@ -935,6 +935,9 @@ fn mapping_of(kind: &str, title: &str, rows: &[Row]) -> Result<Mapping, Mistake>
     if let Some((_, row)) = tests.first().filter(|_| kind != "package") {
         return Err(hinted(row.line, format!("a {kind} has no tests of its own"), "What to check on a computer goes in a checks.nami, next to a package."));
     }
+    if let Some((r, of)) = rows.iter().find_map(|r| Some((r, match text(&r.name)? { "mac" => "macos", "linux" => "linux", _ => return None }))).filter(|_| ["system", "user", "setup"].contains(&kind)) {
+        return Err(hinted(r.line, format!("{} isn't a key", text(&r.name).unwrap_or_default()), format!("Lines for one kind of computer go in: on {of} {{ ... }}")));
+    }
     let Value::Mapping(body) = settings(&rows, &|name, n, line| word(kind, name, n, line))? else { return Ok(out) };
     if let Some(key) = titled(kind, |k| body.contains_key(k)).filter(|_| !title.is_empty()) {
         out.insert(key.into(), title.into());
@@ -1117,7 +1120,8 @@ fn in_yaml(kind: &str, title: &str, word: &str, address: &str) -> String {
         // A package's `packages:` have the catalog's by name, and nami's by where they are.
         Some(("nixpkgs", n)) if word == "packages" && !matches!(kind, "project" | "service") && is_ours(n) => format!("nixpkgs:{n}"),
         Some(("nixpkgs", n)) => n.to_string(),
-        Some(("nami", n)) if kind == "package" && word == "packages" => format!("nami:{n}"),
+        // (A project's and a service's too: a name alone there is nixpkgs'.)
+        Some(("nami", n)) if matches!(kind, "package" | "project" | "service") && word == "packages" => format!("nami:{n}"),
         Some(("nami", n)) if word.ends_with("requires") => format!("../{n}"),
         Some(("nami", n)) => n.to_string(),
         _ => address.to_string(),
@@ -1482,6 +1486,12 @@ system laptop {
         assert_eq!(put(dock, &v).unwrap(), dock.replace("firefox  // first\n\t\t\t\tfiles\n", "files\n\t\t\t\tfirefox  // first\n"));
         // A set has one way to be written too.
         assert_eq!(wrong("from nixpkgs import jq\nuser a {\n\tpackages jq\n}\n"), (3, "packages takes names in { }, one to a line".into()));
+        // YAML had no mac: either: `on macos` is what it's for.
+        for (key, on) in [("mac", "on macos {"), ("linux", "on linux {")] {
+            let m = from_str(&format!("user a {{\n\t{key} {{\n\t\tpackages {{\n\t\t\tjq\n\t\t}}\n\t}}\n}}\n")).unwrap_err();
+            assert_eq!((m.line, m.message), (2, format!("{key} isn't a key")));
+            assert!(m.hint.unwrap().contains(on));
+        }
     }
 
     /// The other files nami has, each a block of its own.

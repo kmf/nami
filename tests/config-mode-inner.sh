@@ -16,8 +16,10 @@ as() { su - alice -c "dbus-run-session -- bash -lc \"$1\"" 2>&1; }
 C=/home/alice/.config/nami/user.nami
 mkdir -p /home/alice/.config/nami && cat > $C <<'NAMI'
 // Alice's laptop. Edited by hand AND by nami.
-from nixpkgs import jq
-from nami import hello
+from nixpkgs import {
+	jq
+	hello
+}
 
 user alice {
 	packages {
@@ -38,7 +40,8 @@ check "a failing install leaves the nami file as it was" "! as 'nami install no-
 check "rollback restores the nami file and nami.lock with the profile" "as 'nami rollback' && grep -q hello $C && as 'nami list --json' | grep -q '\"attr\":\"hello\"'"
 check "nami config set keeps comments" "as 'nami config set env.EDITOR nvim' && grep -q 'EDITOR \"nvim\"' $C && grep -q '// JSON on the command line' $C"
 check "nami config add/remove packages" "as \"nami config add packages ripgrep && nami config remove packages tree\" && grep -qP '^\t\tripgrep\$' $C && ! grep -q tree $C"
-check "nami config get reads a file from stdin" "printf 'from nixpkgs import gimp\\n\\nuser alice {\\n\\tpackages gimp\\n}\\n' | nami config get --json --file - | grep -qx '{\"packages\":\\[\"gimp\"\\]}'"
+check "nami config get reads a file from stdin" "printf 'from nixpkgs import gimp\\n\\nuser alice {\\n\\tpackages {\\n\\t\\tgimp\\n\\t}\\n}\\n' | nami config get --json --file - | grep -qx '{\"packages\":\\[\"gimp\"\\]}'"
+check "and one in YAML" "printf 'packages:\\n  - gimp\\n' | nami config get --json --file - | grep -qx '{\"packages\":\\[\"gimp\"\\]}'"
 check "apply picks it up (in a new shell)" "as 'nami apply' && as 'echo \\\$EDITOR' | grep -qx nvim"
 
 echo "== desktop settings"
@@ -75,6 +78,22 @@ cp $O $C && nami config add packages tree --file $C >/dev/null && chown alice: $
 check "with both there, ~/user.nami wins, and nami says so" "as 'cd / && nami config path' | grep -qx $O && as 'cd / && nami config path' | grep -q 'both there: nami uses ~/user.nami'"
 rm -f $O
 check "without it, ~/.config/nami's again" "[ \"\$(as 'cd / && nami config path')\" = $C ]"
+
+echo "== a file still in YAML works as before"
+useradd -m -s /bin/bash yara
+as_yara() { su - yara -c "$1" 2>&1; }
+Y=/home/yara/.config/nami/user.nami.yaml
+mkdir -p /home/yara/.config/nami && cat > $Y <<'YAML'
+# Yara's laptop.
+packages:
+  - jq   # JSON on the command line
+  - hello
+YAML
+chown -R yara: /home/yara/.config
+check "apply: a name alone is nixpkgs', as it was" "as_yara 'nami apply' && as_yara 'nami list --json' | grep -q '\"attr\":\"hello\"' && ! grep -q 'hello-2.12.1\"' /home/yara/.config/nami/nami.lock"
+check "install edits it in YAML, comments kept" "as_yara 'nami install tree' && grep -q '^  - tree' $Y && grep -q '^# Yara' $Y && grep -q '# JSON on the command line' $Y && ! test -e ${Y%.yaml}"
+check "remove, config set and add too" "as_yara 'nami remove hello && nami config set env.EDITOR nvim && nami config add packages ripgrep' && ! grep -q hello $Y && grep -q 'EDITOR: nvim' $Y && grep -q '^  - ripgrep' $Y"
+check "rollback restores it" "as_yara 'nami rollback' && grep -q '^  - hello' $Y && as_yara 'nami list --json' | grep -q '\"attr\":\"hello\"'"
 
 echo
 [ "$fails" -eq 0 ] && echo PASS || { echo "$fails FAILED"; exit 1; }

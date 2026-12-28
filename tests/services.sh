@@ -25,7 +25,7 @@ if docker --version 2>/dev/null | grep -qi podman; then boot="--systemd=always";
 ctr=$(docker run -d --privileged $boot -v "$PWD/target/release/nami":/new/nami:ro -v "$PWD":/src:ro \
   -v "$index":/i.xz:ro -v "$PWD/tests/services-inner.sh":/run.sh:ro $image)
 trap 'docker rm -f "$ctr" >/dev/null 2>&1' EXIT
-docker exec "$ctr" systemctl is-system-running --wait >/dev/null 2>&1 || true   # "degraded" is fine
+docker exec "$ctr" timeout 180 sh -c 'until [ -S /run/systemd/private ]; do sleep 0.2; done; systemctl is-system-running --wait' >/dev/null 2>&1 || true   # "degraded" is fine
 docker exec "$ctr" bash /run.sh systemd
 echo "== without systemd"
 docker run --rm --privileged -v "$PWD/target/release/nami":/new/nami:ro -v "$PWD":/src:ro \

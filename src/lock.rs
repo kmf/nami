@@ -128,6 +128,10 @@ pub struct Lock {
     /// computer (crate::conda).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub conda: BTreeMap<String, crate::conda::Pin>,
+    /// The files here were read with an import deciding the source, even beside a folder of the
+    /// same name: by nami 0.48 or later. Can go with crate::folder_rule. (Older ones pass it by.)
+    #[serde(default, rename = "by-import", skip_serializing_if = "std::ops::Not::not")]
+    pub by_import: bool,
     /// What the file has for other kinds of computers, kept as it is: one nami.lock serves an
     /// x86_64 computer, an ARM one and a Mac, each with its own packages in it.
     #[serde(skip)]
@@ -188,9 +192,42 @@ impl Lock {
         from(&mut self.flathub, &old.flathub, |k| e.near.contains(&format!("{}{k}", crate::flathub::PREFIX)));
     }
 
+    /// Its packages' names as the file has them, or as this computer does ([`named`], [`here`]).
+    fn rename(&mut self, name: impl Fn(&str) -> Option<String>) {
+        rename(&mut self.packages, &name);
+        rename(&mut self.downloads, &name);
+    }
+
     fn put(&mut self, p: Part) {
         let Part { catalog, packages, runtime, flathub, downloads, opened } = p;
         (self.catalog, self.packages, self.runtime, self.flathub, self.downloads, self.opened) = (catalog, packages, runtime, flathub, downloads, opened);
+    }
+}
+
+/// nami's own package (`from nami import vscode`) by its name, `nami:vscode`: it's read from a copy
+/// in the cache folder of whoever applies, and that path is another one for everyone else. Locks
+/// from before have the path.
+fn named(key: &str) -> Option<String> {
+    let mine = crate::new::cache_home().map(|c| format!("{}/nami/packages/", c.display()));
+    let name = match mine.and_then(|m| key.strip_prefix(m.as_str())) {
+        Some(n) => n,
+        None => key.strip_prefix('/')?.rsplit_once("/.cache/nami/packages/")?.1,
+    };
+    crate::new::is_package(name).then(|| format!("{}{name}", crate::config::OWN_PREFIX))
+}
+
+/// Where `nami:vscode` is read from here.
+fn here(key: &str) -> Option<String> {
+    let name = key.strip_prefix(crate::config::OWN_PREFIX).filter(|n| crate::new::is_package(n))?;
+    Some(crate::new::cache_home()?.join("nami/packages").join(name).display().to_string())
+}
+
+fn rename<T>(all: &mut BTreeMap<String, T>, name: impl Fn(&str) -> Option<String>) {
+    let changed: Vec<(String, String)> = all.keys().filter_map(|k| Some((k.clone(), name(k)?))).collect();
+    for (was, now) in changed {
+        if let Some(v) = all.remove(&was) {
+            all.entry(now).or_insert(v);
+        }
     }
 }
 
@@ -321,6 +358,8 @@ fn read(data: &[u8], system: &str) -> Result<Lock> {
         lock.first = Some(theirs);
     }
     lock.elsewhere = elsewhere;
+    lock.rename(named);
+    lock.rename(here);
     // A release pinned with its file for this computer is as good as locked here.
     for (entry, pin) in &lock.releases {
         if let Some(f) = pin.files.get(system).filter(|_| !lock.packages.contains_key(entry)) {
@@ -350,6 +389,8 @@ pub fn text_for(lock: &Lock, system: &str) -> Result<String> {
     struct Written<'a> {
         version: u32,
         system: String,
+        #[serde(rename = "by-import", skip_serializing_if = "std::ops::Not::not")]
+        by_import: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         catalog: &'a Option<Catalog>,
         packages: &'a BTreeMap<String, Locked>,
@@ -377,6 +418,8 @@ pub fn text_for(lock: &Lock, system: &str) -> Result<String> {
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         systems: BTreeMap<String, Part>,
     }
+    let mut lock = lock.clone();
+    lock.rename(named);
     // The top stays the first computer's, so the file doesn't turn over as two take turns.
     let mut systems = lock.elsewhere.clone();
     let (system, top) = match lock.first.as_ref().and_then(|f| systems.remove_entry(f)) {
@@ -389,6 +432,7 @@ pub fn text_for(lock: &Lock, system: &str) -> Result<String> {
     let written = Written {
         version: VERSION,
         system,
+        by_import: lock.by_import,
         catalog: &top.catalog,
         packages: &top.packages,
         runtime: &top.runtime,
@@ -701,6 +745,25 @@ mod tests {
         assert_eq!(theirs.packages.keys().collect::<Vec<_>>(), ["github:sharkdp/bat", "jq"]);
         assert!(theirs.first.is_none() && theirs.elsewhere[&this_system()].packages.contains_key("fd"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// nami's own package is copied to each person's cache folder: one lock is good for all of them.
+    #[test]
+    fn namis_own_packages_are_locked_by_name() {
+        let mine = crate::new::cache_home().unwrap().join("nami/packages/hello").display().to_string();
+        let l = Locked { name: "hello-2.12.1".into(), paths: vec!["/nix/store/x-hello-2.12.1".into()], rev: None, inputs: vec![] };
+        let d = vec![Download { url: "https://x/hello.tar.gz".into(), sha256: "ab".into() }];
+        let lock = Lock { version: 1, packages: [(mine.clone(), l.clone())].into(), downloads: [(mine.clone(), d.clone())].into(), ..Default::default() };
+        let text = text_for(&lock, "x86_64-linux").unwrap();
+        assert!(text.contains("\"nami:hello\"") && !text.contains(".cache") && !text.contains(&mine), "{text}");
+        assert_eq!(parse_for(&text, "x86_64-linux").unwrap(), lock);
+        // One from before, with someone else's path.
+        let old = text.replace("nami:hello", "/home/carol/.cache/nami/packages/hello");
+        assert_eq!(parse_for(&old, "x86_64-linux").unwrap(), lock);
+        // Folders of someone's own stay as they are, whatever their name.
+        for own in ["./packages/hello", "/etc/nami/packages/hello", "/home/carol/.cache/nami/packages/no-such-package"] {
+            assert_eq!(named(own), None, "{own}");
+        }
     }
 
     #[test]

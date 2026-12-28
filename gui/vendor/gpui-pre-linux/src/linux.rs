@@ -104,12 +104,14 @@ pub fn unlock_session() -> bool {
 /// namiOS: a key of the keyboard as the compositor's keymap has it, in the layout in use (what
 /// nami-desktop's Keyboard Shortcuts draws): its evdev code, the name of the keysym it types
 /// alone (`q`, `slash`, `adiaeresis`, `Super_L`; for a layout that isn't Latin, the Latin
-/// layout's, which is what the compositor's shortcuts go by), and what it types, as text.
+/// layout's, which is what the compositor's shortcuts go by), what it types, as text, and what
+/// it types with Shift, as text and as the keysym's name (a press with Shift says only that).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyCap {
     pub code: u32,
     pub name: String,
     pub text: String,
+    pub shifted: [String; 2],
 }
 
 /// namiOS: the layout in use's name, and its keys, once the compositor has given its keymap.
@@ -121,6 +123,16 @@ pub fn keyboard_keys() -> Option<(String, Vec<KeyCap>)> {
     KEYBOARD.lock().ok()?.clone()
 }
 
+/// namiOS: the code of the key pressed last, as `KeyCap`'s.
+pub(crate) static PRESSED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// namiOS: the key pressed last (in a key-down handler, the one it's for), as it is on this
+/// layout: a keystroke has the US key instead for one that types no ASCII.
+pub fn key_pressed() -> Option<KeyCap> {
+    let code = PRESSED.load(std::sync::atomic::Ordering::Relaxed);
+    KEYBOARD.lock().ok()?.as_ref()?.1.iter().find(|k| k.code == code).cloned()
+}
+
 /// namiOS: noted as the keymap comes, and as the layout in use changes.
 #[allow(dead_code)]
 pub(crate) fn note_keyboard(state: &xkbcommon::xkb::State) {
@@ -128,16 +140,19 @@ pub(crate) fn note_keyboard(state: &xkbcommon::xkb::State) {
     let layout = state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE);
     let keymap = state.get_keymap();
     let layouts = keymap.num_layouts();
-    let level0 = |code: u32, layout: u32| keymap.key_get_syms_by_level(xkb::Keycode::new(code), layout, 0).first().copied().filter(|s| s.raw() != 0);
+    let level = |code: u32, layout: u32, level: u32| keymap.key_get_syms_by_level(xkb::Keycode::new(code), layout, level).first().copied().filter(|s| s.raw() != 0);
+    let level0 = |code: u32, layout: u32| level(code, layout, 0);
+    let typed = |sym: xkb::Keysym| -> String { xkb::keysym_to_utf8(sym).chars().filter(|c| !c.is_control()).collect() };
     let mut keys = Vec::new();
     for code in 8u32..=255 {
         let Some(sym) = level0(code, layout) else { continue };
-        let text: String = xkb::keysym_to_utf8(sym).chars().filter(|c| !c.is_control()).collect();
+        let text = typed(sym);
+        let shifted = level(code, layout, 1).map(|s| [typed(s), xkb::keysym_get_name(s)]).unwrap_or_default();
         // (A letter not in Latin: the compositor's shortcuts go by the first Latin layout's.)
         let latin = (sym.raw() > 0xff && text.chars().any(char::is_alphabetic))
             .then(|| (0..layouts).filter_map(|l| level0(code, l)).find(|s| s.raw() <= 0xff))
             .flatten();
-        keys.push(KeyCap { code: code - 8, name: xkb::keysym_get_name(latin.unwrap_or(sym)), text });
+        keys.push(KeyCap { code: code - 8, name: xkb::keysym_get_name(latin.unwrap_or(sym)), text, shifted });
     }
     if let Ok(mut kept) = KEYBOARD.lock() {
         *kept = Some((keymap.layout_get_name(layout).to_string(), keys));

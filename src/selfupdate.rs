@@ -66,7 +66,7 @@ pub fn tarball(version: &str) -> String {
     format!("nami-{version}-{}.tar.gz", crate::index::SYSTEM)
 }
 
-fn newer(latest: &str, current: &str) -> bool {
+pub fn newer(latest: &str, current: &str) -> bool {
     let parts = |v: &str| v.split(['.', '-']).map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     parts(latest) > parts(current)
 }

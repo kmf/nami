@@ -42,6 +42,7 @@ fn updated(before: &[Entry], after: &[Entry]) -> Vec<String> {
 /// changes not applied: those are an admin's.
 fn update_other_linux(store: &Store, profiles: &Profiles) -> Result<Vec<String>> {
     println!("catalog: {} packages", Index::refresh(store)?);
+    crate::blocked::refresh(store);
     if casks::list_kept() {
         match casks::refresh() {
             Ok(n) => println!("Homebrew's casks: {n}"),

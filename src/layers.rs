@@ -39,13 +39,49 @@ pub enum Mode {
     Offline = 3,
 }
 
-static MODE: AtomicU8 = AtomicU8::new(0);
-/// Commits looked up in this run (an update moves each pin once).
-static LOOKED_UP: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+/// What this run reads repos by. One for the whole process; in unit tests one for each thread, as
+/// a test that sets the mode runs beside others that read.
+struct Run {
+    mode: AtomicU8,
+    /// Commits looked up in this run (an update moves each pin once).
+    looked_up: Mutex<Option<HashMap<String, String>>>,
+    /// What was said, in this run, to a package that sets up something else at its new commit
+    /// (`<package> <new commit>`), and the repos kept at the commit they were at for a no.
+    answers: Mutex<BTreeMap<String, bool>>,
+    kept: Mutex<BTreeSet<String>>,
+}
+
+impl Run {
+    const fn new() -> Run {
+        Run { mode: AtomicU8::new(0), looked_up: Mutex::new(None), answers: Mutex::new(BTreeMap::new()), kept: Mutex::new(BTreeSet::new()) }
+    }
+}
+
+#[cfg(not(test))]
+fn run() -> &'static Run {
+    static RUN: Run = Run::new();
+    &RUN
+}
+
+#[cfg(test)]
+fn run() -> &'static Run {
+    thread_local! {
+        static RUN: &'static Run = Box::leak(Box::new(Run::new()));
+    }
+    RUN.with(|r| *r)
+}
+
+/// How many repos were kept where they were: more after a reading that failed is why it did,
+/// and it's read again with that repo as it was ([`Session::fetch`]).
+pub fn kept() -> usize {
+    run().kept.lock().unwrap().len()
+}
 
 pub fn set_mode(m: Mode) {
-    MODE.store(m as u8, Ordering::Relaxed);
-    *LOOKED_UP.lock().unwrap() = None;
+    run().mode.store(m as u8, Ordering::Relaxed);
+    *run().looked_up.lock().unwrap() = None;
+    run().answers.lock().unwrap().clear();
+    run().kept.lock().unwrap().clear();
 }
 
 pub(crate) fn mode() -> Mode {
@@ -53,7 +89,7 @@ pub(crate) fn mode() -> Mode {
     if crate::config::reading_for_another() {
         return Mode::Offline;
     }
-    match MODE.load(Ordering::Relaxed) {
+    match run().mode.load(Ordering::Relaxed) {
         1 => Mode::Locked,
         2 => Mode::Update,
         3 => Mode::Offline,
@@ -113,9 +149,19 @@ pub fn parse(inc: &str) -> Result<Source> {
     Ok(Source { key: r.repo_at(), url: r.url(), git_ref: r.git_ref.clone(), layer: layer_path(&layer)? })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own folder of fetched repos.
+    static FILES_IN: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Where fetched layers are kept: each commit's files as `<slug>-<commit>/`, and the repos in
 /// `git/`. Root's are /nami/cache/layers, which `nami usb` copies onto the drive.
 pub fn own_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(d) = FILES_IN.with(|f| f.borrow().clone()) {
+        return d;
+    }
     if let Ok(d) = std::env::var("NAMI_LAYERS_DIR") {
         return PathBuf::from(d);
     }
@@ -167,7 +213,7 @@ fn look_up(src: &Source) -> Result<String> {
     if let Some(r) = src.git_ref.as_deref().filter(|r| is_commit(r)) {
         return Ok(r.to_lowercase());
     }
-    let mut cache = LOOKED_UP.lock().unwrap();
+    let mut cache = run().looked_up.lock().unwrap();
     if let Some(rev) = cache.get_or_insert_with(HashMap::new).get(&src.key) {
         return Ok(rev.clone());
     }
@@ -228,21 +274,89 @@ fn files_at(src: &Source, rev: &str) -> Result<PathBuf> {
     Ok(dest)
 }
 
-/// What a package folder sets up, a line each, as the install question says it.
-fn effect_lines(root: &Path, folder: &str) -> Vec<String> {
-    let text = std::fs::read_to_string(crate::oldnames::find_in(&root.join(folder), crate::build::RECIPE_FILE)).unwrap_or_default();
-    crate::effects::of_text(&text, crate::effects::Scope::System, crate::index::MAC).iter().map(crate::effects::line).collect()
+/// `github:owner/repo/<path>`.
+fn address_in(url: &str, path: &str) -> String {
+    format!("github:{}/{path}", crate::blocked::github_repo(url).unwrap_or_default())
+}
+
+/// Why `src` isn't taken at `rev`: the community list blocks it there, or a package of its repo
+/// that it lists.
+fn blocked_at(src: &Source, rev: &str, recipe: bool) -> Result<Option<String>> {
+    use crate::blocked::{any_in, message, why};
+    if let Some(r) = why(&src.url, &src.layer, rev, false) {
+        return Ok(Some(message(&address_in(&src.url, &src.layer), rev, &r)));
+    }
+    if !recipe || !any_in(&src.url, false) {
+        return Ok(None);
+    }
+    let new = files_here(src, rev).is_none();
+    let root = files_at(src, rev)?;
+    let dir = root.join(&src.layer);
+    let text = std::fs::read_to_string(crate::oldnames::find_in(&dir, crate::build::RECIPE_FILE)).unwrap_or_default();
+    let listed = crate::community::included(&mut |_| Ok(Default::default()), &|_| Vec::new(), &address_in(&src.url, &src.layer), &dir, &root, &text)?;
+    let repo = address_in(&src.url, "");
+    let found = listed.iter().find_map(|i| Some(message(&i.address, rev, &why(&src.url, i.address.strip_prefix(&repo)?, rev, false)?)));
+    if found.is_some() && new {
+        let _ = std::fs::remove_dir_all(own_dir().join(dir_name(&src.url, rev)));
+    }
+    Ok(found)
+}
+
+/// What a package folder sets up, a line each, as the install question says it, with what the
+/// packages it lists do, each after its address: its repo's, and other repos' at the commit
+/// `pins` has them at, else their newest, which is the one pinned then.
+fn effect_lines(root: &Path, address: &str, folder: &str, pins: &BTreeMap<String, Pin>, seen: &mut BTreeSet<String>) -> Result<Vec<String>> {
+    let dir = root.join(folder);
+    let text = std::fs::read_to_string(crate::oldnames::find_in(&dir, crate::build::RECIPE_FILE)).unwrap_or_default();
+    let of = |t: &str| crate::effects::of_text(t, crate::effects::Scope::System, crate::index::MAC);
+    let mut out: Vec<String> = of(&text).iter().map(crate::effects::line).collect();
+    let mut others: Vec<String> = Vec::new();
+    let included = crate::community::included(
+        &mut |entry| {
+            if seen.insert(entry.to_string()) {
+                others.push(entry.to_string());
+            }
+            Ok(Default::default())
+        },
+        &of,
+        address,
+        &dir,
+        root,
+        &text,
+    )?;
+    for i in &included {
+        out.extend(i.effects.iter().map(|e| format!("{}: {}", i.address, crate::effects::line(e))));
+    }
+    for entry in others {
+        ensure!(seen.len() <= crate::community::MOST_LISTED, "{address}: it lists too many packages");
+        let src = parse(&entry)?;
+        let rev = match pins.get(&src.key).filter(|p| p.url == src.url) {
+            Some(p) => p.rev.clone(),
+            None => look_up(&src)?,
+        };
+        let theirs = effect_lines(&files_at(&src, &rev)?, &entry, &src.layer, pins, seen)?;
+        out.extend(theirs.into_iter().map(|l| if l.starts_with("github:") { l } else { format!("{entry}: {l}") }));
+    }
+    Ok(out)
 }
 
 /// Moving a package's pin from `old` to `new`: when what it sets up changes, the changes are
 /// said and taken only with a yes, in a terminal. Elsewhere the pin stays.
-fn take_changed_effects(src: &Source, old: &str, new: &str) -> Result<bool> {
-    use std::io::{IsTerminal, Write};
-    let after = effect_lines(&files_at(src, new)?, &src.layer);
-    let before = files_at(src, old).map(|r| effect_lines(&r, &src.layer)).unwrap_or_default();
-    if before == after {
-        return Ok(true);
+fn take_changed_effects(src: &Source, inc: &str, old: &str, new: &str, pins: &BTreeMap<String, Pin>) -> Result<bool> {
+    let asked = format!("{inc} {new}");
+    if let Some(a) = run().answers.lock().unwrap().get(&asked) {
+        return Ok(*a);
     }
+    let inc = crate::community::without_ref(inc);
+    let after = effect_lines(&files_at(src, new)?, inc, &src.layer, pins, &mut BTreeSet::new())?;
+    let before = files_at(src, old).and_then(|r| effect_lines(&r, inc, &src.layer, pins, &mut BTreeSet::new())).unwrap_or_default();
+    let yes = before == after || ask_changed(src, old, new, &before, &after)?;
+    run().answers.lock().unwrap().insert(asked, yes);
+    Ok(yes)
+}
+
+fn ask_changed(src: &Source, old: &str, new: &str, before: &[String], after: &[String]) -> Result<bool> {
+    use std::io::{IsTerminal, Write};
     let e = crate::style::err();
     eprintln!("{}", e.bold(&format!("{}/{} sets up something else at {}:", src.key, src.layer, &new[..12])));
     for l in before.iter().filter(|l| !after.contains(l)) {
@@ -345,7 +459,12 @@ pub struct Session {
     /// A project's file: its layers bring tools, tasks and services, for what's said.
     project: bool,
     pins: Option<BTreeMap<String, Pin>>,
+    /// The pins as nami.lock had them: a repo moves from there for each of its packages, not
+    /// only for the first one read.
+    was: BTreeMap<String, Pin>,
     changed: bool,
+    /// The files fetched in this reading: nothing of them was set up here before.
+    new: BTreeSet<PathBuf>,
     pub used: Vec<Used>,
     /// The repositories the file has for other computers (its `on` blocks): their pins stay.
     pub elsewhere: BTreeSet<String>,
@@ -353,7 +472,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(base: &Path) -> Session {
-        Session { lock: Some(crate::lock::path_for(&base.join("x"))), project: false, pins: None, changed: false, used: Vec::new(), elsewhere: BTreeSet::new() }
+        Session { lock: Some(crate::lock::path_for(&base.join("x"))), project: false, pins: None, was: BTreeMap::new(), changed: false, new: BTreeSet::new(), used: Vec::new(), elsewhere: BTreeSet::new() }
     }
 
     pub fn project(base: &Path) -> Session {
@@ -363,7 +482,8 @@ impl Session {
     fn pins(&mut self) -> Result<&mut BTreeMap<String, Pin>> {
         if self.pins.is_none() {
             let lock = self.lock.as_ref().map(|l| crate::lock::load(l)).transpose()?;
-            self.pins = Some(lock.map(|l| l.layers).unwrap_or_default());
+            self.was = lock.map(|l| l.layers).unwrap_or_default();
+            self.pins = Some(self.was.clone());
         }
         Ok(self.pins.as_mut().unwrap())
     }
@@ -387,12 +507,7 @@ impl Session {
         let pin_it = if self.project { "`nami layers` (or `nami shell`)" } else { "`nami layers` (or `nami apply`)" };
         let rev = match (pinned, mode()) {
             (Some(p), Mode::Update) => {
-                let rev = look_up(&src)?;
-                if rev != p.rev {
-                    eprintln!("{}", crate::style::err().line(&format!("~ {}: {} -> {} (pinned in {lock_name})", src.key, &p.rev[..12], &rev[..12])));
-                }
-                // A package that sets up something else at the new commit: said, and a yes first.
-                if recipe && rev != p.rev && !take_changed_effects(&src, &p.rev, &rev)? { p.rev } else { rev }
+                self.moved(&src, inc, recipe, p, &lock_name)?
             }
             (Some(p), Mode::Offline) => {
                 ensure!(files_here(&src, &p.rev).is_some(), "{} is pinned at {} in {lock_name}, but isn't fetched here yet: {pin_it} in that folder fetches it", src.key, &p.rev[..12]);
@@ -419,6 +534,16 @@ impl Session {
                 rev
             }
         };
+        // One the community list blocks isn't fetched; what this computer has already is said.
+        let quiet = mode() == Mode::Offline;
+        let new = files_here(&src, &rev).is_none();
+        if let Some(why) = crate::blocked::why(&src.url, &src.layer, &rev, quiet) {
+            let address = address_in(&src.url, &src.layer);
+            if new {
+                return Err(crate::blocked::refusal(&crate::blocked::message(&address, &rev, &why)));
+            }
+            crate::blocked::note(crate::blocked::Has { address, commit: rev.clone(), reason: why, by: inc.to_string() });
+        }
         let root = files_at(&src, &rev).map_err(|e| match self.pins.as_ref().and_then(|p| p.get(&src.key)) {
             Some(_) => anyhow!("{e}; it's pinned in {lock_name}, and isn't here yet: connect to the network and run this again"),
             None => e,
@@ -436,6 +561,9 @@ impl Session {
             let has = layers_in(&root);
             anyhow!("{} has no {name}.nami (at {}); its layers: {}", src.key, &rev[..12], if has.is_empty() { "none (no nami files at its top)".into() } else { has.join(", ") })
         })?;
+        if new {
+            self.new.insert(root.clone());
+        }
         let pin = Pin { url: src.url.clone(), git_ref: src.git_ref.clone(), rev };
         let pins = self.pins()?;
         if pins.get(&src.key) != Some(&pin) {
@@ -447,6 +575,62 @@ impl Session {
             self.used.push(Used { include: inc.to_string(), key: src.key, pin, root: root.clone() });
         }
         Ok((root, file))
+    }
+
+    /// The commit an update moves `inc`'s repo to, from `now`. A repo has one pin for all its
+    /// packages, so each one that sets up something else at the new commit is said, and needs a
+    /// yes; a no to one keeps the repo where it was for them all. When another has moved it
+    /// already in this reading, the reading fails and is done again ([`kept`]).
+    fn moved(&mut self, src: &Source, inc: &str, recipe: bool, now: Pin, lock_name: &str) -> Result<String> {
+        let was = self.was.get(&src.key).filter(|p| p.url == src.url).cloned().unwrap_or_else(|| now.clone());
+        if run().kept.lock().unwrap().contains(&src.key) {
+            return Ok(was.rev);
+        }
+        let rev = look_up(src)?;
+        if rev != now.rev {
+            eprintln!("{}", crate::style::err().line(&format!("~ {}: {} -> {} (pinned in {lock_name})", src.key, &now.rev[..12], &rev[..12])));
+        }
+        let blocked = if rev == was.rev { None } else { blocked_at(src, &rev, recipe)? };
+        match &blocked {
+            Some(b) => eprintln!("{}", crate::style::err().line(&format!("⚠ {b}. {} stays at {}", src.key, &was.rev[..12]))),
+            None if !recipe || rev == was.rev || take_changed_effects(src, inc, &was.rev, &rev, &self.was)? => return Ok(rev),
+            None => {}
+        }
+        run().kept.lock().unwrap().insert(src.key.clone());
+        if now.rev != was.rev {
+            self.pins = Some(self.was.clone());
+            self.changed = false;
+            bail!("{} stays at {}", src.key, &was.rev[..12]);
+        }
+        Ok(was.rev)
+    }
+
+    /// A package at `dir`, listed by path in the repo whose files are at `root`: refused when the
+    /// community list blocks it and those files are new here, else noted.
+    pub fn listed_by_path(&mut self, root: &Path, dir: &Path) -> Result<()> {
+        let Some(u) = self.used.iter().find(|u| u.root == root).cloned() else { return Ok(()) };
+        let quiet = mode() == Mode::Offline;
+        if !crate::blocked::any_in(&u.pin.url, quiet) {
+            return Ok(());
+        }
+        let Some(path) = root.canonicalize().ok().and_then(|r| Some(dir.canonicalize().ok()?.strip_prefix(r).ok()?.to_string_lossy().into_owned())) else { return Ok(()) };
+        let Some(why) = crate::blocked::why(&u.pin.url, &path, &u.pin.rev, quiet) else { return Ok(()) };
+        let address = address_in(&u.pin.url, &path);
+        if !self.new.contains(root) {
+            crate::blocked::note(crate::blocked::Has { address, commit: u.pin.rev, reason: why, by: u.include });
+            return Ok(());
+        }
+        // Not pinned, nor left here for the next reading to find.
+        self.pins = Some(self.was.clone());
+        self.changed = false;
+        if root.starts_with(own_dir()) {
+            let _ = std::fs::remove_dir_all(root);
+        }
+        if mode() == Mode::Update && self.was.contains_key(&u.key) {
+            eprintln!("{}", crate::style::err().line(&format!("⚠ {}. {} stays where it is", crate::blocked::message(&address, &u.pin.rev, &why), u.key)));
+            run().kept.lock().unwrap().insert(u.key);
+        }
+        Err(crate::blocked::refusal(&crate::blocked::message(&address, &u.pin.rev, &why)))
     }
 
     /// Write the pins to nami.lock if they changed; an update keeps only those in use.
@@ -523,6 +707,104 @@ mod tests {
         move_pin(&lock, pkg, &b.to_uppercase()).unwrap();
         assert_eq!(pinned_rev(&lock, "github:ada/p/packages/y").as_deref(), Some(b.as_str()));
         assert!(move_pin(&lock, pkg, "main").is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Two packages of one repo, whose new commit gives one of them (through a package it lists)
+    /// a setuid program: moved for neither without a yes, whichever is read first.
+    #[test]
+    fn a_repo_moves_only_with_a_yes_to_each_of_its_packages() {
+        let d = std::env::temp_dir().join(format!("nami-layers-moved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (x, y) = ("github:eve/moves/packages/x", "github:eve/moves/packages/y");
+        let src = parse(x).unwrap();
+        let (old, new) = ("a".repeat(40), "b".repeat(40));
+        for (rev, web) in [(&old, "extends: jq\n"), (&new, "extends: jq\nsetuid: [bin/jq]\n")] {
+            let root = d.join("layers").join(dir_name(&src.url, rev));
+            for (n, text) in [("x", "packages: [../web]\n"), ("y", "extends: jq\n"), ("web", web)] {
+                std::fs::create_dir_all(root.join("packages").join(n)).unwrap();
+                std::fs::write(root.join("packages").join(n).join("package.nami"), text).unwrap();
+            }
+        }
+        FILES_IN.with(|f| *f.borrow_mut() = Some(d.join("layers")));
+        let lock = d.join("nami.lock");
+        pin_approved(&lock, x, &old).unwrap();
+        // As a reading of a file does it: each package in turn, and again if a repo is to stay.
+        let read = |order: [&str; 2]| {
+            run().looked_up.lock().unwrap().get_or_insert_with(HashMap::new).insert(src.key.clone(), new.clone());
+            let mut s = Session::new(&d);
+            let got: Result<Vec<String>> = order.iter().map(|inc| {
+                let now = s.pins()?.get(&src.key).cloned().unwrap();
+                let rev = s.moved(&parse(inc)?, inc, true, now, "nami.lock")?;
+                s.pins()?.get_mut(&src.key).unwrap().rev = rev.clone();
+                s.changed = true;
+                Ok(rev)
+            }).collect();
+            s.finish();
+            got
+        };
+        // (cargo test has no terminal to say yes in.)
+        for order in [[y, x], [x, y]] {
+            let got = crate::config::again_if_kept(|| read(order)).unwrap();
+            assert_eq!(got, [old.clone(), old.clone()], "{order:?}");
+            assert_eq!(pinned_rev(&lock, y).as_deref(), Some(old.as_str()));
+            run().kept.lock().unwrap().remove(&src.key);
+            run().answers.lock().unwrap().retain(|k, _| !k.contains("eve/moves"));
+        }
+        // With a yes to it, both move.
+        run().answers.lock().unwrap().insert(format!("{x} {new}"), true);
+        assert_eq!(read([y, x]).unwrap(), [new.clone(), new.clone()]);
+        assert_eq!(pinned_rev(&lock, x).as_deref(), Some(new.as_str()));
+        FILES_IN.with(|f| *f.borrow_mut() = None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What the community list blocks isn't fetched or moved to; what's here already is noted.
+    #[test]
+    fn whats_blocked_is_neither_fetched_nor_upgraded_to() {
+        use crate::blocked::{Blocked, FOR_TEST, found};
+        let d = std::env::temp_dir().join(format!("nami-layers-blocked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let x = "github:eve/blocked/packages/x";
+        let src = parse(x).unwrap();
+        let (old, new) = ("a".repeat(40), "b".repeat(40));
+        let root = d.join("layers").join(dir_name(&src.url, &old));
+        for (n, text) in [("x", "packages: [../web]\n"), ("web", "extends: jq\n")] {
+            std::fs::create_dir_all(root.join("packages").join(n)).unwrap();
+            std::fs::write(root.join("packages").join(n).join("package.nami"), text).unwrap();
+        }
+        FILES_IN.with(|f| *f.borrow_mut() = Some(d.join("layers")));
+        let lock = d.join("nami.lock");
+        let block = |what: &str, commits: &[&String]| FOR_TEST.with(|b| *b.borrow_mut() = vec![Blocked { what: what.into(), commits: commits.iter().map(|c| c.to_string()).collect(), reason: "It sends your keys away.".into() }]);
+        let pinned = |rev: &str| std::fs::write(&lock, "{\"version\": 1}").map(|_| pin_approved(&lock, x, rev).unwrap()).unwrap();
+        // Pinned at a commit that isn't here (a file from another computer): not fetched.
+        pinned(&new);
+        block("Eve/Blocked", &[]);
+        let e = Session::new(&d).fetch_recipe(x).unwrap_err();
+        assert!(e.to_string().starts_with("github:eve/blocked/packages/x is blocked at commit bbbbbbb by the community list: It sends your keys away; nothing"), "{e:#}");
+        assert_eq!(found(), []);
+        // Here already: read as before, and noted.
+        pinned(&old);
+        Session::new(&d).fetch_recipe(x).unwrap();
+        assert_eq!(found().iter().map(|h| (h.address.as_str(), h.commit.as_str(), h.by.as_str())).collect::<Vec<_>>(), [(x, old.as_str(), x)]);
+        // One it lists by path.
+        block("eve/blocked/packages/web", &[]);
+        let mut s = Session::new(&d);
+        s.fetch_recipe(x).unwrap();
+        s.listed_by_path(&root, &root.join("packages/x/../web")).unwrap();
+        assert_eq!(found().iter().map(|h| (h.address.as_str(), h.by.as_str())).collect::<Vec<_>>(), [("github:eve/blocked/packages/web", x)]);
+        // The same when its files are new here: refused, and not left for the next reading.
+        s.new.insert(root.clone());
+        assert!(s.listed_by_path(&root, &root.join("packages/web")).is_err() && !root.exists());
+        // An update to a blocked commit stays where it is; another commit isn't blocked.
+        block("eve/blocked", &[&new]);
+        run().looked_up.lock().unwrap().get_or_insert_with(HashMap::new).insert(src.key.clone(), new.clone());
+        let mut s = Session::new(&d);
+        let now = s.pins().unwrap().get(&src.key).cloned().unwrap();
+        assert_eq!(s.moved(&src, x, true, now, "nami.lock").unwrap(), old);
+        run().kept.lock().unwrap().remove(&src.key);
+        FOR_TEST.with(|b| b.borrow_mut().clear());
+        FILES_IN.with(|f| *f.borrow_mut() = None);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

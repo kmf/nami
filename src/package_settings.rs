@@ -387,8 +387,9 @@ pub fn remember(names: &[&str], package: &str, text: &str) {
 }
 
 /// What `entry` (as listed in `packages:`) declares: its folder's package file, the nearest
-/// packages/ folder's of its name, else nami's own.
-pub fn lookup(entry: &str, base: &Path) -> Result<Option<Declared>> {
+/// packages/ folder's of its name, else nami's own. `imports`: the file says where each is from, so
+/// only nami's own copy there counts for a name.
+pub fn lookup(entry: &str, base: &Path, imports: bool) -> Result<Option<Declared>> {
     let plain = crate::index::split_version(entry).0;
     if let Some((package, text)) = READ.with(|r| {
         let r = r.borrow();
@@ -399,7 +400,7 @@ pub fn lookup(entry: &str, base: &Path) -> Result<Option<Declared>> {
     let dir = if crate::build::Builder::is_recipe(entry) {
         Some(base.join(entry))
     } else if crate::config::is_plain_entry(entry) {
-        crate::config::packages_dir(base).map(|d| d.join(plain))
+        crate::config::packages_dir(base).map(|d| d.join(plain)).filter(|d| !imports || crate::new::is_own_copy(d, plain) || crate::folder_rule::kept(d))
     } else {
         None
     };
@@ -573,7 +574,7 @@ pub fn file_texts(f: &SettingsFile, value: &Value, what: &str, base: &Path) -> R
 
 /// The settings under each package in `value` (see [`KEY`]) as `files:` entries. `name` is
 /// the file's, for what's said; `base` its folder, to find package folders.
-pub fn expand(value: &mut Value, name: &str, base: &Path) -> Result<()> {
+pub fn expand(value: &mut Value, name: &str, base: &Path, imports: bool) -> Result<()> {
     let Some(m) = value.as_mapping_mut() else { return Ok(()) };
     let Some(all) = m.remove(KEY) else { return Ok(()) };
     let Value::Mapping(all) = all else { bail!("{name}: {KEY}: isn't a key: a program's settings go under its package") };
@@ -583,7 +584,7 @@ pub fn expand(value: &mut Value, name: &str, base: &Path) -> Result<()> {
         let pkg = pkg.as_str().unwrap_or_default().to_string();
         let shown = crate::config::entry_name(&pkg).to_string();
         let Value::Mapping(settings) = settings else { continue };
-        let decl = lookup(&pkg, base).map_err(|e| anyhow!("{name}: packages: {shown}: its package file: {e:#}"))?;
+        let decl = lookup(&pkg, base, imports).map_err(|e| anyhow!("{name}: packages: {shown}: its package file: {e:#}"))?;
         for (k, v) in settings {
             let key = k.as_str().unwrap_or_default();
             let what = format!("{name}: packages: {shown}: {key}");

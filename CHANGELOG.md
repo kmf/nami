@@ -3,7 +3,11 @@
 What's new in each release of nami, newest first. Each version links to its
 full notes, the ones the nami app shows in Updates.
 
-## [0.47.0](docs/releases/0.47.0.md) · 2026-12-28
+## [0.48.0](docs/releases/0.48.0.md) · 2026-12-28
+
+nami package publish for community packages, DNS over TLS for each network in namiOS, and imports that always decide a package's source.
+
+## [0.47.0](docs/releases/0.47.0.md) · 2026-12-27
 
 Container images from a project file, and a config repository applied to several servers over SSH.
 

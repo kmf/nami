@@ -37,7 +37,7 @@ def recipe(name, repo, stars=0, **more):
 
 COMMUNITY = {"format": 1, "made": "2026-12-07T05:41:00Z", "recipes": [
     recipe("fzf", "ada/nami-packages", stars=12, version="0.75.0", forks=1, services=["fzfd.service"],
-           icon="fzf", kinds=["shell", "newer"], catalog_version="0.70.0", systems=["x86_64-linux", "aarch64-darwin"],
+           icon="fzf", kinds=["shell", "newer"], catalog_version="0.70.0", tested_on="2026-12-06", systems=["x86_64-linux", "aarch64-darwin"],
            files={"package.nami": "// fzf\npackage fzf {\n\tservices {\n\t\tfzfd.service\n\t}\n}\n", "checks.nami": "test `fzf --version` \"0\"\n"},
            files_left_out=["big.patch (80 KB, over 64 KB)"],
            effects=[{"kind": "unit", "scope": "system", "name": "fzfd.service", "enabled": True, "starts": "boot", "runs_as": None}],
@@ -127,7 +127,7 @@ class PackagesData(unittest.TestCase):
             "name": "fzf", "version": "0.75.0", "description": "fzf, from ada/nami-packages",
             "address": "github:ada/nami-packages/packages/fzf", "repo": "ada/nami-packages", "path": "packages/fzf",
             "commit": "a" * 40, "committed": "2026-12-01", "stars": 12, "license": "MIT", "builds": True,
-            "tested": ["parses", "builds"], "icon": "fzf.png", "catalog_version": "0.70.0",
+            "tested": ["parses", "builds"], "icon": "fzf.png", "tested_on": "2026-12-06", "catalog_version": "0.70.0",
             "kinds": ["shell", "newer"], "systems": ["x86_64-linux", "aarch64-darwin"], "services": ["fzfd.service"], "forks": 1,
             "effects": [{"kind": "unit", "scope": "system", "name": "fzfd.service", "enabled": True, "starts": "boot", "runs_as": None}],
             "effect_tags": ["service"]})

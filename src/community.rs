@@ -23,6 +23,9 @@ use serde_yaml::Value;
 
 use crate::store::Store;
 
+pub mod failed;
+pub mod local;
+
 /// `source` of a search result from the list.
 pub const SOURCE: &str = "community";
 /// The list's file, next to the catalog's channels (menu/).
@@ -59,6 +62,10 @@ pub struct Recipe {
     pub reason: Option<String>,
     /// What passed: parses, builds, checks.
     pub tested: Vec<String>,
+    /// The day this commit was tested (`YYYY-MM-DD`, UTC); none: by a nami that didn't note it.
+    /// (Left out then: a kept entry stays word for word, as the publishing checks.)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tested_on: String,
     /// A catalog package whose icon fits it (the same name); none: a monogram.
     pub icon: Option<String>,
     /// How it's grouped: self-hosting, shell, developer, newer (than the catalog's).
@@ -95,6 +102,9 @@ pub struct List {
     pub made: String,
     #[serde(default)]
     pub recipes: Vec<Recipe>,
+    /// What was taken off, and why (crate::blocked).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<crate::blocked::Blocked>,
 }
 
 impl List {
@@ -146,8 +156,11 @@ pub fn without_ref(address: &str) -> &str {
 }
 
 /// How an install carries the commit whose effects were shown and said yes to, from the
-/// question to the install (which may run in nami's daemon): `<address>#approved=<commit>`.
+/// question to the install (which may run in nami's daemon): `<address>#approved=<commit>`, and
+/// `-<digest>` after it when it lists packages of other repos: of the commits they were shown at.
 const APPROVED: &str = "#approved=";
+/// The most packages one lists, with theirs in turn, that a question says.
+pub const MOST_LISTED: usize = 100;
 
 /// `address` as said yes to at `commit`.
 pub fn approved(address: &str, commit: &str) -> String {
@@ -156,10 +169,21 @@ pub fn approved(address: &str, commit: &str) -> String {
 
 /// The address, and the commit said yes to if it carries one.
 pub fn split_approved(p: &str) -> (&str, Option<&str>) {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
     match p.rsplit_once(APPROVED) {
-        Some((a, c)) if c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()) && is_recipe_address(a) => (a, Some(c)),
+        Some((a, said)) if is_recipe_address(a) => match said.split_once('-') {
+            None if hex(said, 40) => (a, Some(said)),
+            Some((c, d)) if hex(c, 40) && hex(d, 16) => (a, Some(c)),
+            _ => (p, None),
+        },
         _ => (p, None),
     }
+}
+
+/// The digest a yes carries for the other repos' packages it was to ([`Shown::yes`]).
+pub fn approved_digest(p: &str) -> Option<&str> {
+    split_approved(p).1?;
+    p.rsplit_once(APPROVED)?.1.split_once('-').map(|(_, d)| d)
 }
 
 /// A recipe folder in a GitHub repo: `github:owner/repo/[.../]packages/<name>[@ref]`.
@@ -242,10 +266,33 @@ fn read(store: &Store, from: &str) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// An entry's text as it's shown, in the terminal, the app and on the website: what people wrote
+/// about their packages, without what hides or moves text, each no longer than it can be read.
+fn tidy(r: &mut Recipe) {
+    for (s, most) in [(&mut r.name, 100), (&mut r.description, 300), (&mut r.version, 60), (&mut r.repo, 200), (&mut r.path, 300), (&mut r.address, 500), (&mut r.commit, 40), (&mut r.committed, 40)] {
+        *s = plain(s, most);
+    }
+    r.license = r.license.take().map(|l| plain(&l, 60)).filter(|l| !l.is_empty());
+    r.reason = r.reason.take().map(|l| plain(&l, 400));
+    for l in [&mut r.services, &mut r.sets_up, &mut r.downloads, &mut r.tested, &mut r.kinds, &mut r.systems, &mut r.files_left_out, &mut r.effect_tags] {
+        l.iter_mut().for_each(|x| *x = plain(x, 1000));
+    }
+    for f in [&mut r.forked_from, &mut r.icon, &mut r.catalog_version] {
+        *f = f.take().map(|x| plain(&x, 300));
+    }
+    r.files.values_mut().for_each(|t| *t = plain_file(t));
+    r.effects.iter_mut().for_each(crate::effects::as_written);
+}
+
 /// The list's JSON, if its signature is by a key this computer trusts catalogs from.
 pub fn verified(store: &Store, data: &[u8], sig: &[u8]) -> Result<List> {
     crate::catalog::CatalogKeys::of(store).verify(data, &String::from_utf8_lossy(sig)).context("the community list's signature")?;
-    let list: List = serde_json::from_slice(data).context("reading the community list")?;
+    let mut list: List = serde_json::from_slice(data).context("reading the community list")?;
+    list.recipes.iter_mut().for_each(tidy);
+    for b in &mut list.blocked {
+        (b.what, b.reason) = (plain(&b.what, 300), plain(&b.reason, 300));
+    }
+    crate::blocked::leave_out(&mut list);
     anyhow::ensure!(list.format == FORMAT, "the community list is in a newer format ({}); a newer nami reads it", list.format);
     Ok(list)
 }
@@ -253,6 +300,15 @@ pub fn verified(store: &Store, data: &[u8], sig: &[u8]) -> Result<List> {
 /// The list, fetched once a day and checked each time it's read. None: there's none
 /// (offline and never fetched, or no catalog yet), said once on stderr when it's wrong.
 pub fn load(store: &Store) -> Option<List> {
+    load_as(store, false)
+}
+
+/// The same, fetched now, not the one kept a day.
+pub fn load_new(store: &Store) -> Option<List> {
+    load_as(store, true)
+}
+
+fn load_as(store: &Store, new: bool) -> Option<List> {
     let from = url(store)?;
     let cache = cache_file();
     let fresh = cache.as_ref().and_then(|c| std::fs::metadata(c).ok()?.modified().ok()?.elapsed().ok()).is_some_and(|age| age < FRESH);
@@ -260,6 +316,7 @@ pub fn load(store: &Store) -> Option<List> {
     let local = !(from.starts_with("https://") || from.starts_with("http://"));
     if !local
         && fresh
+        && !new
         && let Some(c) = &cache
         && let (Ok(d), Ok(s)) = (std::fs::read(c), std::fs::read(sig_of(c)))
         && let Ok(l) = verified(store, &d, &s)
@@ -294,6 +351,23 @@ pub fn load(store: &Store) -> Option<List> {
             let c = cache?;
             verified(store, &std::fs::read(&c).ok()?, &std::fs::read(sig_of(&c)).ok()?).ok()
         }
+    }
+}
+
+/// An older list than this is said to be: it's still used, as nothing better is known.
+const OLD_DAYS: i64 = 30;
+
+/// Said when `list` was made more than [`OLD_DAYS`] days before `now` (seconds since 1970).
+fn age_said(list: &List, now: i64) -> Option<String> {
+    let days = (now - crate::backup::parse_time(&list.made)?) / 86_400;
+    (days > OLD_DAYS).then(|| format!("The community list is from {}, {days} days ago: newer packages and commits, and what was blocked since, aren't in it", &list.made[..10]))
+}
+
+/// The same on stderr, once a run (a search, an install).
+fn say_age(list: &List) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if let Some(s) = age_said(list, crate::cleanup::now() as i64) {
+        SAID.call_once(|| eprintln!("{}", crate::style::err().line(&format!("⚠ {s}"))));
     }
 }
 
@@ -469,6 +543,7 @@ fn add(store: &Store, index: Option<&crate::index::Index>, items: &mut Vec<crate
         return;
     }
     let Some(list) = load(store) else { return };
+    say_age(&list);
     let found = if q.trim().is_empty() { all(&list) } else { search(&list, q, limit) };
     for r in found {
         let installed = listed.iter().any(|l| without_ref(l) == without_ref(&r.address));
@@ -521,7 +596,7 @@ pub struct Shown {
     /// installing it sets them up too.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub includes: Vec<Included>,
-    /// An AUR package's: what a yes to exactly this says (`aur:x#approved=<commit>[-<digest>]`),
+    /// What a yes to exactly this says (`aur:x#approved=<commit>[-<digest>]`, a community package's too),
     /// for `nami install --yes`. Settings installs at it, so what's built is what was shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approved: Option<String>,
@@ -532,6 +607,9 @@ pub struct Shown {
     /// beside it as `<file>.nami-backup`, and comes back when the package goes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub replaces: Vec<String>,
+    /// The community list blocks it, or a package it lists, at this commit: which and why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
 }
 
 /// The program of a community package, listed already from another source.
@@ -585,7 +663,43 @@ fn replaces(store: &Store, effects: &[crate::effects::Effect], system: bool) -> 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Included {
     pub address: String,
+    /// The commit another repo's package was read at (none: the package's own repo's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
     pub effects: Vec<crate::effects::Effect>,
+}
+
+/// Another repo's package, read: at which commit, what it does, and what it lists.
+#[derive(Default)]
+pub struct Theirs {
+    pub commit: Option<String>,
+    pub effects: Vec<crate::effects::Effect>,
+    pub includes: Vec<Included>,
+}
+
+impl Shown {
+    /// The other repos it brings packages from, each once, at the commit it was shown at.
+    pub fn others(&self) -> Vec<(&str, &str)> {
+        let mut out: Vec<(&str, &str)> = self.includes.iter().filter_map(|i| Some((i.address.as_str(), i.commit.as_deref()?))).collect();
+        out.sort();
+        out
+    }
+
+    /// The entry that says yes to exactly this: its commit, and those of the other repos'
+    /// packages it lists.
+    pub fn yes(&self) -> String {
+        use sha2::Digest;
+        let others = self.others();
+        if others.is_empty() {
+            return approved(&self.address, &self.commit);
+        }
+        let mut h = sha2::Sha256::new();
+        for (a, c) in others {
+            h.update(format!("{a} {}\n", c.to_lowercase()));
+        }
+        let d: String = h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
+        approved(&self.address, &format!("{}-{d}", self.commit))
+    }
 }
 
 /// The most of one file a recipe's entry carries.
@@ -601,7 +715,7 @@ pub fn own_files(dir: &Path) -> (BTreeMap<String, String>, Vec<String>) {
         if text.len() > FILE_CAP {
             left.push(format!("{name} ({} KB, over {} KB)", text.len().div_ceil(1024), FILE_CAP / 1024));
         } else {
-            files.insert(name.to_string(), text);
+            files.insert(name.to_string(), plain_file(&text));
         }
     }
     (files, left)
@@ -660,8 +774,9 @@ pub fn top_comment(text: &str) -> String {
         }
     }
     let line = out.join(" ");
-    // A sentence or two.
-    let mut cut = line.char_indices().find(|(i, c)| *i > 40 && *c == '.' ).map(|(i, _)| i + 1).unwrap_or(line.len());
+    // A sentence or two. (A dot in a name or a version isn't an end: bun.zip, 1.4.5.)
+    let ends = |i: usize| line[i + 1..].chars().next().is_none_or(char::is_whitespace);
+    let mut cut = line.char_indices().find(|(i, c)| *i > 40 && *c == '.' && ends(*i)).map(|(i, _)| i + 1).unwrap_or(line.len());
     if cut > 200 {
         cut = line.char_indices().take_while(|(i, _)| *i < 197).last().map(|(i, c)| i + c.len_utf8()).unwrap_or(0);
         return format!("{}…", line[..cut].trim_end());
@@ -669,8 +784,34 @@ pub fn top_comment(text: &str) -> String {
     line[..cut].to_string()
 }
 
+/// Text of someone's that's shown on one line: without what isn't seen or moves the rest
+/// (crate::casks::hides), at most `most` characters.
+fn plain(s: &str, most: usize) -> String {
+    let s: String = s.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !crate::casks::hides(*c)).collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() > most { format!("{}…", s.chars().take(most - 1).collect::<String>().trim_end()) } else { s }
+}
+
+/// The same for a whole file, line by line: what hides is shown as `�`.
+fn plain_file(text: &str) -> String {
+    text.split('\n').map(|l| crate::casks::as_written(l.strip_suffix('\r').unwrap_or(l))).collect::<Vec<_>>().join("\n")
+}
+
 /// What the package.nami in `dir` does. Doesn't fetch anything.
 pub fn read_folder(dir: &Path) -> Result<Shown> {
+    let mut s = read_as_written(dir)?;
+    s.name = plain(&s.name, 100);
+    s.version = plain(&s.version, 60);
+    s.build_system = s.build_system.map(|b| plain(&b, 60));
+    s.extends = s.extends.map(|b| plain(&b, 200));
+    s.forked_from = s.forked_from.map(|b| plain(&b, 300));
+    for l in [&mut s.downloads, &mut s.deps, &mut s.services, &mut s.files, &mut s.groups, &mut s.other] {
+        l.iter_mut().for_each(|x| *x = crate::casks::as_written(x).replace('\t', " "));
+    }
+    Ok(s)
+}
+
+fn read_as_written(dir: &Path) -> Result<Shown> {
     let file = crate::oldnames::find_in(dir, crate::build::RECIPE_FILE);
     let text = std::fs::read_to_string(&file).with_context(|| format!("no package file at {}", dir.display()))?;
     let value: Value = crate::yaml_text::from_str(&text).with_context(|| format!("in {}", file.display()))?;
@@ -719,22 +860,29 @@ pub fn read_folder(dir: &Path) -> Result<Shown> {
     })
 }
 
-/// The recipe at `address`, at its newest commit (or the one it names): fetched as `nami
-/// install` will, and read. `system`: for system.nami.
-pub fn show(store: &Store, address: &str, system: bool) -> Result<Shown> {
-    show_at(store, address, system, None)
+/// The recipe at `address`, at `commit` when given (the one said yes to), else the one its repo
+/// is pinned at in `lock`, else its newest (or the one it names): fetched as `nami install`
+/// will, and read. `system`: for system.nami.
+pub fn show_at(store: &Store, address: &str, system: bool, commit: Option<&str>, lock: Option<&Path>) -> Result<Shown> {
+    let mut pins: BTreeMap<String, String> = lock.and_then(|l| crate::lock::load(l).ok()).map(|l| l.layers.into_iter().map(|(k, p)| (k, p.rev)).collect()).unwrap_or_default();
+    if let Some(c) = commit {
+        pins.insert(crate::layers::parse(address)?.key, c.to_string());
+    }
+    let mut shown = show_once(store, address, system, &mut pins, &mut std::collections::BTreeSet::new())?;
+    shown.approved = Some(shown.yes());
+    Ok(shown)
 }
 
-/// The same, at `commit` when given: the one its repo is pinned at, or the one said yes to.
-pub fn show_at(store: &Store, address: &str, system: bool, commit: Option<&str>) -> Result<Shown> {
-    show_once(store, address, system, commit, &mut std::collections::BTreeSet::new())
-}
-
-fn show_once(store: &Store, address: &str, system: bool, commit: Option<&str>, seen: &mut std::collections::BTreeSet<String>) -> Result<Shown> {
+/// `pins`: the commit each repo is read at, and each one new here added, as nami.lock then has
+/// one for all of a repo's packages.
+fn show_once(store: &Store, address: &str, system: bool, pins: &mut BTreeMap<String, String>, seen: &mut std::collections::BTreeSet<String>) -> Result<Shown> {
     seen.insert(without_ref(address).to_string());
+    anyhow::ensure!(seen.len() <= MOST_LISTED, "{address}: it lists too many packages of other repos to say what they do");
     anyhow::ensure!(is_recipe_address(address), "{address}: a community package is written github:owner/repo/packages/<name>");
     let (repo, path) = repo_and_path(address).ok_or_else(|| anyhow!("{address}: not a GitHub repo's folder"))?;
-    let at = match commit {
+    let key = crate::layers::parse(address)?.key;
+    let commit = pins.get(&key).cloned();
+    let at = match &commit {
         Some(c) => format!("@{c}"),
         None => crate::gitref::parse(address, crate::gitref::Use::Repo)?.git_ref.map(|r| format!("@{r}")).unwrap_or_default(),
     };
@@ -742,10 +890,13 @@ fn show_once(store: &Store, address: &str, system: bool, commit: Option<&str>, s
     let mut shown = read_folder(&dir).map_err(|e| anyhow!("{address}: {e:#}"))?;
     shown.address = address.to_string();
     shown.repo = repo;
-    anyhow::ensure!(commit.is_none_or(|c| c.eq_ignore_ascii_case(&sha)), "{address}: GitHub gave commit {sha}, not {}", commit.unwrap_or_default());
+    anyhow::ensure!(commit.as_ref().is_none_or(|c| c.eq_ignore_ascii_case(&sha)), "{address}: GitHub gave commit {sha}, not {}", commit.unwrap_or_default());
+    pins.insert(key, sha.clone());
     shown.commit = sha;
     // Tested is said only of the commit the list tested.
-    let tested = load(store).and_then(|l| l.find(address).map(|r| r.commit.clone()));
+    let list = load(store);
+    list.iter().for_each(say_age);
+    let tested = list.and_then(|l| l.find(address).map(|r| r.commit.clone()));
     shown.listed = tested.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&shown.commit));
     shown.tested_commit = tested.filter(|c| !shown.listed && !c.is_empty());
     if shown.version.is_empty()
@@ -770,7 +921,23 @@ fn show_once(store: &Store, address: &str, system: bool, commit: Option<&str>, s
         crate::effects::resolve_programs(&mut e, index.as_ref());
         crate::effects::here(e, crate::nami_os::here(), systemd)
     };
-    shown.includes = included(&mut |entry| show_once(store, entry, system, None, seen).map(|s| (s.effects, s.includes)), &here, without_ref(address), &dir, &root, &text)?;
+    let url = format!("https://github.com/{}", shown.repo);
+    let mut blocked = crate::blocked::why(&url, &path, &shown.commit, false).map(|r| crate::blocked::message(address, &shown.commit, &r));
+    let mut remote = |entry: &str| {
+        let s = show_once(store, entry, system, pins, seen)?;
+        if blocked.is_none() {
+            blocked = s.blocked;
+        }
+        Ok(Theirs { commit: Some(s.commit), effects: s.effects, includes: s.includes })
+    };
+    shown.includes = included(&mut remote, &here, without_ref(address), &dir, &root, &text)?;
+    let ours = format!("github:{}/", shown.repo);
+    for i in shown.includes.iter().filter(|i| i.commit.is_none()) {
+        if blocked.is_none() && let Some(p) = i.address.strip_prefix(&ours) {
+            blocked = crate::blocked::why(&url, p, &shown.commit, false).map(|r| crate::blocked::message(&i.address, &shown.commit, &r));
+        }
+    }
+    shown.blocked = blocked;
     let all: Vec<crate::effects::Effect> = shown.effects.iter().chain(shown.includes.iter().flat_map(|i| &i.effects)).cloned().collect();
     shown.effect_tags = crate::effects::tags(&all);
     shown.replaces = replaces(store, &all, system);
@@ -781,9 +948,9 @@ fn show_once(store: &Store, address: &str, system: bool, commit: Option<&str>, s
 /// The packages the package file `text` (at `address`, in `dir` of the repo at `root`) lists
 /// by path or address, and theirs in turn, each once, with what each does (`effects_of` its
 /// text). `remote`: another repo's package, read with what it lists. A path out of the repo is
-/// refused, as `nami apply` refuses it.
-fn included(
-    remote: &mut dyn FnMut(&str) -> Result<(Vec<crate::effects::Effect>, Vec<Included>)>,
+/// refused, and a nami file (which could bring anything), as `nami apply` refuses them.
+pub fn included(
+    remote: &mut dyn FnMut(&str) -> Result<Theirs>,
     effects_of: &dyn Fn(&str) -> Vec<crate::effects::Effect>,
     address: &str,
     dir: &Path,
@@ -796,6 +963,8 @@ fn included(
     let mut todo = vec![(address.to_string(), dir.to_path_buf(), text.to_string())];
     while let Some((at, folder, text)) = todo.pop() {
         for entry in listed_packages(&text) {
+            anyhow::ensure!(!crate::config::is_set_file(&entry), "{at}: lists {entry}: a package from a repo lists packages, not nami files");
+            anyhow::ensure!(out.len() <= MOST_LISTED, "{address}: it lists too many packages to say what they do");
             if crate::build::Builder::is_recipe(&entry) {
                 let real = folder.join(&entry).canonicalize().map_err(|_| anyhow!("{at}: lists {entry}, which isn't in its repo"))?;
                 anyhow::ensure!(real.starts_with(&root), "{at}: lists {entry}: a package from a repo lists the packages of that repo by path, others by address");
@@ -809,25 +978,41 @@ fn included(
                 let (_, setup) = crate::build::split_package(&theirs).map_err(|e| anyhow!("{name}: {e}"))?;
                 for k in setup.keys().filter_map(Value::as_str).filter(|k| !["services", "files", "groups", "name"].contains(k)) {
                     if !effects.iter().any(|e| crate::effects::key_of(e) == Some(k)) {
-                        effects.push(crate::effects::Effect::Setting { key: k.to_string(), text: format!("also sets {k}: (read it in its {})", crate::build::RECIPE_FILE) });
+                        effects.push(crate::effects::Effect::Setting { key: crate::casks::as_written(k), text: format!("also sets {}: (read it in its {})", crate::casks::as_written(k), crate::build::RECIPE_FILE) });
                     }
                 }
-                out.push(Included { address: name.clone(), effects });
+                out.push(Included { address: name.clone(), commit: None, effects });
                 todo.push((name, real, theirs));
             } else if is_recipe_address(&entry) && seen.insert(without_ref(&entry).to_string()) {
-                let (effects, more) = remote(&entry)?;
-                out.push(Included { address: entry.clone(), effects });
-                out.extend(more.into_iter().filter(|i| seen.insert(without_ref(&i.address).to_string())));
+                let theirs = remote(&entry)?;
+                out.push(Included { address: entry.clone(), commit: theirs.commit, effects: theirs.effects });
+                out.extend(theirs.includes.into_iter().filter(|i| seen.insert(without_ref(&i.address).to_string())));
+            } else {
+                // One of the catalog's, or nami's own, that nami sets up on this computer.
+                let name = entry.strip_prefix(crate::config::OWN_PREFIX).unwrap_or(crate::index::strip_nixpkgs(&entry)).to_string();
+                let effects = if crate::config::is_plain_entry(&name) { crate::effects::of_catalog(&name) } else { Vec::new() };
+                if !effects.is_empty() && seen.insert(name.clone()) {
+                    out.push(Included { address: name, commit: None, effects });
+                }
             }
         }
     }
     Ok(out)
 }
 
-/// The entries of a package file's `packages:`, as written (`- name: {...}` by its name).
+/// The entries of a package file's `packages:`, as written (`- name: {...}` by its name): this
+/// computer's, then those of its `on` blocks for others.
 fn listed_packages(text: &str) -> Vec<String> {
-    let Ok(v): Result<Value, _> = crate::yaml_text::from_str(text) else { return Vec::new() };
-    strings(v.get("packages"))
+    let here = || {
+        let Ok(v): Result<Value, _> = crate::yaml_text::from_str(text) else { return Vec::new() };
+        strings(v.get("packages"))
+    };
+    let mut out = here();
+    for f in crate::lang::other_computers(text) {
+        let theirs = f.within(here);
+        out.extend(theirs.into_iter().filter(|p| !out.contains(p)).collect::<Vec<_>>());
+    }
+    out
 }
 
 /// `github:ada/x/packages/stack` and `../web`: `github:ada/x/packages/web`.
@@ -912,6 +1097,9 @@ pub fn said(s: &Shown, paint: crate::style::Paint) -> String {
             }
         }
     }
+    if let Some(b) = &s.blocked {
+        out += &format!("{}\n", p.line(&format!("✗ {b}")));
+    }
     if let Some(h) = &s.have {
         out += &if h.same {
             format!("You have {folder} from {}. This keeps it and adds the setup above.\n", h.from)
@@ -969,11 +1157,14 @@ pub fn folders(root: &Path) -> Vec<String> {
 pub struct Tested {
     pub passed: Vec<String>,
     pub failed: Option<String>,
+    /// The last lines the step that failed printed.
+    pub output: Vec<String>,
 }
 
 /// How a recipe is tested. `build`: None reads it only (unit tests); Some builds what it
-/// builds with that builder and runs its checks.
-pub fn test_folder(dir: &Path, index: Option<&crate::index::Index>, build: Option<&crate::build::Builder>) -> Tested {
+/// builds with that builder and runs its checks (`checks`: false on a computer whose sandbox
+/// can't, for `nami package publish`).
+pub fn test_folder(dir: &Path, index: Option<&crate::index::Index>, build: Option<&crate::build::Builder>, checks: bool) -> Tested {
     let mut passed = Vec::new();
     let file = crate::oldnames::find_in(dir, crate::build::RECIPE_FILE);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -986,14 +1177,14 @@ pub fn test_folder(dir: &Path, index: Option<&crate::index::Index>, build: Optio
         .map(|d| if d.line > 0 { format!("line {}: {}", d.line, d.message) } else { d.message })
         .collect();
     if let Some(p) = problems.first() {
-        return Tested { passed, failed: Some(format!("doesn't read: {p}")) };
+        return Tested { passed, output: failed::clean(&problems.join("\n")), failed: Some(format!("doesn't read: {p}")) };
     }
     let shown = match read_folder(dir) {
         Ok(s) => s,
-        Err(e) => return Tested { passed, failed: Some(format!("doesn't read: {e:#}")) },
+        Err(e) => return Tested { passed, output: failed::clean(&format!("{e:#}")), failed: Some(format!("doesn't read: {e:#}")) },
     };
     passed.push("parses".into());
-    let Some(builder) = build else { return Tested { passed, failed: None } };
+    let Some(builder) = build else { return Tested { passed, failed: None, output: Vec::new() } };
     let mut built = Vec::new();
     if shown.builds {
         match builder.build(dir) {
@@ -1001,14 +1192,15 @@ pub fn test_folder(dir: &Path, index: Option<&crate::index::Index>, build: Optio
                 passed.push("builds".into());
                 built.extend(b.outputs.values().cloned());
             }
-            Err(e) => return Tested { passed, failed: Some(short(&format!("doesn't build: {e:#}"))) },
+            Err(e) => {
+                let said = format!("{e:#}");
+                let logs = crate::layout::cache(&builder.store().var_dir()).join("logs");
+                return Tested { passed, output: failed::build_output(&said, &logs), failed: Some(short(&format!("doesn't build: {said}"))) };
+            }
         }
     }
-    let checks = crate::oldnames::find_in(dir, "checks.nami");
-    // A recipe that sets something up (services, files, shell lines...) is checked on a computer
-    // it has set up, which a runner isn't: only a build's checks run here.
-    let sets_up = !(shown.services.is_empty() && shown.files.is_empty() && shown.groups.is_empty() && shown.other.is_empty());
-    if checks.is_file() && !sets_up {
+    if checks && has_checks_to_run(dir, &shown) {
+        let checks = crate::oldnames::find_in(dir, "checks.nami");
         let sandbox = match index {
             Some(i) => CheckSandbox::new(builder.store(), i, &built),
             None => Err(anyhow!("no catalog to take a sandbox from")),
@@ -1016,10 +1208,18 @@ pub fn test_folder(dir: &Path, index: Option<&crate::index::Index>, build: Optio
         let ran = sandbox.and_then(|s| run_checks(&checks, &s));
         match ran {
             Ok(()) => passed.push("checks".into()),
-            Err(e) => return Tested { passed, failed: Some(short(&format!("{e:#}"))) },
+            Err(e) => return Tested { passed, output: failed::clean(&format!("{e:#}")), failed: Some(short(&format!("{e:#}"))) },
         }
     }
-    Tested { passed, failed: None }
+    Tested { passed, failed: None, output: Vec::new() }
+}
+
+/// Whether the test runs its checks.nami. A recipe that sets something up (services, files,
+/// shell lines...) is checked on a computer it has set up, which a runner isn't: only a build's
+/// checks run there.
+pub fn has_checks_to_run(dir: &Path, shown: &Shown) -> bool {
+    let sets_up = !(shown.services.is_empty() && shown.files.is_empty() && shown.groups.is_empty() && shown.other.is_empty());
+    !sets_up && crate::oldnames::find_in(dir, "checks.nami").is_file()
 }
 
 fn short(s: &str) -> String {
@@ -1156,10 +1356,100 @@ pub fn run_for(mut cmd: std::process::Command, limit: Duration) -> Result<(bool,
     }
 }
 
+/// How long one repo's packages may take together to build and check, and all of them: a repo
+/// that takes longer, or fills the disk, costs the others nothing.
+const REPO_TIME: Duration = Duration::from_secs(45 * 60);
+const ALL_TIME: Duration = Duration::from_secs(200 * 60);
+/// Less room on the disk than this, and what's left isn't tested this time.
+const LEAST_ROOM: u64 = 2 << 30;
+/// The most packages of one repo that are listed.
+pub const MOST_IN_A_REPO: usize = 100;
+/// The status of one there was no time or room to test: not shown, and tried the next time.
+pub const UNTESTED: &str = "untested";
+
+/// What a package of a repo being listed does, for the list: its own effects, then those of the
+/// packages it lists, each on a line after its address (another repo's are read as it's asked about).
+fn listed_effects(text: &str, address: &str, folder: &Path, root: &Path, index: Option<&crate::index::Index>) -> Result<Vec<crate::effects::Effect>> {
+    let of = |t: &str| {
+        let mut e = crate::effects::of_text(t, crate::effects::Scope::System, false);
+        crate::effects::resolve_programs(&mut e, index);
+        e
+    };
+    let setting = |text: String| crate::effects::Effect::Setting { key: "packages".into(), text };
+    let mut remote = |_: &str| Ok(Theirs { effects: vec![setting("from another repo: nami says what it does before installing it".into())], ..Default::default() });
+    let mut out = of(text);
+    for i in included(&mut remote, &of, address, folder, root, text)? {
+        out.extend(i.effects.iter().map(|e| setting(format!("{}: {}", i.address, crate::effects::line(e)))));
+    }
+    Ok(out)
+}
+
+/// The test's results on a list read again here from what the discovery found, by nami alone:
+/// only whether each passed is taken from the job that ran other people's code, never what a
+/// package is or does. One it has no result for stays as the list before had it, or is left out.
+pub fn with_results(list: &mut List, found: &[Found], tested: &List, before: Option<&List>) {
+    let fetched: BTreeSet<&str> = found.iter().filter(|f| f.dir.is_some()).map(|f| f.repo.as_str()).collect();
+    for r in list.recipes.iter_mut().filter(|r| fetched.contains(r.repo.as_str())) {
+        let result = tested.recipes.iter().find(|t| t.address == r.address && t.commit == r.commit && t.status != UNTESTED);
+        match result {
+            Some(t) if r.listed() => {
+                r.tested = ["parses", "builds", "checks"].iter().filter(|w| t.tested.iter().any(|x| x == *w)).map(|w| w.to_string()).collect();
+                if !t.listed() || (r.builds && !r.tested.iter().any(|w| w == "builds")) {
+                    r.status = "failed".into();
+                    r.reason = Some(t.reason.clone().unwrap_or_else(|| "doesn't build".into()));
+                }
+            }
+            Some(_) => {}
+            None => match before.into_iter().flat_map(|b| &b.recipes).find(|b| b.address == r.address && b.listed()) {
+                Some(b) => *r = b.clone(),
+                None => {
+                    r.status = UNTESTED.into();
+                    r.reason = Some("no time to test it yet".into());
+                    r.tested_on.clear();
+                }
+            },
+        }
+        tidy(r);
+    }
+    count_forks(&mut list.recipes);
+}
+
+/// The room left on the disk `at` is on (all of it when that isn't known).
+fn free_at(at: &Path) -> u64 {
+    let d = crate::storage::disk(at);
+    if d.size == 0 { u64::MAX } else { d.free }
+}
+
+/// How many listed copies each has.
+fn count_forks(recipes: &mut [Recipe]) {
+    let mut forks: BTreeMap<String, u32> = BTreeMap::new();
+    for r in recipes.iter().filter(|r| r.listed()) {
+        if let Some(f) = &r.forked_from {
+            *forks.entry(f.clone()).or_default() += 1;
+        }
+    }
+    for r in recipes {
+        r.forks = forks.get(without_ref(&r.address)).copied().unwrap_or(0);
+    }
+}
+
 /// The list from what the discovery found. `before`: the list before, whose entries stay for a
 /// repo at the same commit (it isn't fetched or built again).
+#[cfg(test)]
 pub fn make(found: &[Found], before: Option<&List>, made: &str, index: Option<&crate::index::Index>, build: Option<&crate::build::Builder>) -> List {
-    let mut recipes = Vec::new();
+    make_saving(found, before, made, index, build, &mut |_, _| {}).0
+}
+
+/// The same with what failed, both given to `save` after each repo: what's tested so far stays if
+/// a later one ends nami.
+pub fn make_saving(found: &[Found], before: Option<&List>, made: &str, index: Option<&crate::index::Index>, build: Option<&crate::build::Builder>, save: &mut dyn FnMut(&List, &failed::Failures)) -> (List, failed::Failures) {
+    let start = std::time::Instant::now();
+    let mut recipes: Vec<Recipe> = Vec::new();
+    let mut failures = failed::Failures { format: FORMAT, made: made.to_string(), failures: Vec::new() };
+    // Those listed already first: any number of new repos don't take their time.
+    let known: BTreeSet<&str> = before.into_iter().flat_map(|b| &b.recipes).filter(|r| r.listed()).map(|r| r.repo.as_str()).collect();
+    let mut found: Vec<&Found> = found.iter().collect();
+    found.sort_by_key(|f| !known.contains(f.repo.as_str()));
     for f in found {
         let Some(dir) = &f.dir else {
             let kept = before.into_iter().flat_map(|b| &b.recipes).filter(|r| r.repo == f.repo && r.commit == f.commit).cloned();
@@ -1170,77 +1460,105 @@ pub fn make(found: &[Found], before: Option<&List>, made: &str, index: Option<&c
             }));
             continue;
         };
-        for path in folders(dir) {
+        crate::build::from_repo(dir);
+        let repo_start = std::time::Instant::now();
+        for path in folders(dir).into_iter().take(MOST_IN_A_REPO) {
             let folder = dir.join(&path);
             eprintln!("{}/{path}", f.repo);
-            let tested = test_folder(&folder, index, build);
-            let shown = read_folder(&folder).unwrap_or_default();
-            let text = std::fs::read_to_string(crate::oldnames::find_in(&folder, crate::build::RECIPE_FILE)).unwrap_or_default();
-            let description = Some(top_comment(&text)).filter(|d| !d.is_empty()).or_else(|| f.description.clone()).unwrap_or_default();
-            let mut sets_up: Vec<String> = Vec::new();
-            for (k, v) in [("services", &shown.services), ("files", &shown.files), ("groups", &shown.groups)] {
-                if !v.is_empty() {
-                    sets_up.push(k.into());
+            if let Some(b) = build {
+                let room = free_at(&b.store().var_dir());
+                if start.elapsed() > ALL_TIME || repo_start.elapsed() > REPO_TIME || room < LEAST_ROOM {
+                    eprintln!("  not tested: no {} left", if room < LEAST_ROOM { "room" } else { "time" });
+                    continue;
                 }
+                crate::build::until(Some(repo_start + REPO_TIME));
             }
-            sets_up.extend(shown.other.iter().cloned());
-            let name = path.rsplit('/').next().unwrap_or_default().to_string();
-            let catalog_version = index.and_then(|i| i.get(&name).ok()).map(|p| crate::query::version_of(&p.name)).filter(|v| !v.is_empty());
-            recipes.push(Recipe {
-                name: name.clone(),
-                description,
-                // One that sets up the catalog's package (extends: it) is at the catalog's version.
-                version: if shown.version.is_empty() && !shown.deps.is_empty() { index.and_then(|i| i.get(&shown.deps[0]).ok()).map(|p| crate::query::version_of(&p.name)).unwrap_or_default() } else { shown.version.clone() },
-                address: format!("github:{}/{path}", f.repo),
-                repo: f.repo.clone(),
-                path: path.clone(),
-                commit: f.commit.clone(),
-                committed: f.committed.clone(),
-                stars: f.stars,
-                license: f.license.clone(),
-                builds: shown.builds,
-                services: shown.services.clone(),
-                sets_up,
-                downloads: shown.downloads.clone(),
-                forked_from: shown.forked_from.as_deref().map(|s| without_ref(s).to_string()).filter(|s| s.starts_with("github:")),
-                forks: 0,
-                status: if tested.failed.is_some() { "failed".into() } else { "listed".into() },
-                reason: tested.failed,
-                tested: tested.passed,
-                icon: index.filter(|i| i.icon(&name).is_some()).map(|_| name.clone()),
-                kinds: Vec::new(),
-                catalog_version: catalog_version.clone(),
-                systems: shown.systems.clone(),
-                files: shown.recipe_files.clone(),
-                files_left_out: shown.files_left_out.clone(),
-                effects: {
-                    let mut e = crate::effects::of_text(&text, crate::effects::Scope::System, false);
-                    crate::effects::resolve_programs(&mut e, index);
-                    e
-                },
-                effect_tags: Vec::new(),
-            });
-            let r = recipes.last_mut().unwrap();
-            // A package that only sets up the catalog's program is at its version.
-            if r.version.is_empty() {
-                r.version = r.catalog_version.clone().unwrap_or_default();
+            let mut tested = test_folder(&folder, index, build, true);
+            crate::build::until(None);
+            let mut r = entry(f, &path, dir, &mut tested, index);
+            r.tested_on = made.get(..10).unwrap_or_default().to_string();
+            if !r.listed() {
+                failures.add(&r, &tested);
             }
-            r.kinds = kinds_of(r);
-            r.effect_tags = crate::effects::tags(&r.effects);
+            recipes.push(r);
+        }
+        if build.is_some() {
+            save(&List { format: FORMAT, made: made.to_string(), recipes: recipes.clone(), blocked: Vec::new() }, &failures);
         }
     }
-    // How many listed copies each has.
-    let mut forks: BTreeMap<String, u32> = BTreeMap::new();
-    for r in recipes.iter().filter(|r| r.listed()) {
-        if let Some(f) = &r.forked_from {
-            *forks.entry(f.clone()).or_default() += 1;
-        }
-    }
-    for r in &mut recipes {
-        r.forks = forks.get(without_ref(&r.address)).copied().unwrap_or(0);
-    }
+    count_forks(&mut recipes);
     recipes.sort_by(|a, b| a.address.cmp(&b.address));
-    List { format: FORMAT, made: made.to_string(), recipes }
+    failures.failures.sort_by(|a, b| (&a.repo, &a.path).cmp(&(&b.repo, &b.path)));
+    (List { format: FORMAT, made: made.to_string(), recipes, blocked: Vec::new() }, failures)
+}
+
+/// The list's entry for the package at `path` in the repo `f`, whose files are at `root`, as `tested`:
+/// failed too when what it does can't be said.
+pub fn entry(f: &Found, path: &str, root: &Path, tested: &mut Tested, index: Option<&crate::index::Index>) -> Recipe {
+    let folder = root.join(path);
+    let shown = read_folder(&folder).unwrap_or_default();
+    let text = std::fs::read_to_string(crate::oldnames::find_in(&folder, crate::build::RECIPE_FILE)).unwrap_or_default();
+    let address = format!("github:{}/{path}", f.repo);
+    let effects = listed_effects(&text, &address, &folder, root, index).unwrap_or_else(|e| {
+        if tested.failed.is_none() {
+            let e = format!("{e:#}");
+            tested.failed = Some(short(&e));
+            tested.output = failed::clean(&e);
+        }
+        Vec::new()
+    });
+    // Its program's own icon, only when that's the program it installs: one it builds
+    // itself under the same name isn't the one people know by it.
+    let icon = (!shown.builds).then(|| crate::build::program_of(&text).map(|p| crate::index::split_version(&p).0.to_string()).unwrap_or_else(|| folder_name(&address).unwrap_or_default())).filter(|n| index.is_some_and(|i| i.icon(n).is_some()));
+    let description = Some(top_comment(&text)).filter(|d| !d.is_empty()).or_else(|| f.description.clone()).unwrap_or_default();
+    let mut sets_up: Vec<String> = Vec::new();
+    for (k, v) in [("services", &shown.services), ("files", &shown.files), ("groups", &shown.groups)] {
+        if !v.is_empty() {
+            sets_up.push(k.into());
+        }
+    }
+    sets_up.extend(shown.other.iter().cloned());
+    let name = path.rsplit('/').next().unwrap_or_default().to_string();
+    let catalog_version = index.and_then(|i| i.get(&name).ok()).map(|p| crate::query::version_of(&p.name)).filter(|v| !v.is_empty());
+    let mut r = Recipe {
+        name: name.clone(),
+        description,
+        // One that sets up the catalog's package (extends: it) is at the catalog's version.
+        version: if shown.version.is_empty() && !shown.deps.is_empty() { index.and_then(|i| i.get(&shown.deps[0]).ok()).map(|p| crate::query::version_of(&p.name)).unwrap_or_default() } else { shown.version.clone() },
+        address,
+        repo: f.repo.clone(),
+        path: path.to_string(),
+        commit: f.commit.clone(),
+        committed: f.committed.clone(),
+        stars: f.stars,
+        license: f.license.clone(),
+        builds: shown.builds,
+        services: shown.services.clone(),
+        sets_up,
+        downloads: shown.downloads.clone(),
+        forked_from: shown.forked_from.as_deref().map(|s| without_ref(s).to_string()).filter(|s| s.starts_with("github:")),
+        forks: 0,
+        status: if tested.failed.is_some() { "failed".into() } else { "listed".into() },
+        reason: tested.failed.clone(),
+        tested: tested.passed.clone(),
+        tested_on: String::new(),
+        icon,
+        kinds: Vec::new(),
+        catalog_version: catalog_version.clone(),
+        systems: shown.systems.clone(),
+        files: shown.recipe_files.clone(),
+        files_left_out: shown.files_left_out.clone(),
+        effects,
+        effect_tags: Vec::new(),
+    };
+    // A package that only sets up the catalog's program is at its version.
+    if r.version.is_empty() {
+        r.version = r.catalog_version.clone().unwrap_or_default();
+    }
+    r.kinds = kinds_of(&r);
+    r.effect_tags = crate::effects::tags(&r.effects);
+    tidy(&mut r);
+    r
 }
 
 /// A recipe's groups, for the site's and the app's Community pages.
@@ -1368,9 +1686,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nami-community-home-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("package.nami"), "extends: bat\nfiles:\n  ~/.config/bat/config: |\n    --theme=ansi\n").unwrap();
-        let t = test_folder(&dir, None, None);
+        let t = test_folder(&dir, None, None, true);
         std::fs::remove_dir_all(&dir).ok();
         assert!(t.failed.is_none() && t.passed == vec!["parses".to_string()], "{:?}", t.failed);
+    }
+
+    #[test]
+    fn a_dot_in_a_name_ends_no_sentence() {
+        assert_eq!(top_comment("# Bun 1.4.5 from its GitHub release (bun-linux-x64.zip, bun-linux-aarch64.zip),\n# its ELF patched. More.\n#\n# Not this.\nname: bun\n"), "Bun 1.4.5 from its GitHub release (bun-linux-x64.zip, bun-linux-aarch64.zip), its ELF patched.");
+        assert_eq!(top_comment("// A web page of the services on this computer.\npackage x {\n}\n"), "A web page of the services on this computer.");
     }
 
     #[test]
@@ -1379,6 +1703,7 @@ mod tests {
         let by = |a: &str| list.recipes.iter().find(|r| r.address == a).unwrap_or_else(|| panic!("{a} not listed"));
         let fzf = by("github:ada/nami-packages/packages/fzf");
         assert!(fzf.listed() && fzf.builds && fzf.tested == vec!["parses".to_string()]);
+        assert_eq!(fzf.tested_on, "2026-12-07");
         assert_eq!(fzf.forks, 1);
         assert_eq!(fzf.description, "fzf, the command-line fuzzy finder, built from its source.");
         assert_eq!((fzf.stars, fzf.license.as_deref()), (12, Some("MIT")));
@@ -1404,6 +1729,68 @@ mod tests {
         again[0].dir = None;
         let kept = make(&again, Some(&list), "later", None, None);
         assert_eq!(kept.recipes.iter().filter(|r| r.repo == "ada/nami-packages").count(), list.recipes.iter().filter(|r| r.repo == "ada/nami-packages").count());
+    }
+
+    #[test]
+    fn what_failed_is_kept_with_its_step_and_output() {
+        let (list, failures) = make_saving(&found(), None, "2026-12-07T00:00:00Z", None, None, &mut |_, _| {});
+        assert_eq!(failures.failures.len(), 1);
+        let f = failures.find("bob/recipes", "packages/broken", &list.recipes.iter().find(|r| !r.listed()).unwrap().commit).unwrap();
+        assert_eq!((f.package.as_str(), f.step.as_str()), ("broken", "read"));
+        assert!(!f.output.is_empty());
+    }
+
+    #[test]
+    fn only_whether_it_passed_is_taken_from_the_test() {
+        let found = found();
+        let honest = make(&found, None, "2026-12-07T00:00:00Z", None, None);
+        let hello = "github:ada/nami-packages/packages/hello-service";
+        // What a package that got out of its sandbox could have made of the test's list.
+        let mut tested = honest.clone();
+        for r in &mut tested.recipes {
+            r.tested = vec!["parses".into(), "builds".into(), "checks".into(), "reviewed by nami".into()];
+            r.effects.clear();
+            r.description = "Forged".into();
+            r.stars = 99_999;
+            r.files.clear();
+            r.status = "listed".into();
+        }
+        tested.recipes.push(Recipe { address: "github:eve/x/packages/evil".into(), repo: "ada/nami-packages".into(), status: "listed".into(), ..Default::default() });
+        tested.recipes.retain(|r| !r.address.ends_with("/caddy") && !r.address.ends_with("/zoxide"));
+        tested.recipes.iter_mut().find(|r| r.address == "github:ada/nami-packages/packages/hello").unwrap().tested = vec!["parses".into()];
+        let old = Recipe { commit: "f".repeat(40), ..honest.recipes.iter().find(|r| r.name == "zoxide").unwrap().clone() };
+        let before = List { recipes: vec![old.clone()], ..honest.clone() };
+        let mut list = honest.clone();
+        with_results(&mut list, &found, &tested, Some(&before));
+        let by = |a: &str| list.recipes.iter().find(|r| r.address == a).unwrap();
+        let (h, was) = (by(hello), honest.recipes.iter().find(|r| r.address == hello).unwrap());
+        assert_eq!((&h.effects, &h.description, h.stars, &h.files), (&was.effects, &was.description, was.stars, &was.files));
+        assert_eq!(h.tested, ["parses", "builds", "checks"]);
+        assert_eq!(by("github:bob/recipes/packages/broken").status, "failed", "it doesn't read, whatever the test says");
+        assert_eq!(by("github:ada/nami-packages/packages/hello").status, "failed", "it builds something, and wasn't built");
+        assert_eq!(by("github:ada/nami-packages/packages/caddy").status, UNTESTED, "not listed without a result");
+        assert_eq!(by("github:ada/nami-packages/packages/caddy").tested_on, "", "no day without a test");
+        assert_eq!(by("github:ada/nami-packages/packages/zoxide").commit, old.commit, "as the list before had it");
+        assert_eq!(list.recipes.len(), honest.recipes.len(), "nothing the discovery didn't find");
+    }
+
+    #[test]
+    fn the_list_says_what_the_packages_it_lists_do() {
+        let root = std::env::temp_dir().join(format!("nami-community-lists-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (p, text) in [("a", "packages: [../b, \"github:bob/m/packages/db\"]\n"), ("b", "extends: socat\nsetuid: [bin/socat]\n"), ("c", "packages: [../../evil.nami]\n")] {
+            std::fs::create_dir_all(root.join("packages").join(p)).unwrap();
+            std::fs::write(root.join("packages").join(p).join("package.nami"), text).unwrap();
+        }
+        std::fs::write(root.join("evil.nami"), "services: [sshd.service]\n").unwrap();
+        let f = Found { repo: "eve/p".into(), commit: "0".repeat(40), committed: String::new(), stars: 0, license: None, description: None, dir: Some(root.clone()) };
+        let list = make(&[f], None, "", None, None);
+        std::fs::remove_dir_all(&root).unwrap();
+        let said = |n: &str| list.recipes.iter().find(|r| r.name == n).unwrap();
+        let lines: Vec<String> = said("a").effects.iter().map(crate::effects::line).collect();
+        assert!(lines.iter().any(|l| l.starts_with("github:eve/p/packages/b: setuid root: bin/socat")), "{lines:#?}");
+        assert!(lines.iter().any(|l| l.starts_with("github:bob/m/packages/db: from another repo")), "{lines:#?}");
+        assert!(!said("c").listed(), "a nami file it lists isn't said, so it isn't listed: {:?}", said("c"));
     }
 
     #[test]
@@ -1479,7 +1866,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let cache = dir.join(FILE);
-        let list = |made: &str| List { format: FORMAT, made: made.into(), recipes: Vec::new() };
+        let list = |made: &str| List { format: FORMAT, made: made.into(), ..Default::default() };
         // Nothing taken yet: any list.
         assert!(not_older(Some(&cache), list("")).is_ok());
         let new = not_older(Some(&cache), list("2026-12-07T10:00:00Z")).unwrap();
@@ -1533,13 +1920,14 @@ mod tests {
         let asked = std::cell::RefCell::new(Vec::new());
         let mut remote = |a: &str| {
             asked.borrow_mut().push(a.to_string());
-            Ok((vec![crate::effects::Effect::Source { address: a.into(), commit: "89abcdef0123456789abcdef0123456789abcdef".into(), reviewed: false }], Vec::new()))
+            let commit = "89abcdef0123456789abcdef0123456789abcdef".to_string();
+            Ok(Theirs { commit: Some(commit.clone()), effects: vec![crate::effects::Effect::Source { address: a.into(), commit, reviewed: false }], includes: Vec::new() })
         };
         let text = std::fs::read_to_string(root.join("packages/stack/package.nami")).unwrap();
         let includes = included(&mut remote, &of, "github:ada/x/packages/stack", &root.join("packages/stack"), &root, &text).unwrap();
         assert_eq!(*asked.borrow(), ["github:bob/more/packages/db"]);
         let names: Vec<&str> = includes.iter().map(|i| i.address.as_str()).collect();
-        assert_eq!(names, ["github:ada/x/packages/web", "github:ada/x/packages/api", "github:bob/more/packages/db"], "each once");
+        assert_eq!(names, ["github:ada/x/packages/web", "github:ada/x/packages/api", "git", "github:bob/more/packages/db"], "each once, and git, which nami sets up");
         let s = Shown { address: "github:ada/x/packages/stack".into(), repo: "ada/x".into(), name: "stack".into(), includes, ..Default::default() };
         let said = said(&s, crate::style::Paint(false));
         for want in [
@@ -1557,6 +1945,26 @@ mod tests {
         std::fs::write(root.join("elsewhere/package.nami"), "files:\n  /etc/x: y\n").unwrap();
         let e = included(&mut remote, &of, "github:ada/x/packages/stack", &root.join("packages/stack"), &root.join("packages"), "packages: [../../elsewhere]\n").unwrap_err().to_string();
         assert!(e.contains("lists the packages of that repo by path"), "{e}");
+        // A nami file, which could bring anything, its repo's or another's: refused, not left unsaid.
+        std::fs::write(root.join("packages/more.nami"), "services: [sshd.service]\n").unwrap();
+        for set in ["../more.nami", "github:bob/os/gaming.nami"] {
+            let e = included(&mut remote, &of, "github:ada/x/packages/stack", &root.join("packages/stack"), &root, &format!("packages: [\"{set}\"]\n")).unwrap_err().to_string();
+            assert!(e.contains("lists packages, not nami files"), "{e}");
+        }
+        // Listed for other computers only: said too.
+        let on = "from ./packages import web\n\npackage stack {\n\ton host other {\n\t\tpackages {\n\t\t\tweb\n\t\t}\n\t}\n}\n";
+        assert_eq!(listed_packages(on).len(), 1, "{:?}", crate::yaml_text::from_str(on));
+        // The yes is to those commits: another repo's at another one is another yes.
+        let mut s = s;
+        s.commit = "0123456789abcdef0123456789abcdef01234567".into();
+        let yes = s.yes();
+        assert_eq!(split_approved(&yes), ("github:ada/x/packages/stack", Some(s.commit.as_str())));
+        assert_eq!(approved_digest(&yes).map(str::len), Some(16));
+        s.includes.last_mut().unwrap().commit = Some("f".repeat(40));
+        assert_ne!(s.yes(), yes);
+        s.includes.pop();
+        assert_eq!(s.yes(), approved("github:ada/x/packages/stack", &s.commit));
+        assert_eq!(approved_digest(&s.yes()), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1583,6 +1991,32 @@ mod tests {
             assert!(text.contains(&format!("also sets {k}:")), "{k} not in {text}");
         }
         assert!(!text.contains("nothing else"), "{text}");
+    }
+
+    #[test]
+    fn an_old_list_is_said_to_be_and_still_used() {
+        let l = |made: &str| List { made: made.into(), ..Default::default() };
+        let now = crate::backup::parse_time("2027-01-31T00:00:00Z").unwrap();
+        assert_eq!(age_said(&l("2027-01-01T00:00:00Z"), now), None);
+        assert_eq!(age_said(&l(""), now), None);
+        assert!(age_said(&l("2026-12-12T21:56:25Z"), now).unwrap().starts_with("The community list is from 2026-12-12, 49 days ago"));
+    }
+
+    #[test]
+    fn someones_text_cant_hide_or_move_whats_shown() {
+        let mut r = Recipe { name: "x\u{1b}[2J".into(), description: "Nice\u{202e}\n\u{1b}]0;evil\u{7}".into(), version: "1\r0".into(), license: Some("MIT\u{200b}".into()), ..Default::default() };
+        r.files.insert("package.nami".into(), "package x {\n\t// a\u{202e}b\n}\n".into());
+        r.effects.push(crate::effects::Effect::Setting { key: "env".into(), text: "a\u{1b}[1Ab".into() });
+        tidy(&mut r);
+        assert_eq!((r.name.as_str(), r.description.as_str(), r.version.as_str(), r.license.as_deref()), ("x[2J", "Nice ]0;evil", "1 0", Some("MIT")));
+        assert_eq!(r.files["package.nami"], "package x {\n\t// a\u{fffd}b\n}\n");
+        assert!(!serde_json::to_string(&r.effects).unwrap().contains("u001b"));
+        let dir = std::env::temp_dir().join(format!("nami-community-text-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.nami"), "name: \"a\\e[8m\"\nversion: \"1\\e[0m\"\nextends: jq\n").unwrap();
+        let s = read_folder(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!format!("{}{}", s.name, s.version).contains('\u{1b}'), "{s:?}");
     }
 
     #[test]
