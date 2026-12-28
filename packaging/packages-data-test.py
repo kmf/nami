@@ -140,6 +140,35 @@ class PackagesData(unittest.TestCase):
         self.assertEqual(notes["version"], "")
         self.assertNotIn("services", notes)
 
+    def test_a_plugin_and_its_picture(self):
+        with_one = {"format": 1, "recipes": [recipe("rates", "ada/nami-packages", kinds=["plugin"], plugin={
+            "id": "rates", "folder": "plugin", "name": "Rates", "about": "One <b>rate</b>.", "places": ["bar"], "hosts": ["api.example.com"], "commands": [], "files": False, "runs": []})]}
+        want = {"id": "rates", "name": "Rates", "about": "One rate .", "places": ["bar"], "hosts": ["api.example.com"]}
+        live, files = self.run_it("plugin", with_one)
+        self.assertEqual(json.loads(files[live["community"]])[0]["plugin"], want)
+        # The picture's name is the one packaging/plugin-pictures.py gives it.
+        repos, repo = os.path.join(self.dir, "repos.json"), os.path.join(self.dir, "repo")
+        os.makedirs(os.path.join(repo, "packages", "rates", "plugin"))
+        with open(repos, "w") as f:
+            json.dump([{"repo": "ada/nami-packages", "commit": "a" * 40, "dir": repo}], f)
+        draw = os.path.join(self.dir, "draw")
+        with open(draw, "w") as f:
+            f.write('#!/bin/sh\n[ -d "$1" ] && for l in light dark; do printf "\\211PNG\\r\\n\\032\\n" > "${4%.png}-$l.png"; done\n')
+        os.chmod(draw, 0o755)
+        pictures = [sys.executable, "-I", os.path.join(os.path.dirname(SCRIPT), "plugin-pictures.py"), "--list", os.path.join(self.site, "menu", "community.json"),
+                    "--repos", repos, "--base", self.site, "--out", os.path.join(self.site, "menu", "plugins"), "--", draw]
+        self.assertIn("1 plugins drawn", subprocess.run(pictures, check=True, capture_output=True, text=True).stdout)
+        live, files = self.run_it("pictured", with_one)
+        got = json.loads(files[live["community"]])[0]["plugin"]
+        self.assertTrue(os.path.exists(os.path.join(self.site, "menu", "plugins", got.pop("picture") + "-dark.png")))
+        self.assertEqual(got, want)
+        # Drawn before: not again. One outside its repo: never.
+        self.assertIn("0 plugins drawn", subprocess.run(pictures, check=True, capture_output=True, text=True).stdout)
+        shutil.rmtree(os.path.join(self.site, "menu", "plugins"))
+        shutil.rmtree(os.path.join(repo, "packages", "rates", "plugin"))
+        os.symlink("/usr", os.path.join(repo, "packages", "rates", "plugin"))
+        self.assertIn("0 plugins drawn", subprocess.run(pictures, check=True, capture_output=True, text=True).stdout)
+
     def test_nami_packages_are_marked(self):
         live, files = self.run_it("marked")
         names = {l.split("\t")[0]: l.split("\t")[3] for l in json.loads(files["names.json"]).split("\n")}

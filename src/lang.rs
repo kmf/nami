@@ -14,6 +14,8 @@ pub mod all;
 mod edit;
 #[allow(unused_imports)] // (nami's apps use some of them.)
 pub use edit::{bare, name, places, put, put_raw, quote};
+#[path = "lang/plugin.rs"]
+pub mod plugin;
 #[path = "lang/on.rs"]
 mod on;
 #[allow(unused_imports)] // (nami's apps use some of them.)
@@ -236,6 +238,9 @@ pub fn kind(text: &str) -> Option<&'static str> {
     if !is(text) {
         return None;
     }
+    if plugin::starts(text) {
+        return Some("plugin");
+    }
     file(text).ok()?.sections.first().and_then(|s| KINDS.into_iter().find(|k| *k == s.kind))
 }
 
@@ -431,6 +436,8 @@ struct Reader {
     /// How many blocks in it is, and whether the file's own can have an `on`; those it had.
     deep: usize,
     takes_on: bool,
+    /// Whether a line can have more than two values: a plugin's calls (lang/plugin.rs).
+    long: bool,
     on: Vec<on::Branch>,
 }
 
@@ -499,11 +506,17 @@ impl Reader {
             let value_from = self.here().from;
             while !matches!(self.peek(), Token::End | Token::Eof | Token::Mark('}')) {
                 values.push(self.value()?);
-                if values.len() > 2 || matches!(values.last(), Some(Node::Rows(_))) {
+                if values.len() > 2 && !self.long || matches!(values.last(), Some(Node::Rows(_))) {
                     break;
                 }
             }
-            if values.len() > 2 || !matches!(self.peek(), Token::End | Token::Eof | Token::Mark('}')) {
+            if self.long && *self.peek() == Token::Word("else".into()) {
+                return Err(hinted(self.here().line, "else goes on a line of its own", "}, then else { on the next line."));
+            }
+            if values.len() > 2 && !self.long || !matches!(self.peek(), Token::End | Token::Eof | Token::Mark('}')) {
+                if self.long && matches!(values.last(), Some(Node::Rows(_))) && *self.peek() == Token::Word("optional".into()) {
+                    return Err(hinted(self.here().line, "optional goes before the block", "user optional { ... }"));
+                }
                 return Err(hinted(line, "one thing to a line", "Several names go in { }, one to a line."));
             }
             let end = self.ended();
@@ -560,7 +573,10 @@ pub fn import_of(address: &str) -> Option<(String, String, String)> {
 /// The names an import brings: as it has them here, their addresses, and their lines.
 fn import(r: &mut Reader, line: usize) -> Result<Vec<(String, String, usize)>, Mistake> {
     let Token::Word(source) = r.next().0 else { return Err(mistake(line, "from needs a folder or an address")) };
-    let address = |name: &str| if SOURCES.contains(&source.as_str()) {
+    if source == "std" && !r.long {
+        return Err(hinted(line, "std is for a plugin that says what it shows", "Only plugin.nami has data, view and functions."));
+    }
+    let address = |name: &str| if source == "std" || SOURCES.contains(&source.as_str()) {
         Some(format!("{source}:{name}"))
     } else { match source.split_once('/').or(Some((source.as_str(), ""))) {
         _ if source == "." || source == ".." || source.starts_with("./") || source.starts_with("../") => Some(format!("{}/{name}", source.trim_end_matches('/'))),
@@ -755,6 +771,10 @@ fn word(kind: &str, name: &str, n: &Node, line: usize) -> Result<Value, Mistake>
     match (name, n) {
         ("desktop", Node::Rows(_)) => set(&[name], n, line),
         _ if kind == "agents" && AGENT_SETS.contains(&name) => set(&[name], n, line),
+        ("functions", _) if kind == "package" => {
+            let all = plugin::functions_in(std::slice::from_ref(n), line, "")?;
+            serde_yaml::to_value(all).map_err(|e| mistake(line, e.to_string()))
+        }
         ("version", Node::Word(v)) => Ok(v.as_str().into()),
         ("source", Node::Word(s)) if kind == "package" => {
             let key = if s.starts_with("./") || s.starts_with("../") { "path" } else { "url" };
@@ -824,7 +844,7 @@ struct File {
 }
 
 fn file(src: &str) -> Result<File, Mistake> {
-    let mut r = Reader { tokens: tokens(src)?, at: 0, deep: 0, takes_on: false, on: Vec::new() };
+    let mut r = Reader { tokens: tokens(src)?, at: 0, deep: 0, takes_on: false, long: false, on: Vec::new() };
     let mut out = File { imports: Vec::new(), sections: Vec::new(), direct: Default::default() };
     loop {
         r.skip();
@@ -867,6 +887,9 @@ fn file(src: &str) -> Result<File, Mistake> {
         let mut on = std::mem::take(&mut r.on);
         if let Node::Rows(rows) = &mut body {
             on::not_in(&kind, rows)?;
+            if let Some(r) = rows.iter().find(|r| kind != "test" && matches!(r.values.last(), Some(Node::Rows(_))) && matches!(&r.name, Node::Word(w) if ["if", "else", "for", "data", "view"].contains(&w.as_str()))) {
+                return Err(hinted(r.line, format!("a {kind} has no {}", text(&r.name).unwrap_or_default()), "Only a plugin has data, view, if, else and for. nami's other files say how things are, and nothing is worked out in them."));
+            }
             rows.iter_mut().for_each(by_name);
         }
         on.iter_mut().for_each(|b| b.rows.iter_mut().for_each(by_name));
@@ -906,6 +929,11 @@ fn by_name(r: &mut Row) {
 /// The file as the value its YAML would be, on the computer it's read for ([`Facts::now`]). What's
 /// wrong in an `on` block is said on every computer.
 pub fn from_str(src: &str) -> Result<Value, Mistake> {
+    // One that says what it shows has a language of its own in its block.
+    if plugin::starts(src) && let Some(p) = plugin::first_mistake(src)? {
+        let places: Vec<Value> = p.places.into_iter().map(Value::from).collect();
+        return Ok(Value::Mapping([("name".into(), Value::from(p.name)), ("about".into(), p.about.into()), ("places".into(), places.into())].into_iter().collect()));
+    }
     let f = file(src)?;
     let mut out = Mapping::new();
     for s in &f.sections {
@@ -1497,6 +1525,8 @@ system laptop {
     /// The other files nami has, each a block of its own.
     #[test]
     fn projects_services_plugins_agents_and_setups() {
+        let plugin = yaml("plugin \"DNS\" {\n\tplaces {\n\t\tsettings\n\t}\n\tdata {\n\t\ton true\n\t}\n\tview {\n\t\tswitch \"On\" on\n\t}\n}\n");
+        assert_eq!(serde_json::to_string(&plugin).unwrap(), r#"{"name":"DNS","about":"","places":["settings"]}"#);
         let same = |text: &str, y: &str| {
             assert!(is(text), "{text}");
             let v = from_str(text).unwrap_or_else(|m| panic!("{m}\n{text}"));

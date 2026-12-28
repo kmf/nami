@@ -510,6 +510,7 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
         SET_UP_HERE.with(|s| s.borrow_mut().clear());
         GROUPS.with(|s| s.borrow_mut().clear());
         FOLDER_OF.with(|s| s.borrow_mut().clear());
+        PLUGINS.with(|s| s.borrow_mut().clear());
     }
     if let Some(list) = own.get_mut("packages").and_then(Value::as_sequence_mut) {
         for p in list.iter_mut() {
@@ -584,6 +585,9 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
                     NAMED.with(|n| n.borrow_mut().insert(real, crate::index::split_version(&pkg).0.to_string()));
                 }
                 let plain = crate::index::split_version(&pkg).0.to_string();
+                if crate::plugins::alone(&text) {
+                    PLUGINS.with(|p| p.borrow_mut().insert(plain.clone()));
+                }
                 if remote.is_some() {
                     listed.written.push((plain.clone(), path.clone()));
                 }

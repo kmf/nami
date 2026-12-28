@@ -17,7 +17,7 @@ pub struct Theme {
 }
 
 const BUILT_IN: &[(&str, &str, Eight, Eight)] = &[
-    ("nami", "namiOS", [0xffffff, 0xfafafa, 0xf4f4f5, 0xe4e4e7, 0x18181b, 0x71717a, 0x33394a, 0xffffff], [0x191d26, 0x13161d, 0x212634, 0x2a3040, 0xf2f3f6, 0x9aa2b2, 0xcdd3de, 0x13161d]),
+    ("nami", "namiOS", [0xffffff, 0xfafafa, 0xf4f4f5, 0xe4e4e7, 0x18181b, 0x71717a, 0x18181b, 0xffffff], [0x191d26, 0x13161d, 0x212634, 0x2a3040, 0xf2f3f6, 0x9aa2b2, 0xf2f3f6, 0x13161d]),
     ("graphite", "Graphite", [0xffffff, 0xf5f5f5, 0xeeeeee, 0xdddddd, 0x111111, 0x666666, 0x222222, 0xffffff], [0x1c1c1c, 0x111111, 0x2a2a2a, 0x3a3a3a, 0xeeeeee, 0x999999, 0xeeeeee, 0x111111]),
     ("nord", "Nord", [0xeceff4, 0xe5e9f0, 0xd8dee9, 0xd0d6e2, 0x2e3440, 0x4c566a, 0x5e81ac, 0xffffff], [0x3b4252, 0x2e3440, 0x434c5e, 0x4c566a, 0xeceff4, 0xd8dee9, 0x88c0d0, 0x2e3440]),
     ("solarized", "Solarized", [0xfdf6e3, 0xeee8d5, 0xe9e2cb, 0xd9d2bc, 0x073642, 0x657b83, 0x268bd2, 0xfdf6e3], [0x073642, 0x002b36, 0x0f4552, 0x1c5361, 0xeee8d5, 0x93a1a1, 0x2aa198, 0x002b36]),
@@ -315,11 +315,11 @@ mod tests {
     #[test]
     fn the_default_button_is_the_themes_own_ink() {
         // With no accent picked, the default button (`color::default_fill`) is namiOS's own
-        // theme's fill, its words its on-text: slate's swatch, as Settings and the welcome draw
-        // it, and the first start's setup's button; read at AA in light and dark.
+        // theme's fill, its words its on-text: black, white in dark, as its text is (slate is
+        // the accent's, not a button's); read at AA in light and dark.
         let (light, dark) = (BUILT_IN[0].2, BUILT_IN[0].3);
-        let slate = ACCENTS.iter().find(|a| a.0 == DEFAULT_ACCENT).unwrap();
-        assert_eq!((light[6], dark[6]), (slate.2, slate.3));
+        assert_eq!((light[6], dark[6]), (light[4], dark[4]));
+        assert_eq!((light[6], dark[6]), (0x18181b, 0xf2f3f6));
         for c in [light, dark] {
             assert!(ratio(c[7], c[6]) >= 4.5, "words on the default button: {:.2}", ratio(c[7], c[6]));
         }

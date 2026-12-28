@@ -23,6 +23,9 @@
 #                 failures of the packages that list has as failed: the step, and what the test
 #                 job says was printed, cleaned and cut (community-discover.py's --failed-of).
 #                 ONLY_BLOCKED=1: the live list again, without what's in community-blocked.
+#   STEP=pictures no secrets: what each new or changed plugin for namiOS looks like, in
+#                 WORK/plugins (packaging/plugin-pictures.py). Without it, or when it fails, the
+#                 list is published all the same. PREVIEW: the program that draws.
 #   STEP=publish  in the `catalog` environment: signs WORK/list.json and WORK/list-failed.json with the
 #                 catalog key (KEY_FILE), checks them as a nami that trusts only its own keys
 #                 would, and uploads them with their signatures (deploy-r2.sh's COMMUNITY_ONLY), then the
@@ -32,7 +35,7 @@
 #
 # The list before (BASE_URL/menu/community.json) is where a repo at the same commit
 # keeps its entries: it isn't downloaded or built again. ALL=1: all of them are.
-# usage: STEP=discover|test|list|publish [WORK=~/.cache/nami-community] [BASE_URL=https://namios.dev]
+# usage: STEP=discover|test|pictures|list|publish [WORK=~/.cache/nami-community] [BASE_URL=https://namios.dev]
 #        [STORE_ROOT=WORK/root] [MOUNT_STORE=1] [REPOS_SHA256=...] [ALL=1] [ONLY_BLOCKED=1] [TEST_TIME=270m]
 #        [KEY_FILE=...] [ENV_FILE=...] [DRY_RUN=1] [NAMI=target/release/nami] packaging/community-update.sh
 set -eu
@@ -139,6 +142,14 @@ case ${STEP:-} in
     # shellcheck disable=SC2086
     python3 -I packaging/community-discover.py --failed-of "$WORK/list.json" --previous "$WORK/live-failed.json" $now --out "$WORK/list-failed.json"
     ;;
+  pictures)
+    # Of the packages the test passed, from the discovery's files. nami plugin preview runs
+    # nothing of theirs; a plugin that can't be drawn is listed without a picture.
+    repos
+    rm -rf "$WORK/plugins"
+    # shellcheck disable=SC2086
+    python3 -I packaging/plugin-pictures.py --list "$WORK/community.json" --repos "$WORK/repos/repos.json" --base "$BASE_URL" --out "$WORK/plugins" -- ${PREVIEW:-nami-gui plugin preview}
+    ;;
   publish)
     [ -e "$WORK/list.json" ] && [ -e "$WORK/list-failed.json" ] || { echo "no $WORK/list.json and list-failed.json: run STEP=list first"; exit 1; }
     python3 -I -c 'import json,sys; l=json.load(open(sys.argv[1])); assert l["format"] == 1 and isinstance(l["recipes"], list)' "$WORK/list.json"
@@ -149,6 +160,7 @@ case ${STEP:-} in
     site=$WORK/site && rm -rf "$site" && mkdir -p "$site/menu"
     cp "$WORK/list.json" "$site/menu/community.json"
     cp "$WORK/list-failed.json" "$site/menu/community-failed.json"
+    [ ! -d "$WORK/plugins" ] || python3 -I packaging/plugin-pictures.py --take "$WORK/plugins" --out "$site/menu/plugins"
     # Signed as the catalog is (publish.sh's sign: a scratch root whose keys folder has the key).
     keys=$(mktemp -d) && trap 'rm -rf "$keys"' EXIT
     name=$(cut -d: -f1 "$KEY_FILE")
@@ -165,5 +177,5 @@ case ${STEP:-} in
     COMMUNITY_ONLY=1 sh packaging/deploy-r2.sh "$site"
     sh packaging/search-update.sh
     ;;
-  *) echo "STEP=discover, test, list or publish"; exit 1 ;;
+  *) echo "STEP=discover, test, pictures, list or publish"; exit 1 ;;
 esac

@@ -42,6 +42,8 @@ package nami-gui {
 		# namiOS's desktop (where it was built with namiOS's part).
 		if [ -e nami-desktop ]; then
 		  install -Dm755 nami-desktop $out/bin/nami-desktop
+		  # What runs a plugin, sealed off. (Releases before it don't have it.)
+		  [ ! -e nami-plugin ] || install -Dm755 nami-plugin $out/bin/nami-plugin
 		fi
 		install -Dm644 nami-gui.desktop $out/share/applications/nami-gui.desktop
 		install -Dm644 nami-gui.svg $out/share/icons/hicolor/scalable/apps/nami-gui.svg

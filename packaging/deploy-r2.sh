@@ -102,6 +102,8 @@ if [ -n "${COMMUNITY_ONLY:-}" ]; then
   # The signature first: a nami that reads the list between the two uploads finds the old
   # list with the new signature, refuses it and keeps the one it has.
   [ -e "$site/menu/community.json.sig" ] || { echo "no $site/menu/community.json.sig; run packaging/community-update.sh"; exit 1; }
+  # The plugins' pictures before the list that has the plugins.
+  [ ! -d "$site/menu/plugins" ] || rclone copy "$site/menu/plugins" "r2:$BUCKET/menu/plugins" $copy
   # What failed goes up before the list whose packages it says it of.
   for f in community-failed.json.sig community-failed.json; do
     [ ! -e "$site/menu/community-failed.json.sig" ] || rclone copyto "$site/menu/$f" "r2:$BUCKET/menu/$f" $copy

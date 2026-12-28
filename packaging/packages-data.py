@@ -67,9 +67,11 @@ the search with the catalog's: a JSON list, the most starred first, of
    "committed", "stars", "license", "builds", "tested", ["icon"], ["kinds"],
    ["catalog_version"], ["systems"], ["services"], ["sets_up"], ["downloads"],
    ["effects"], ["effect_tags"], ["forked_from"], ["under"], ["forks"], ["text"],
-   ["tested_on"]}
+   ["tested_on"], ["plugin"]}
 (the bracketed ones only when there are some). "tested_on" is the day the index tested
-the commit. "effects" is what the package
+the commit. "plugin" is the plugin for namiOS's desktop it installs: {"id", "name", "about",
+["places"], ["hosts"], ["commands"], ["files"], ["runs"], ["picture"]}, its picture's files being
+menu/plugins/<picture>-light.png and -dark.png. "effects" is what the package
 does besides installing its program (its services, files, shell lines,
 groups, builds, downloads), as the index works it out, and "effect_tags"
 its short tags (service, system files, shell init, builds). A package's
@@ -219,6 +221,30 @@ others = [(bit, index) for _, bit, _, index in catalogs[1:]]
 texts = {}  # each community package's own files, by the file they're written to (community())
 
 
+def picture_key(address, commit, look=1):
+    """The name of a plugin's pictures in menu/plugins (packaging/plugin-pictures.py key, and its LOOK)."""
+    return hashlib.sha256(f"{address}@{commit}@{look}".encode()).hexdigest()[:24]
+
+
+def plugin(r):
+    """What the search says of a package's plugin for namiOS's desktop."""
+    p = r["plugin"]
+    e = {k: plain(p.get(k), 200) for k in ("id", "name", "about")}
+    for k in ("places", "hosts", "commands", "runs"):
+        got = [plain(x, 300) for x in p.get(k) or [] if isinstance(x, str)]
+        if got:
+            e[k] = got
+    if p.get("files") is True:
+        e["files"] = True
+    k = picture_key(r["address"], r.get("commit"))
+    try:
+        get(f"{source}/menu/plugins/{k}-light.png")
+        e["picture"] = k
+    except OSError:
+        pass
+    return e
+
+
 def community():
     """The listed community packages, as the search shows them (above)."""
     try:
@@ -248,6 +274,8 @@ def community():
         for k in ("kinds", "systems", "services", "sets_up", "downloads", "effect_tags"):
             if r.get(k):
                 e[k] = [clean(x) for x in r[k]]
+        if isinstance(r.get("plugin"), dict):
+            e["plugin"] = plugin(r)
         if r.get("forked_from"):
             e["forked_from"] = clean(r["forked_from"])
             if e["forked_from"] in listed:

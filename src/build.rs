@@ -151,6 +151,9 @@ const DEB_LAYOUT: u32 = 3;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Recipe {
+    /// What a plugin beside it imports (lang/plugin.rs); nothing nami installs.
+    #[serde(default, skip_serializing)]
+    pub functions: Option<serde_yaml::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
     #[serde(default)]

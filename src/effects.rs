@@ -439,6 +439,7 @@ pub fn tags(effects: &[Effect]) -> Vec<String> {
             Effect::Setting { key, .. } if ["packages", ELSEWHERE].contains(&key.as_str()) => {}
             // (Said by the unit's and the file's own.)
             Effect::Setting { key, .. } if ["services", "files"].contains(&key.as_str()) => {}
+            Effect::Setting { key, .. } if key == crate::plugins::KEY => add("plugin"),
             Effect::Setting { .. } => add("system settings"),
             _ => {}
         }
