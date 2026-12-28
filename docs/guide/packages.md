@@ -611,7 +611,7 @@ Once a day, nami's list finds the public repos with that topic and tests each pa
 - It builds the package in nami's sandbox.
 - It runs the commands in checks.nami in nami's sandbox, as the user nobody and without network. The `PATH` has the build output and bash, coreutils, grep, sed, awk, find, diff and which. For a package that sets something up (services, files, shell lines), the checks require a computer it has set up and are not run here.
 
-The list takes repos up to 50 MB, with at most 20 MB, 5000 files and 100 packages in `packages/` and `examples`. A build ends after 30 minutes; the packages of one repo get 45 minutes together.
+The list takes repos up to 50 MB, with at most 20 MB, 5000 files and 100 packages in `packages/` and `examples`. If a package builds from other files of its repo (`source ../..`), the whole repo may be at most 100 MB and 20,000 files. A build ends after 30 minutes; the packages of one repo get 45 minutes together.
 
 A package that passes is listed in `nami search`, on [namios.dev/packages](https://namios.dev/packages) and in the nami app as a community package, with the repo's name, stars and licence, and its effects. One that fails is left out until a new commit fixes it. The first comment lines of package.nami are its description. A copy made with `nami package fork` names the package it came from, and the original shows how many copies it has.
 
