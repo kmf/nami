@@ -105,6 +105,8 @@ pub trait NamiOs: Sync {
     fn go_live(&self, root: &Path) -> Result<()>;
     /// What namiOS follows at once, such as the time zone.
     fn system_file_changed(&self, before: &str, after: &str);
+    /// nami corrected the file, which means the same: the system in use is made from it still.
+    fn system_file_corrected(&self, root: &Path, before: &str, after: &str);
     fn started_from_stick(&self) -> bool;
 
     // Its systems are the computer's history.

@@ -15,11 +15,11 @@ from nixpkgs import {
 }
 
 package nami-gui {
-	version 0.46.0
+	version 0.47.0
 	source {
 		x86_64-linux {
-			url "https://namios.dev/releases/0.46.0/nami-gui-0.46.0-x86_64-linux.tar.gz"
-			sha256 "bc3bada566f06d9c19ee10d6d88fc9eaece1c9abfd9c100740346d68364f8ca5"
+			url "https://namios.dev/releases/0.47.0/nami-gui-0.47.0-x86_64-linux.tar.gz"
+			sha256 "c9331230550ca4e36947d06b5c8afec9f12f5845fdc69b165499b3cbd4de738d"
 		}
 		aarch64-linux {
 			url "https://namios.dev/releases/0.33.0/nami-gui-0.33.0-aarch64-linux.tar.gz"

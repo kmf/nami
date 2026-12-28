@@ -151,7 +151,7 @@ pub fn owner(rel: &str, listed: &[String], base: &Path) -> Option<String> {
     listed
         .iter()
         .find_map(|entry| {
-            let decl = crate::package_settings::lookup(entry, base).ok().flatten()?;
+            let decl = crate::package_settings::lookup(entry, base, false).ok().flatten()?;
             decl.files.iter().any(|f| is_path(&f.path, rel)).then(|| crate::config::entry_name(entry).to_string())
         })
         .or_else(|| program_of(rel))
@@ -162,7 +162,7 @@ pub fn owner(rel: &str, listed: &[String], base: &Path) -> Option<String> {
 pub fn listed_owner(text: &str, base: &Path, rel: &str) -> Option<String> {
     crate::config::listed_packages(text).into_iter().find_map(|(name, written)| {
         let key = item_key(&written)?;
-        let decl = crate::package_settings::lookup(&name, base).ok().flatten()?;
+        let decl = crate::package_settings::lookup(&name, base, crate::config::says_where_from(text, "", base)).ok().flatten()?;
         decl.files.iter().any(|f| is_path(&f.path, rel)).then_some(key)
     })
 }
@@ -409,7 +409,7 @@ pub fn candidates(home_dir: &Path, kept: &[String], listed: &[String], base: &Pa
     // Installed programs' settings files.
     let mut decls = crate::package_settings::builtins();
     for entry in listed {
-        if let Some(d) = crate::package_settings::lookup(entry, base).ok().flatten()
+        if let Some(d) = crate::package_settings::lookup(entry, base, false).ok().flatten()
             && !decls.iter().any(|x| x.package == d.package)
         {
             decls.push(d);

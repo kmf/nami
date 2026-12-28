@@ -50,7 +50,16 @@ pub(crate) fn refresh(store: &Store) -> Result<()> {
             Err(e) => eprintln!("Homebrew's formulae weren't refreshed: {e:#}"),
         }
     }
+    say_blocked(store);
     Ok(())
+}
+
+/// The community list too, and what's blocked by it that this computer has.
+fn say_blocked(store: &Store) {
+    crate::blocked::refresh(store);
+    for (said, _) in crate::cmd::packages::blocked_here(store.root()) {
+        eprintln!("{}", style::err().line(&format!("⚠ {said}")));
+    }
 }
 
 pub(crate) fn update(store: &Store, profiles: &Profiles, from: Option<String>, drvs: Option<String>, icons: Option<String>, trust: Option<String>, unsigned: bool) -> Result<()> {
@@ -74,6 +83,7 @@ pub(crate) fn update(store: &Store, profiles: &Profiles, from: Option<String>, d
         let _ = std::fs::remove_dir_all(crate::layout::cache(&store.var_dir()).join("drvs")); // cached definitions are per index
     }
     println!("{}", style::out().line(&format!("✓ Catalog updated · {}", tell::catalog_size(n, installable(store)))));
+    say_blocked(store);
     Ok(())
 }
 
@@ -290,7 +300,7 @@ pub(crate) fn recipe_show(root: &std::path::Path, address: &str, system: bool, j
         return Ok(());
     }
     let shown = if crate::community::is_recipe_address(address) {
-        let mut shown = crate::community::show(&store, address, system)?;
+        let mut shown = crate::community::show_at(&store, address, system, None, Some(&crate::cmd::packages::asked_file(root, system).2))?;
         let listed = crate::profile::Profiles::for_current_user(&store).map(|p| crate::cmd::packages::listed_in_files(&p)).unwrap_or_default();
         shown.have = crate::community::have(&shown, &listed);
         shown
@@ -304,7 +314,7 @@ pub(crate) fn recipe_show(root: &std::path::Path, address: &str, system: bool, j
 }
 
 /// `nami catalog community`: community.json from the repos found.
-pub(crate) fn community(store: &Store, repos: PathBuf, out: PathBuf, previous: Option<PathBuf>, build: bool) -> Result<()> {
+pub(crate) fn community(store: &Store, repos: PathBuf, out: PathBuf, previous: Option<PathBuf>, failed: Option<PathBuf>, build: bool, tested: Option<PathBuf>) -> Result<()> {
     let found: Vec<crate::community::Found> = serde_json::from_slice(&std::fs::read(&repos).with_context(|| format!("reading {}", repos.display()))?)?;
     let before: Option<crate::community::List> = previous.and_then(|p| std::fs::read(p).ok()).and_then(|d| serde_json::from_slice(&d).ok());
     let index = Index::load(store).ok();
@@ -314,7 +324,22 @@ pub(crate) fn community(store: &Store, repos: PathBuf, out: PathBuf, previous: O
         _ => None,
     };
     let made = std::process::Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-    let list = crate::community::make(&found, before.as_ref(), &made, index.as_ref(), builder.as_ref());
+    let mut save = |l: &crate::community::List, f: &crate::community::failed::Failures| {
+        if let Ok(data) = serde_json::to_vec_pretty(l) {
+            let _ = crate::store::write_atomic(&out, &data);
+        }
+        if let (Some(to), Ok(data)) = (&failed, serde_json::to_vec_pretty(f)) {
+            let _ = crate::store::write_atomic(to, &data);
+        }
+    };
+    let (mut list, failures) = crate::community::make_saving(&found, before.as_ref(), &made, index.as_ref(), builder.as_ref(), &mut save);
+    if let Some(to) = &failed {
+        std::fs::write(to, serde_json::to_vec_pretty(&failures)?)?;
+    }
+    if let Some(t) = tested {
+        let results: crate::community::List = serde_json::from_slice(&std::fs::read(&t).with_context(|| format!("reading {}", t.display()))?)?;
+        crate::community::with_results(&mut list, &found, &results, before.as_ref());
+    }
     std::fs::write(&out, serde_json::to_vec_pretty(&list)?)?;
     let listed = list.recipes.iter().filter(|r| r.listed()).count();
     println!("{} packages listed, {} left out, from {} repos", listed, list.recipes.len() - listed, found.len());

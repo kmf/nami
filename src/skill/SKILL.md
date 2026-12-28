@@ -48,7 +48,8 @@ It describes, and has no variables or loops. Its one condition is `on`, directly
 7. Pass `--user` to everything that changes the person's setup (`install`, `remove`, `config`, `apply`, `undo`), so only their user.nami is touched. `nami install --user` refuses what would go in system.nami, and says the `nami propose` to use instead.
 8. Don't install software another way (apt, dnf, pacman, brew, flatpak, pip --user, npm -g, curl | sh) when nami has it, and don't edit files nami manages: the dotfiles it writes are read-only. Change the nami file instead, or the file in the home/ folder next to it (it mirrors the home: home/.gitconfig is ~/.gitconfig). To keep a program's existing settings file there, `nami home adopt <file>` (a folder too; without a file it lists what's worth keeping).
 9. Never put a password, token or key in a nami file or a proposal (a proposal with a secret is refused). Ask the person to add it themselves with `nami secret`.
-10. Afterwards, tell the person what changed and that `nami undo --user` takes it back.
+10. `nami package publish` makes a package public, which only a person may do. Run it with `--dry-run`, show them what becomes public, and ask them to run it. `nami package status <name> --json` says whether it's listed, and why not.
+11. Afterwards, tell the person what changed and that `nami undo --user` takes it back.
 
 ## Look first
 

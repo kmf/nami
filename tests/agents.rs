@@ -159,14 +159,16 @@ fn an_agent_reads_changes_its_own_file_and_proposes_the_computers() {
 #[test]
 fn propose_waits_for_the_decision() {
     let s = Scratch::new("wait");
-    let waiting = s.nami().args(["propose", r#"{"add": {"path": ["packages"], "value": "vlc"}}"#, "--reason", "A video player.", "--by", "Claude", "--wait", "--timeout", "60"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
-    // Its proposal, once it's there; then Don't Allow.
+    let mut waiting = s.nami().args(["propose", r#"{"add": {"path": ["packages"], "value": "vlc"}}"#, "--reason", "A video player.", "--by", "Claude", "--wait", "--timeout", "60"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    // Its proposal, once it's there (on a busy computer that takes a while: as long as it waits
+    // itself); then Don't Allow.
     let mut id = None;
-    for _ in 0..100 {
+    for _ in 0..600 {
         if let Some(p) = proposals_in(&s.spool()).first() {
             id = p["id"].as_str().map(String::from);
             break;
         }
+        assert!(waiting.try_wait().unwrap().is_none(), "it ended without a proposal");
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let id = id.expect("a proposal");

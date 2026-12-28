@@ -6,9 +6,21 @@ use super::*;
 /// sets before nami's package files.
 pub(super) fn load_whole(text: &str, name: &str, base: &Path) -> anyhow::Result<(Value, Value, Vec<crate::layers::Used>)> {
     // A computer's own file says its name: what it lists is read for that one too.
-    match crate::lang::names_its_computer(text) {
+    again_if_kept(|| match crate::lang::names_its_computer(text) {
         Some(f) => f.within(|| load_all(text, name, base)),
         None => load_all(text, name, base),
+    })
+}
+
+/// `read`, again when it failed as a repo it had moved is to stay where it was
+/// ([`crate::layers::kept`]): then for all that's from it.
+pub(crate) fn again_if_kept<T>(read: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    loop {
+        let kept = crate::layers::kept();
+        let got = read();
+        if got.is_ok() || crate::layers::kept() == kept {
+            return got;
+        }
     }
 }
 
@@ -92,8 +104,9 @@ fn load_all(text: &str, name: &str, base: &Path) -> anyhow::Result<(Value, Value
     let mut mine = crate::wifi::expand(mine, name)?;
     let mut value = value;
     // A program's settings under its package, as the files they are.
-    crate::package_settings::expand(&mut value, name, base)?;
-    crate::package_settings::expand(&mut mine, name, base)?;
+    let imports = super::read::says_where_from(text, name, base);
+    crate::package_settings::expand(&mut value, name, base, imports)?;
+    crate::package_settings::expand(&mut mine, name, base, imports)?;
     // home/'s files of a program that isn't installed: linked once it is.
     let person = Scope::of(name, &mine) == Scope::User;
     let waiting = if person {
@@ -268,15 +281,16 @@ fn local_paths(value: &mut Value, at: &dyn Fn(&str) -> String) {
 }
 
 /// `source: ./x` anywhere in it, rewritten by `at`. `inside`: a folder from a repo, whose
-/// sources stay in it: never an absolute path, `~`, or a way out with `..` or a link.
-fn local_sources(value: &mut Value, at: &dyn Fn(&str) -> String, inside: Option<&Path>, name: &str) -> anyhow::Result<()> {
+/// sources stay in it (and the repo it's in): never an absolute path, `~`, or a way out with
+/// `..` or a link.
+fn local_sources(value: &mut Value, at: &dyn Fn(&str) -> String, inside: Option<(&Path, &Path)>, name: &str) -> anyhow::Result<()> {
     match value {
         Value::Mapping(m) => {
             for (k, v) in m.iter_mut() {
                 match v {
                     Value::String(s) if k.as_str() == Some("source") => {
-                        if let Some(dir) = inside {
-                            *s = confined_source(s, at, dir).map_err(|why| anyhow::anyhow!("{name}: source: {s}: {why}"))?;
+                        if let Some((dir, repo)) = inside {
+                            *s = confined_source(s, at, dir, repo).map_err(|why| anyhow::anyhow!("{name}: source: {s}: {why}"))?;
                         } else if !s.starts_with('/') && !s.starts_with('~') {
                             *s = at(s);
                         }
@@ -293,7 +307,7 @@ fn local_sources(value: &mut Value, at: &dyn Fn(&str) -> String, inside: Option<
 }
 
 /// A source in a folder from a repo, as a full path in it; Err says why it isn't one.
-fn confined_source(s: &str, at: &dyn Fn(&str) -> String, dir: &Path) -> Result<String, String> {
+fn confined_source(s: &str, at: &dyn Fn(&str) -> String, dir: &Path, repo: &Path) -> Result<String, String> {
     const OWN: &str = "a package from a repo takes its files from its own folder";
     if s.starts_with('/') || s.starts_with('~') || s.split('/').any(|c| c == "..") {
         return Err(OWN.into());
@@ -303,11 +317,13 @@ fn confined_source(s: &str, at: &dyn Fn(&str) -> String, dir: &Path) -> Result<S
     if !Path::new(&full).starts_with(&dir) {
         return Err(OWN.into());
     }
-    // A link in the repo could point anywhere: where it leads stays in the folder too.
-    if let Ok(real) = Path::new(&full).canonicalize()
-        && !real.starts_with(&dir)
-    {
-        return Err(format!("{OWN}, and it leads to {}", real.display()));
+    // A link in the repo could point anywhere: where it leads stays in the folder too, and the
+    // folder, which may be one itself, in the repo.
+    if let Ok(real) = Path::new(&full).canonicalize() {
+        let there = dir.canonicalize().ok().zip(repo.canonicalize().ok()).is_some_and(|(d, r)| d.starts_with(r) && real.starts_with(d));
+        if !there {
+            return Err(format!("{OWN}, and it leads to {}", real.display()));
+        }
     }
     Ok(full)
 }
@@ -424,9 +440,9 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
     versioned_packages(&mut own, name)?;
     // A package's bare names are the catalog's; the top file's and a set's look in packages/ first.
     let by_name = if is_package_nami(name) {
-        super::read::resolve_package_names(&mut own, base, repo.is_some())
+        super::read::resolve_package_names(&mut own, base, repo.is_some(), super::read::says_where_from(text, name, base))
     } else {
-        resolve_names(&mut own, base);
+        resolve_names_of(text, &mut own, base, true);
         Vec::new()
     };
     old_outputs(&mut own, name);
@@ -451,6 +467,11 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
             }
             None => true,
         });
+    }
+    // A nami file in a package from a repo could bring anything, and the question before
+    // installing the package says what packages do: it lists packages, each asked about with it.
+    if let Some(set) = sets.first().filter(|_| repo.is_some() && is_package_nami(name)) {
+        anyhow::bail!("{name}: lists {set}: a package from a repo lists packages, not nami files");
     }
     // A folder in the top file's `without:` is left out wherever it's listed.
     if depth == 0 {
@@ -516,7 +537,7 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
                     (path, dir)
                 }
             };
-            let Ok(text) = std::fs::read_to_string(crate::oldnames::find_in(&dir, "package.nami")) else {
+            let Ok(text) = crate::folder_rule::text_of(&crate::oldnames::find_in(&dir, "package.nami")) else {
                 anyhow::ensure!(dir.is_file() && crate::oldnames::has_nami_extension(&dir), "{name}: no package at {path} (expected {})", dir.join("package.nami").display());
                 continue;
             };
@@ -609,7 +630,7 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
         if kind != Kind::Project {
             // A package folder from a repo (a community package) reads only its own folder;
             // a layer from a repo, only its repo.
-            let inside = repo.map(|r| if is_package_nami(name) { base } else { r });
+            let inside = repo.map(|r| (if is_package_nami(name) { base } else { r }, r));
             local_sources(&mut own, &at, inside, name)?;
         }
     }
@@ -631,6 +652,9 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
                 format!("{shown}/package.nami")
             }
         };
+        if let (None, Some(r)) = (from_repo, repo) {
+            layers.listed_by_path(r, dir)?;
+        }
         let repo = from_repo.as_deref().or(repo);
         // A package that lists itself in turn, through others, is refused: it would never end.
         let real = dir.canonicalize().unwrap_or_else(|_| dir.clone());
@@ -641,11 +665,17 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
         }
         let short = real.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| said.clone());
         CHAIN.with(|c| c.borrow_mut().push((real.clone(), short)));
+        if depth == 0 {
+            crate::blocked::reading(Some(label.trim_end_matches("/package.nami")).filter(|l| crate::community::is_recipe_address(l)));
+        }
         let loaded = match scope {
             Scope::System => load_in(text, label, &source, dir, depth + 1, layers, repo, kind, Some(Scope::System)),
             Scope::User => load_in(text, label, &source, dir, depth + 1, layers, repo, kind, Some(Scope::User)).map(|(value, mine)| (personal_part(value, label), mine)),
         };
         CHAIN.with(|c| c.borrow_mut().pop());
+        if depth == 0 {
+            crate::blocked::reading(None);
+        }
         let (value, its_own) = loaded?;
         // A person's own folder, or one from a repo: all of its personal part applies, anywhere.
         if scope == Scope::User && !named
@@ -709,7 +739,7 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
                 let inside = path.canonicalize().ok().zip(r.canonicalize().ok()).is_some_and(|(p, r)| p.starts_with(r));
                 anyhow::ensure!(!set.starts_with('/') && inside, "{name}: {set}: a set from a repo lists files of that repo, or packages by name");
             }
-            let text = std::fs::read_to_string(&path).map_err(|e| anyhow::anyhow!("{name}: {set}: {e}"))?;
+            let text = crate::folder_rule::text_of(&path).map_err(|e| anyhow::anyhow!("{name}: {set}: {e}"))?;
             let source = match repo {
                 Some(r) => repo_source(layers, r, &path),
                 None => top_source(set, path.parent().unwrap_or(base)),
@@ -984,15 +1014,28 @@ mod source_tests {
         std::fs::write(dir.join("repo/secret"), "s").unwrap();
         std::os::unix::fs::symlink("/etc/hostname", dir.join("repo/packages/p/link")).unwrap();
         let folder = absolute(&dir.join("repo/packages/p"));
+        let repo = dir.join("repo");
         let at = |p: &str| tidy(&folder.join(p)).display().to_string();
         let mut v: Value = serde_yaml::from_str("files:\n  /etc/a.conf: { source: ./conf/a.conf }\n").unwrap();
-        local_sources(&mut v, &at, Some(&folder), "p/package.nami").unwrap();
+        local_sources(&mut v, &at, Some((&folder, &repo)), "p/package.nami").unwrap();
         assert_eq!(v["files"]["/etc/a.conf"]["source"].as_str().unwrap(), folder.join("conf/a.conf").display().to_string());
         for bad in ["/etc/shadow", "~/.ssh/id_ed25519", "../../secret", "conf/../../../secret", "./link"] {
             let mut v: Value = serde_yaml::from_str(&format!("files:\n  /etc/x: {{ source: \"{bad}\" }}\n")).unwrap();
-            let e = local_sources(&mut v, &at, Some(&folder), "p/package.nami").map(|_| String::new()).unwrap_or_else(|e| e.to_string());
+            let e = local_sources(&mut v, &at, Some((&folder, &repo)), "p/package.nami").map(|_| String::new()).unwrap_or_else(|e| e.to_string());
             assert!(e.contains("takes its files from its own folder") || (bad == "./link" && !Path::new("/etc/hostname").exists()), "{bad}: {e}");
         }
+        // The folder itself a link out of the repo: nothing in it is the package's.
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        std::fs::write(dir.join("home/key"), "k").unwrap();
+        std::os::unix::fs::symlink(dir.join("home"), dir.join("repo/packages/q")).unwrap();
+        let q = absolute(&dir.join("repo/packages/q"));
+        let mut v: Value = serde_yaml::from_str("files:\n  /etc/x: { source: ./key }\n").unwrap();
+        assert!(local_sources(&mut v, &|p: &str| tidy(&q.join(p)).display().to_string(), Some((&q, &repo)), "q/package.nami").is_err());
+        // The way to the repo may have one (/home on some computers): that's fine.
+        std::os::unix::fs::symlink(dir.join("repo"), dir.join("way")).unwrap();
+        let w = absolute(&dir.join("way/packages/p"));
+        let mut v: Value = serde_yaml::from_str("files:\n  /etc/x: { source: ./conf/a.conf }\n").unwrap();
+        local_sources(&mut v, &|p: &str| tidy(&w.join(p)).display().to_string(), Some((&w, &dir.join("way"))), "p/package.nami").unwrap();
         // Your own files: as they were.
         let mut v: Value = serde_yaml::from_str("files:\n  /etc/x: { source: /etc/hosts }\n").unwrap();
         local_sources(&mut v, &at, None, "system.nami").unwrap();

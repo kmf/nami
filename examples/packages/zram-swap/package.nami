@@ -20,8 +20,10 @@ package zram-swap {
 				fi
 				modprobe zram || exit 1
 				kb=$(awk '/^MemTotal:/ { m = int($2 / 2); print (m > 4194304 ? 4194304 : m) }' /proc/meminfo)
-				# (As the computer starts, udev may still have it open for a moment: "busy".)
-				for _ in 1 2 3 4 5; do
+				# (Stopped before, its device is gone, and the module, still there, makes none.)
+				[ -e /sys/block/zram0 ] || cat /sys/class/zram-control/hot_add >/dev/null
+				# (As the computer starts, udev may still have it open: "busy". On a slow one for long.)
+				for _ in $(seq 60); do
 				  zramctl /dev/zram0 --algorithm zstd --size "${kb}K" && break
 				  sleep 1
 				done

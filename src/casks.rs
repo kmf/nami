@@ -1714,7 +1714,13 @@ fn file_preview(p: &str, t: &tap::Tap, commit: &str, file: &str, here: &Platform
 /// A line of someone's file as it is, for reading before a yes: what would move the cursor,
 /// colour or turn the text around in a terminal, and so hide a part of it, is shown as `�`.
 pub fn as_written(line: &str) -> String {
-    line.replace(|c: char| (c.is_control() && c != '\t') || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'), "\u{fffd}")
+    line.replace(hides, "\u{fffd}")
+}
+
+/// Whether `c` isn't seen, or moves, colours or turns what is: tabs are left.
+pub fn hides(c: char) -> bool {
+    (c.is_control() && c != '\t')
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 
 /// What's shown of a cask from Homebrew's API that runs code as it's installed: what it is and

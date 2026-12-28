@@ -380,6 +380,22 @@ pub fn is_as_nami_wrote(file: &Path) -> bool {
         })
     })
 }
+
+/// Whether `folder`, in a packages/ folder, is nami's own package `name` as nami copied it there,
+/// changed since or not: noted as written by nami, or its file still opens with the comment
+/// nami's does. Anyone else's folder of that name isn't.
+pub fn is_own_copy(folder: &Path, name: &str) -> bool {
+    let Some(ours) = package_text(name) else { return false };
+    let Ok(text) = std::fs::read_to_string(crate::oldnames::find_in(folder, "package.nami")) else { return false };
+    let opening = |t: &str| t.lines().next().filter(|l| l.starts_with("//") || l.starts_with('#')).map(|l| l.trim_start_matches(['/', '#']).trim().to_string()).filter(|l| !l.is_empty());
+    if text == ours || opening(&text).is_some_and(|l| opening(ours) == Some(l)) {
+        return true;
+    }
+    let (Some(top), Some(called)) = (folder.parent(), folder.file_name()) else { return false };
+    let prefix = format!("{}/", called.to_string_lossy());
+    std::fs::read_to_string(top.join(WRITTEN_NOTE)).is_ok_and(|note| note.lines().filter_map(|l| l.split_once("  ")).any(|(_, f)| f.starts_with(&prefix)))
+}
+
 /// Where files replaced at the first refresh are kept, when there's no note to tell whether
 /// they were someone's own.
 const BEFORE_DIR: &str = ".before-update";

@@ -77,7 +77,7 @@ for s in web1 web2; do start $s nami-test-deploy-ubuntu $boot; done
 start db1 nami-test-deploy-debian $boot
 start app1 nami-test-deploy-fedora $boot ${OLD_NAMI:+-v "$(realpath "$OLD_NAMI")":/old/nami:ro -v "$PWD":/src:ro}
 start edge1 nami-test-deploy-alpine
-for s in desk web1 web2 db1 app1; do on $s "systemctl is-system-running --wait; systemctl reset-failed" >/dev/null 2>&1; done   # (mounts a container can't make)
+for s in desk web1 web2 db1 app1; do on $s "timeout 180 sh -c 'until [ -S /run/systemd/private ]; do sleep 0.2; done; systemctl is-system-running --wait'; systemctl reset-failed" >/dev/null 2>&1; done   # (mounts a container can't make)
 
 # The release site on the desk, signed with a key of its own (as tests/self-uninstall-inner.sh's).
 docker exec -i "$P-desk" bash -s "$B" "$V" <<'D' >/dev/null 2>&1
@@ -105,7 +105,8 @@ check "the release site is up" "on desk 'curl -fsS --retry 30 --retry-delay 1 --
 
 pub=$(docker exec "$P-desk" cat /home/ada/.ssh/id_ed25519.pub)
 authorize() { on "$1" "h=\$(getent passwd $2 | cut -d: -f6); mkdir -p \$h/.ssh && echo '$pub' >> \$h/.ssh/authorized_keys && chown -R $2 \$h/.ssh && chmod 700 \$h/.ssh && chmod 600 \$h/.ssh/authorized_keys"; }
-for s in web1 web2 db1 app1; do on $s "ssh-keygen -A >/dev/null; systemctl restart ssh 2>/dev/null || systemctl restart sshd"; done
+# (Without host keys sshd failed at boot, on Debian up to its start limit: hence reset-failed.)
+for s in web1 web2 db1 app1; do on $s "ssh-keygen -A >/dev/null; systemctl reset-failed; systemctl restart ssh 2>/dev/null || systemctl restart sshd"; done
 authorize web1 root; authorize app1 root; authorize edge1 root
 on web2 "useradd -m -s /bin/bash -G sudo ada; echo 'ada ALL=(root) NOPASSWD: ALL' > /etc/sudoers.d/ada; useradd -m -s /bin/bash eve"
 authorize web2 ada; authorize web2 eve

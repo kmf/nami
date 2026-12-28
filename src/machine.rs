@@ -409,6 +409,12 @@ pub fn run(root: &Path, arg: &str, flags: Flags) -> Result<()> {
         ensure!(status.success(), "nami {} failed", args.join(" "));
         Ok(())
     };
+    // Before the system is applied, which can take minutes: a desktop setting changed meanwhile is
+    // saved to your user.nami, and made one of its own if the link wasn't there yet.
+    // (Never root's: a person's file isn't its own.)
+    if user.is_file() && !scratch && !root_user {
+        link_user_file(&user)?;
+    }
     if system.is_file() {
         if Path::new("/etc/NIXOS").exists() && !crate::nami_os::here() {
             eprintln!("leaving out {}: on NixOS, the computer's side stays with your NixOS configuration", shown(&system));
@@ -424,9 +430,6 @@ pub fn run(root: &Path, arg: &str, flags: Flags) -> Result<()> {
             eprintln!("leaving out {}: it's a person's settings; run `nami apply {arg}` as that person, not root", shown(&user));
         } else {
             eprintln!("your settings: {}", user.display());
-            if !scratch {
-                link_user_file(&user)?;
-            }
             nami(&["apply", &user.display().to_string()])?;
         }
     }

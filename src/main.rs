@@ -3,6 +3,7 @@
 
 mod admin;
 mod agents;
+mod folder_rule;
 mod why;
 mod after_apply;
 mod outside;
@@ -31,6 +32,7 @@ mod bundle_test;
 mod bundle_trust;
 mod bundle_update;
 mod catalog;
+mod blocked;
 mod community;
 mod conda;
 mod effects;
@@ -414,6 +416,12 @@ fn run(cli: Parsed) -> Result<()> {
     if let Command::Recipe { command: RecipeCommand::Diff { name, apply, system, json } } = &cli.command {
         return cmd::fork::diff(&root, name, *apply, *system || profile::is_root(), *json);
     }
+    if let Command::Recipe { command: RecipeCommand::Status { name, json } } = &cli.command {
+        return cmd::publish::status(&root, name.as_deref(), *json);
+    }
+    if matches!(&cli.command, Command::Recipe { command: RecipeCommand::Publish { .. } }) && profile::is_root() && std::env::var_os("SUDO_USER").is_some() {
+        anyhow::bail!("a package is published as you, with your gh login and your git name: run it without sudo");
+    }
     if let Command::Catalog { command: CatalogCommand::Patch { old, new, out } } = &cli.command {
         return cmd::catalog::patch(old.clone(), new.clone(), out.clone());
     }
@@ -450,9 +458,9 @@ fn run(cli: Parsed) -> Result<()> {
     if matches!(cli.command, Command::Install { yes: true, .. }) {
         casks::pkg::assume_yes();
     }
-    // An AUR package's yes is to the commit it was shown at: `--yes aur:x` alone is refused.
+    // An AUR or community package's yes is to the commit it was shown at: `--yes aur:x` alone is refused.
     if let Command::Install { packages, system, yes: true, .. } = &cli.command {
-        cmd::packages::refuse_unshown_aur_entries(&root, packages, *system || profile::is_root())?;
+        cmd::packages::refuse_unshown(&root, packages, *system || profile::is_root())?;
     }
     let cli = match cli.command {
         // Arms that return here run without the daemon or the store's lock.
@@ -648,9 +656,10 @@ fn run(cli: Parsed) -> Result<()> {
         Command::Recipe { command: RecipeCommand::FromUrl { url, version, out } } => cmd::catalog::recipe_from_source(&store, "from-url", url, version, out)?,
         Command::Recipe { command: RecipeCommand::New { folder, out } } => cmd::catalog::recipe_from_source(&store, "new", folder.display().to_string(), None, out)?,
         Command::Recipe { command: RecipeCommand::Update { dir, version, refetch } } => cmd::catalog::recipe_update(&store, dir, version, refetch)?,
+        Command::Recipe { command: RecipeCommand::Publish { what, github, make_public, dry_run, json, yes } } => cmd::publish::publish(&store, cmd::publish::Asked { what, github, make_public, dry_run, json, yes })?,
         Command::Catalog { command: CatalogCommand::Patch { old, new, out } } => cmd::catalog::patch(old, new, out)?,
-        Command::Catalog { command: CatalogCommand::Community { repos, out, previous, build } } => cmd::catalog::community(&store, repos, out, previous, build)?,
-        Command::Recipe { command: RecipeCommand::Show { .. } | RecipeCommand::Fork { .. } | RecipeCommand::Diff { .. } } => unreachable!(),
+        Command::Catalog { command: CatalogCommand::Community { repos, out, previous, failed, build, tested } } => cmd::catalog::community(&store, repos, out, previous, failed, build, tested)?,
+        Command::Recipe { command: RecipeCommand::Show { .. } | RecipeCommand::Fork { .. } | RecipeCommand::Diff { .. } | RecipeCommand::Status { .. } } => unreachable!(),
         Command::Catalog { command: CatalogCommand::Sign { path, key } } => cmd::catalog::sign(&store, path, key)?,
         Command::Catalog { command: CatalogCommand::CaskIcons { casks, installs, top, also } } => cmd::catalog::cask_icons(casks, installs, top, also)?,
         Command::Catalog { command: CatalogCommand::Verify { path, key } } => cmd::catalog::verify(&path, &key)?,

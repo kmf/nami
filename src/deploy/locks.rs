@@ -61,7 +61,7 @@ pub fn seeded(mine: Option<&str>, others: &[String], system: &str) -> Result<Str
 pub fn emptied(mine: Option<&str>, system: &str) -> Result<Option<String>> {
     let Some(text) = mine else { return Ok(None) };
     let old = lock::parse_for(text, system)?;
-    let lock = Lock { version: lock::VERSION, layers: old.layers, sources: old.sources, latest: old.latest, opened: old.opened, elsewhere: old.elsewhere, first: old.first, ..Default::default() };
+    let lock = Lock { version: lock::VERSION, layers: old.layers, sources: old.sources, latest: old.latest, opened: old.opened, by_import: old.by_import, elsewhere: old.elsewhere, first: old.first, ..Default::default() };
     lock::text_for(&lock, system).map(Some)
 }
 

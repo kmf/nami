@@ -11,7 +11,7 @@ pub mod oci;
 pub mod registry;
 pub mod sbom;
 mod source;
-pub(crate) use source::secret_variable;
+pub(crate) use source::{secret, secret_in, secret_variable, web_address};
 mod start;
 mod tar;
 

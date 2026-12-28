@@ -1,4 +1,4 @@
-//! `nami package fork --github`: the copy in your own GitHub repo. GitHub's `gh` command says
+//! `nami package fork --github` and `nami package publish`: your own GitHub repo. GitHub's `gh` command says
 //! who you are and makes the repo; git clones it, commits the copy under your own git name and
 //! pushes it, with gh's credentials. Everything goes through those two commands.
 
@@ -22,8 +22,12 @@ fn on_path(name: &str) -> Option<PathBuf> {
 impl Gh {
     /// gh, when it's here and logged in; else what to run, and nothing done.
     pub fn logged_in() -> Result<Gh> {
+        Gh::logged_in_for("a copy on GitHub")
+    }
+
+    pub fn logged_in_for(what: &str) -> Result<Gh> {
         let Some(bin) = on_path("gh") else {
-            bail!("a copy on GitHub needs GitHub's gh command, logged in: run `nami try gh`, then `gh auth login` and this command again in its shell. Nothing was changed.");
+            bail!("{what} needs GitHub's gh command, logged in: run `nami try gh`, then `gh auth login` and this command again in its shell. Nothing was changed.");
         };
         let ok = Command::new(&bin).args(["auth", "status"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
         ensure!(ok, "gh isn't logged in to GitHub: run `gh auth login`, then this command again. Nothing was changed.");
@@ -55,9 +59,79 @@ impl Gh {
         self.run(&["repo", "create", full, "--public", "--description", "Packages for nami"]).map(|_| ())
     }
 
+    /// The repo as GitHub has it; None: there's none (or none you can see).
+    pub fn view(&self, full: &str) -> Result<Option<View>> {
+        match self.run(&["repo", "view", full, "--json", "nameWithOwner,visibility,isArchived,diskUsage,licenseInfo,repositoryTopics,defaultBranchRef,viewerPermission,pushedAt"]) {
+            Ok(v) => Ok(Some(serde_json::from_str(&v).context("reading what gh says of the repo")?)),
+            Err(e) if e.to_string().contains("Could not resolve to a Repository") => Ok(None),
+            Err(e) => Err(e.context(format!("looking at github.com/{full}"))),
+        }
+    }
+
+    pub fn add_topic(&self, full: &str, topic: &str) -> Result<()> {
+        self.run(&["repo", "edit", full, "--add-topic", topic]).map(|_| ())
+    }
+
+    pub fn make_public(&self, full: &str) -> Result<()> {
+        self.run(&["api", "-X", "PATCH", &format!("repos/{full}"), "-F", "private=false"]).map(|_| ())
+    }
+
     /// git's credential helper: gh's login, for the push.
     fn helper(&self) -> String {
         format!("!'{}' auth git-credential", self.bin.display().to_string().replace('\'', r"'\''"))
+    }
+}
+
+/// What GitHub says of a repo.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct View {
+    pub name_with_owner: String,
+    pub visibility: String,
+    pub is_archived: bool,
+    /// In KB.
+    pub disk_usage: u64,
+    license_info: Option<Named>,
+    repository_topics: Option<Vec<Named>>,
+    default_branch_ref: Option<Named>,
+    pub viewer_permission: Option<String>,
+    pub pushed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default)]
+struct Named {
+    name: String,
+}
+
+impl View {
+    pub fn public(&self) -> bool {
+        self.visibility.eq_ignore_ascii_case("public")
+    }
+
+    pub fn license(&self) -> Option<&str> {
+        self.license_info.as_ref().map(|l| l.name.as_str()).filter(|n| !n.is_empty() && *n != "Other")
+    }
+
+    pub fn has_topic(&self, topics: &[&str]) -> bool {
+        self.repository_topics.iter().flatten().any(|t| topics.contains(&t.name.as_str()))
+    }
+
+    /// None: a repo without commits.
+    pub fn branch(&self) -> Option<&str> {
+        self.default_branch_ref.as_ref().map(|b| b.name.as_str()).filter(|n| !n.is_empty())
+    }
+
+    pub fn may(&self, which: &[&str]) -> bool {
+        self.viewer_permission.as_deref().is_some_and(|p| which.contains(&p))
+    }
+
+    pub fn may_push(&self) -> bool {
+        self.may(&["ADMIN", "MAINTAIN", "WRITE"])
+    }
+
+    pub fn may_add_topics(&self) -> bool {
+        self.may(&["ADMIN", "MAINTAIN"])
     }
 }
 
@@ -83,8 +157,18 @@ pub struct Checkout {
 }
 
 impl Checkout {
-    fn git(&self, args: &[&str]) -> Result<String> {
+    /// Your own checkout of the repo, at `dir`.
+    pub fn yours(gh: &Gh, git: crate::machine::Git, dir: PathBuf, owner: &str, repo: &str) -> Checkout {
+        Checkout { dir, owner: owner.into(), repo: repo.into(), git, helper: gh.helper() }
+    }
+
+    pub fn git(&self, args: &[&str]) -> Result<String> {
         git_in(&self.git, Some(&self.dir), &self.helper, args)
+    }
+
+    /// git in this checkout, to run as a program.
+    pub fn command(&self) -> Command {
+        self.git.cmd(Some(&self.dir))
     }
 
     /// Files changed and not committed, by their paths in the repo.
@@ -109,11 +193,19 @@ impl Checkout {
 
     /// Commits `paths` under your git name, pushes it, and returns the commit.
     pub fn commit_and_push(&self, paths: &[&str], message: &str) -> Result<String> {
+        self.commit(paths, message, false)?;
+        self.push()
+    }
+
+    /// Commits `paths` under your git name (`all`: those .gitignore names too).
+    pub fn commit(&self, paths: &[&str], message: &str, all: bool) -> Result<()> {
         if self.empty() {
             // A new repo's first branch.
             self.git(&["symbolic-ref", "HEAD", "refs/heads/main"])?;
         }
-        let mut add = vec!["add", "--"];
+        let mut add = vec!["add", "-A"];
+        add.extend(all.then_some("-f"));
+        add.push("--");
         add.extend_from_slice(paths);
         self.git(&add)?;
         self.git(&["commit", "--quiet", "-m", message]).map_err(|e| {
@@ -123,6 +215,11 @@ impl Checkout {
                 e
             }
         })?;
+        Ok(())
+    }
+
+    /// Pushes what's committed, and returns the commit.
+    pub fn push(&self) -> Result<String> {
         self.git(&["push", "--quiet", "-u", "origin", "HEAD"]).map_err(|e| anyhow!("pushing to github.com/{}/{}: {e}", self.owner, self.repo))?;
         Ok(self.git(&["rev-parse", "HEAD"])?.trim().to_string())
     }
@@ -149,7 +246,7 @@ fn git_in(git: &crate::machine::Git, dir: Option<&Path>, helper: &str, args: &[&
 pub fn checkout(gh: &Gh, cache: &Path, owner: &str, repo: &str) -> Result<Checkout> {
     let root = PathBuf::from(std::env::var_os("NAMI_ROOT").unwrap_or_else(|| "/".into()));
     let git = crate::machine::Git::get(&root)?;
-    let dir = cache.join("forks").join(format!("{owner}-{repo}"));
+    let dir = checkout_dir(cache, owner, repo);
     let helper = gh.helper();
     if !dir.join(".git").is_dir() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -177,16 +274,38 @@ pub fn readme(owner: &str, repo: &str) -> String {
 
 /// Makes the repo when there's none, and checks it out as on GitHub now.
 pub fn open_repo(gh: &Gh, cache: &Path, owner: &str, repo: &str) -> Result<(Checkout, bool)> {
+    let made = !gh.repo_exists(&format!("{owner}/{repo}"));
+    let c = if made { make(gh, cache, owner, repo)? } else { open_existing(gh, cache, owner, repo)? };
+    Ok((c, made))
+}
+
+/// A new public repo, checked out.
+pub fn make(gh: &Gh, cache: &Path, owner: &str, repo: &str) -> Result<Checkout> {
     let full = format!("{owner}/{repo}");
-    let made = !gh.repo_exists(&full);
-    if made {
-        gh.create(&full).with_context(|| format!("making github.com/{full}"))?;
-    }
+    gh.create(&full).with_context(|| format!("making github.com/{full}"))?;
+    // (A checkout of one of that name, gone since, isn't this one's.)
+    let _ = std::fs::remove_dir_all(checkout_dir(cache, owner, repo));
+    checkout(gh, cache, owner, repo)
+}
+
+/// The commit the repo's default branch is at; None: it can't be read.
+pub fn newest_commit(git: &crate::machine::Git, gh: Option<&Gh>, full: &str) -> Option<String> {
+    let helper = gh.map(Gh::helper).unwrap_or_default();
+    let said = git_in(git, None, &helper, &["ls-remote", "--", &format!("https://github.com/{full}.git"), "HEAD"]).ok()?;
+    said.split_whitespace().next().map(String::from)
+}
+
+fn checkout_dir(cache: &Path, owner: &str, repo: &str) -> PathBuf {
+    cache.join("forks").join(format!("{owner}-{repo}"))
+}
+
+/// A repo that's there, checked out as on GitHub now.
+pub fn open_existing(gh: &Gh, cache: &Path, owner: &str, repo: &str) -> Result<Checkout> {
     let c = checkout(gh, cache, owner, repo)?;
     let changed = c.changed()?;
     ensure!(changed.is_empty(), "{} has changes not pushed yet ({}): push or remove them first", c.dir.display(), changed.join(", "));
     c.reset()?;
-    Ok((c, made))
+    Ok(c)
 }
 
 #[cfg(test)]

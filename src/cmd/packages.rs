@@ -646,7 +646,7 @@ pub(crate) fn install(store: &Store, profiles: &Profiles, packages: Vec<String>)
         .into_iter()
         .map(|p| match community::split_approved(&p) {
             (a, Some(c)) => {
-                approved.push((a.to_string(), c.to_string()));
+                approved.push((a.to_string(), c.to_string(), p.clone()));
                 a.to_string()
             }
             // An AUR package said yes to at a commit: nami.lock gets that commit before the apply.
@@ -731,6 +731,29 @@ pub(crate) fn install(store: &Store, profiles: &Profiles, packages: Vec<String>)
                 ops.extend(config::add_package(&text, &name)?);
             }
         }
+        let lock = crate::lock::path_for(&file);
+        let names: Vec<String> = listed.iter().map(|(n, _)| n.clone()).collect();
+        // A community package's yes is to a commit: refused without one, unless the file has it, and
+        // pinned before the file is read with it below, which would pin its repo's newest. An
+        // install that then fails leaves no pin behind.
+        let mut pins = Pins::of(&lock);
+        for p in packages.iter().filter(|p| community::is_recipe_address(p) && !approved.iter().any(|(a, _, _)| a == *p)) {
+            refuse_unshown_community(store, p, &names, &lock, profiles.is_system())?;
+        }
+        for (address, commit, whole) in &approved {
+            let shown = community::show_at(store, address, profiles.is_system(), Some(commit), Some(&lock))?;
+            if let Some(b) = &shown.blocked {
+                return Err(crate::blocked::refusal(b));
+            }
+            // The other repos' packages it lists: at the commits they were shown at too, or none.
+            if !shown.yes().eq_ignore_ascii_case(whole) {
+                return Err(errors::coded_hint(errors::Code::NeedsInput, format!("a package that {address} lists changed since you were asked; nothing was changed"), format!("`nami install {address}` shows it as it is now.")));
+            }
+            crate::layers::pin_approved(&lock, address, commit)?;
+            for (a, c) in shown.others() {
+                crate::layers::pin_approved(&lock, a, c)?;
+            }
+        }
         // A name the catalog doesn't have isn't written into the file: an apply would leave it out and go on.
         if let Ok(index) = Index::load(&store) {
             let mut after = text.clone();
@@ -748,15 +771,10 @@ pub(crate) fn install(store: &Store, profiles: &Profiles, packages: Vec<String>)
                 return Err(errors::coded_hint(errors::Code::NotFound, format!("{}; nothing was changed", d.message), d.hint.clone().unwrap_or_else(|| "`nami info cask:<token>` says its newest version.".into())));
             }
         }
-        let lock = crate::lock::path_for(&file);
         // `--yes aur:x` without the commit it was shown at (one the daemon was handed too):
         // refused before anything changes, unless the file has it at a commit already.
-        let names: Vec<String> = listed.iter().map(|(n, _)| n.clone()).collect();
         for p in packages.iter().filter(|p| crate::aur::is_aur(p) && !aur_approved.iter().any(|(e, _)| e == *p)) {
             refuse_unshown_aur(store, p, &names, &lock, &file, profiles.is_system())?;
-        }
-        for (address, commit) in &approved {
-            crate::layers::pin_approved(&lock, address, commit)?;
         }
         // (What nami.lock had for them: put back if the install fails, so a yes to something
         // that didn't install isn't left in it.)
@@ -788,6 +806,8 @@ pub(crate) fn install(store: &Store, profiles: &Profiles, packages: Vec<String>)
             }
             let _ = crate::lock::save(&lock, &l);
         }
+        pins.keep = applied.is_ok();
+        drop(pins);
         return applied;
     }
     let before = profiles.current_generation();
@@ -1030,13 +1050,97 @@ fn refuse_unshown_aur(store: &Store, given: &str, listed: &[String], lock: &std:
     confirm_aur_said(store, given, listed, lock, file, system, false, true).map(drop)
 }
 
-/// The same, `nami install --yes` as typed: AUR entries without the commit they were shown at
+/// The repos nami.lock has pinned, put back as they were unless what needed others worked.
+struct Pins {
+    lock: PathBuf,
+    were: Option<std::collections::BTreeMap<String, crate::layers::Pin>>,
+    keep: bool,
+}
+
+impl Pins {
+    fn of(lock: &std::path::Path) -> Pins {
+        Pins { lock: lock.to_path_buf(), were: crate::lock::load(lock).ok().map(|l| l.layers), keep: false }
+    }
+}
+
+impl Drop for Pins {
+    fn drop(&mut self) {
+        let Some(were) = self.were.take().filter(|_| !self.keep) else { return };
+        if let Ok(mut l) = crate::lock::load(&self.lock)
+            && l.layers != were
+        {
+            l.layers = were;
+            let _ = crate::lock::save(&self.lock, &l);
+        }
+    }
+}
+
+/// A community package given with no `#approved=`: what it does, and the command that says yes
+/// to exactly that. One already in the file whose repo is in nami.lock goes on at that commit.
+fn refuse_unshown_community(store: &Store, given: &str, listed: &[String], lock: &std::path::Path, system: bool) -> Result<()> {
+    let (p, carried) = community::split_approved(index::strip_nixpkgs(given));
+    if !community::is_recipe_address(p) || carried.is_some() || (listed.iter().any(|l| l == p) && crate::layers::pinned_rev(lock, p).is_some()) {
+        return Ok(());
+    }
+    let mut shown = community::show_at(store, p, system, None, Some(lock))?;
+    shown.have = community::have(&shown, listed);
+    if let Some(b) = &shown.blocked {
+        return Err(crate::blocked::refusal(b));
+    }
+    eprint!("{}", community::said(&shown, style::err()));
+    Err(community_refusal(p, &shown.yes(), true))
+}
+
+/// A community package not installed without a terminal (`yes`: `--yes` without the commit),
+/// with the command that says yes to what was shown.
+fn community_refusal(p: &str, approved: &str, yes: bool) -> anyhow::Error {
+    let why = if yes { ": --yes needs the commit shown above" } else { "" };
+    errors::coded_hint(errors::Code::NeedsInput, format!("{p} is a community package, from someone's repo{why}; nothing was changed"), format!("Read what it does above, then: nami install --yes {approved}"))
+}
+
+#[cfg(test)]
+mod community_yes {
+    use super::*;
+
+    #[test]
+    fn a_yes_alone_needs_the_commit_unless_its_listed_and_pinned() {
+        let d = std::env::temp_dir().join(format!("nami-community-yes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let store = Store::open_direct(&d.join("root"), false).unwrap();
+        let (lock, p) = (d.join("nami.lock"), "github:ada/p/packages/x");
+        let c = "a".repeat(40);
+        // (These two look nothing up: there's no network here to do it with.)
+        refuse_unshown_community(&store, &community::approved(p, &c), &[], &lock, false).unwrap();
+        refuse_unshown_community(&store, "ripgrep", &[], &lock, false).unwrap();
+        crate::layers::pin_approved(&lock, p, &c).unwrap();
+        refuse_unshown_community(&store, p, &[p.to_string()], &lock, false).unwrap();
+        // Pins made for an install that didn't work go again.
+        let more = |keep: bool| {
+            let mut pins = Pins::of(&lock);
+            crate::layers::pin_approved(&lock, "github:bob/q/packages/y", &c).unwrap();
+            pins.keep = keep;
+            drop(pins);
+            crate::lock::load(&lock).unwrap().layers.len()
+        };
+        assert_eq!((more(false), more(true)), (1, 2));
+        let e = community_refusal(p, &community::approved(p, &c), true);
+        assert_eq!(e.to_string(), format!("{p} is a community package, from someone's repo: --yes needs the commit shown above; nothing was changed"));
+        let v = errors::json_with_args(&e, &["install".into(), "--yes".into(), p.into()]);
+        assert_eq!(v["error"]["reason"], "needs_approval");
+        assert!(v["error"]["fix"]["command"].as_str().unwrap().contains(&format!("{p}#approved={c}")), "{v}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// The same, `nami install --yes` as typed: entries without the commit they were shown at
 /// refused before anything else happens (the daemon, the store's lock).
-pub(crate) fn refuse_unshown_aur_entries(root: &std::path::Path, packages: &[String], system: bool) -> Result<()> {
+pub(crate) fn refuse_unshown(root: &std::path::Path, packages: &[String], system: bool) -> Result<()> {
     let bare: Vec<&String> = packages.iter().filter(|p| crate::aur::is_aur(p) && crate::aur::split_approved(p).1.is_none()).collect();
     // A tap's cask without a yes to its file: refused if nami installs it by running that file.
     let casks: Vec<&String> = packages.iter().filter(|p| unshown_tap_cask(p) || (index::MAC && ((system && casks::is_tap_entry(p)) || api_cask(p)))).collect();
-    if bare.is_empty() && casks.is_empty() {
+    let community: Vec<&String> = packages.iter().filter(|p| matches!(community::split_approved(index::strip_nixpkgs(p)), (a, None) if community::is_recipe_address(a))).collect();
+    if bare.is_empty() && casks.is_empty() && community.is_empty() {
         return Ok(());
     }
     let (file, listed, lock) = asked_file(root, system);
@@ -1051,10 +1155,13 @@ pub(crate) fn refuse_unshown_aur_entries(root: &std::path::Path, packages: &[Str
             casks::refuse_unshown_api(p, listed_here, locked, system)?;
         }
     }
-    if bare.is_empty() {
+    if bare.is_empty() && community.is_empty() {
         return Ok(());
     }
     let store = Store::open_to_look(root)?;
+    for p in community {
+        refuse_unshown_community(&store, p, &listed, &lock, system)?;
+    }
     for p in bare {
         refuse_unshown_aur(&store, p, &listed, &lock, &file, system)?;
     }
@@ -1078,7 +1185,7 @@ fn unshown_tap_cask(p: &str) -> bool {
 }
 
 /// The file an install goes into, what it lists, and its nami.lock.
-fn asked_file(root: &std::path::Path, system: bool) -> (PathBuf, Vec<String>, PathBuf) {
+pub(crate) fn asked_file(root: &std::path::Path, system: bool) -> (PathBuf, Vec<String>, PathBuf) {
     let file = if system { system_config() } else { Store::open_direct_readonly(root).ok().and_then(|s| Profiles::personal(&s).ok()?.managed_config().ok().flatten()).unwrap_or_else(personal_config) };
     let listed: Vec<String> = config::listed_packages(&std::fs::read_to_string(&file).unwrap_or_default()).into_iter().map(|(n, _)| n).collect();
     let lock = crate::lock::path_for(&file);
@@ -1365,22 +1472,19 @@ pub(crate) fn confirm_packages(root: &std::path::Path, packages: &[String], syst
             continue;
         }
         let community = community::is_recipe_address(p);
-        // The commit that will be set up: the one said yes to, else the one its repo is pinned
-        // at next to the file, else its newest.
-        let pinned = carried.map(String::from).or_else(|| crate::layers::pinned_rev(&lock, p));
-        let mut shown = if community { community::show_at(&store, p, system, pinned.as_deref())? } else { community::show_catalog(&store, p, system)? };
+        // (At the commit said yes to, else the one its repo is pinned at next to the file.)
+        let mut shown = if community { community::show_at(&store, p, system, carried, Some(&lock))? } else { community::show_catalog(&store, p, system)? };
         if community {
             shown.have = community::have(&shown, &listed);
+            if let Some(b) = &shown.blocked {
+                return Err(crate::blocked::refusal(b));
+            }
         }
-        out.push(if community { community::approved(p, &shown.commit) } else { given.clone() });
+        out.push(if community { shown.yes() } else { given.clone() });
         eprint!("{}", community::said(&shown, style::err()));
         if !terminal {
             if community {
-                return Err(errors::coded_hint(
-                    errors::Code::NeedsInput,
-                    format!("{p} is a community package, from someone's repo; nothing was changed"),
-                    format!("Read what it does above, then: nami install --yes {}", community::approved(p, &shown.commit)),
-                ));
+                return Err(community_refusal(p, &shown.yes(), false));
             }
             continue;
         }
@@ -1400,6 +1504,14 @@ pub(crate) fn confirm_packages(root: &std::path::Path, packages: &[String], syst
         }
     }
     Ok(out)
+}
+
+/// Community packages in system.nami and your user.nami that the community list blocks, each with
+/// the command that removes it: `nami update` and `nami doctor` say them.
+pub(crate) fn blocked_here(root: &std::path::Path) -> Vec<(String, Option<String>)> {
+    crate::blocked::ready();
+    let files = [(asked_file(root, true).0, true), (asked_file(root, false).0, false)];
+    files.iter().filter(|(f, system)| f.is_file() && (*system || !profile::is_root())).flat_map(|(f, system)| crate::blocked::in_file(f, *system).unwrap_or_default()).collect()
 }
 
 /// `nami adopt`: what's installed here from outside nami (crate::outside), said; the entries

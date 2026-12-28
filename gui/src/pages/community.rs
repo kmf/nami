@@ -438,12 +438,12 @@ fn install(g: &mut Shell, cx: &mut Context<Shell>) {
     cx.notify();
 }
 
-/// An AUR package's yes, or one to a tap's cask file, as its question showed it (`nami package
+/// An AUR or community package's yes, or one to a tap's cask file, as its question showed it (`nami package
 /// show`'s `approved`), when it goes into your file or the computer's (a package folder's is
 /// applied, and asks there).
 pub fn approved_of(a: &Asking) -> Option<String> {
     let s = a.shown.as_ref()?.as_ref().ok()?;
-    let ours = |t: &str| nami::is_aur(&a.attr) || nami::is_file_yes(t);
+    let ours = |t: &str| nami::is_aur(&a.attr) || nami::is_file_yes(t) || nami::is_community_yes(t);
     let token = s.approved.clone().filter(|t| ours(t) && t.split_once("#approved=").is_some_and(|(entry, _)| entry == a.attr))?;
     (a.target.pick.is_none() && a.target.folder.is_none()).then_some(token)
 }
@@ -456,7 +456,7 @@ pub fn title(name: &str) -> String {
 /// What the question lists: nami's answer, else what the search said, else nothing yet.
 fn effects_of(shown: &Option<Result<Shown, String>>, known: &[Effect]) -> Vec<(&'static str, String)> {
     match shown {
-        Some(Ok(s)) if !s.effects.is_empty() => nami::effect_lines(&s.effects),
+        Some(Ok(s)) if !s.effects.is_empty() || !s.includes.is_empty() => s.lines(),
         _ => nami::effect_lines(known),
     }
 }
@@ -709,7 +709,7 @@ pub fn look(g: &mut Shell, attr: &str, cx: &mut Context<Shell>) {
 pub fn effects_box(g: &Shell, f: &Found, narrow: bool) -> Option<Div> {
     let shown = g.explore.package_shown.as_ref().filter(|(a, _)| *a == f.attr).and_then(|(_, r)| r.clone());
     let lines = match &shown {
-        Some(Ok(s)) if !s.effects.is_empty() => nami::effect_lines(&s.effects),
+        Some(Ok(s)) if !s.effects.is_empty() || !s.includes.is_empty() => s.lines(),
         _ => nami::effect_lines(&f.effects),
     };
     if lines.is_empty() && !f.community() {

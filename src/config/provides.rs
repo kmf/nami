@@ -124,10 +124,12 @@ pub(super) fn to_bring(part: &str, picked: &[String], base: &Path) -> Vec<String
             // Only a package folder can be one: a program's name alone (firefox) is said to be none.
             // nami's own is there without a folder here.
             let own = crate::new::is_package(p).then(|| format!("{OWN_PREFIX}{p}"));
-            [Some(p.clone()), own].into_iter().flatten().find(|name| {
+            // (Said as nami's, the file decides whether a folder of the name is it: `resolve_names_of`.)
+            own.or_else(|| Some(p.clone())).and_then(|name| {
                 let mut v = Value::Mapping([("packages".into(), Value::Sequence(vec![Value::from(name.as_str())]))].into_iter().collect());
                 resolve_names(&mut v, base);
-                v["packages"][0].as_str().is_some_and(|r| r != name.as_str())
+                let at = v["packages"][0].as_str().filter(|r| *r != name)?.to_string();
+                Some(if name.starts_with(OWN_PREFIX) { name } else { at })
             })
         })
         .collect()

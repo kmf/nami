@@ -461,6 +461,10 @@ impl<'a> Builder<'a> {
         let dir = file.parent().unwrap().to_path_buf();
         {
             let mut stack = self.stack.lock().unwrap();
+            // One from a repo builds with that repo's packages, never this computer's.
+            if let Some(root) = stack.last().and_then(|by| self.repo_of(by)) {
+                ensure!(dir.starts_with(&root), "{}: a package from a repo builds with the packages of that repo, not {}", stack.last().unwrap().display(), dir.display());
+            }
             if stack.contains(&dir) {
                 bail!("dependency cycle through {}", dir.display());
             }
@@ -471,6 +475,19 @@ impl<'a> Builder<'a> {
         result
     }
 
+    /// The fetched repo `dir` is in, if it's from one: by where nami keeps them, or as said
+    /// ([`from_repo`]).
+    fn repo_of(&self, dir: &Path) -> Option<PathBuf> {
+        let dir = dir.canonicalize().ok()?;
+        let said = REPOS.lock().unwrap().iter().find(|r| dir.starts_with(r)).cloned();
+        said.or_else(|| {
+            [crate::layers::own_dir(), crate::layers::system_dir(), self.store.cache_dir().join("remote")].iter().filter_map(|b| b.canonicalize().ok()).find_map(|b| {
+                let first = dir.strip_prefix(&b).ok()?.components().next()?;
+                Some(b.join(first))
+            })
+        })
+    }
+
     fn build_inner(&self, file: &Path, dir: &Path) -> Result<Built> {
         let text = fs::read_to_string(file)?;
         let (build, _) = split_package(&text).with_context(|| format!("in {}", file.display()))?;
@@ -478,6 +495,9 @@ impl<'a> Builder<'a> {
         let mut recipe: Recipe = serde_yaml::from_value(serde_yaml::Value::Mapping(build)).with_context(|| format!("in {}", file.display()))?;
         // `version: latest`: the release pinned in its nami.lock, its file and sha256 the source.
         crate::follow::resolve(&mut recipe, dir, crate::follow::mode(self.upgrade), &crate::follow::github).with_context(|| format!("in {}", file.display()))?;
+        if let Some(root) = self.repo_of(dir) {
+            stays_in(&recipe, dir, &root).with_context(|| format!("in {}", file.display()))?;
+        }
         for s in [&recipe.name, &recipe.version] {
             ensure!(s.is_empty() || valid_name(s), "name/version may only use [A-Za-z0-9+-._?=]: {s:?}");
         }
@@ -1660,6 +1680,7 @@ fn copy_download(r: &mut dyn Read, w: &mut dyn Write, cap: u64, window: Duration
         ensure!(total <= cap, "it's larger than {}, the most nami downloads (NAMI_MAX_DOWNLOAD sets another, like 32G)", crate::tell::size(cap));
         hasher.update(&buf[..n]);
         w.write_all(&buf[..n])?;
+        ensure!(UNTIL.lock().unwrap().is_none_or(|at| std::time::Instant::now() < at), "there was no time left for it");
         if since.0.elapsed() >= window {
             ensure!(total - since.1 >= min_bytes, "it stalled: {} in the last {} s", crate::tell::size(total - since.1), window.as_secs());
             since = (std::time::Instant::now(), total);
@@ -1667,8 +1688,21 @@ fn copy_download(r: &mut dyn Read, w: &mut dyn Write, cap: u64, window: Duration
     }
 }
 
-/// How long a build may run: NAMI_BUILD_TIMEOUT (like 6h), else 3 hours.
+/// When every build has to have ended, however long each may run (the community list's: a
+/// repo's packages together).
+static UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+pub fn until(at: Option<std::time::Instant>) {
+    *UNTIL.lock().unwrap() = at;
+}
+
+/// How long a build may run: NAMI_BUILD_TIMEOUT (like 6h), else 3 hours; never past [`until`].
 fn build_timeout() -> Result<Duration> {
+    let left = UNTIL.lock().unwrap().map(|at| at.saturating_duration_since(std::time::Instant::now()).max(Duration::from_secs(1)));
+    build_timeout_said().map(|t| left.map_or(t, |l| l.min(t)))
+}
+
+fn build_timeout_said() -> Result<Duration> {
     match std::env::var("NAMI_BUILD_TIMEOUT").ok().filter(|v| !v.trim().is_empty()) {
         Some(v) => Ok(Duration::from_secs(crate::duration::seconds(&v).map_err(|e| anyhow!("NAMI_BUILD_TIMEOUT: {e}"))?.max(1))),
         None => Ok(Duration::from_secs(3 * 3600)),
@@ -1693,6 +1727,31 @@ pub(crate) fn url_file_name(url: &str) -> &str {
 
 fn is_deb_recipe(recipe: &Recipe) -> bool {
     recipe.source.as_ref().is_some_and(|s| s.list().iter().all(Source::is_deb))
+}
+
+/// Folders with someone's repo in them, besides where nami fetches repos to.
+static REPOS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// `root` is someone's repo: what its packages build from stays in it.
+pub fn from_repo(root: &Path) {
+    if let Ok(r) = root.canonicalize() {
+        let mut all = REPOS.lock().unwrap();
+        if !all.contains(&r) {
+            all.push(r);
+        }
+    }
+}
+
+/// A package from a repo builds from files of that repo alone: a path (or a link) out of it
+/// would put this computer's own files, read as whoever installs it, in the store for everyone.
+fn stays_in(recipe: &Recipe, dir: &Path, root: &Path) -> Result<()> {
+    let sources = recipe.source.as_ref().map(Sources::list).unwrap_or_default();
+    let paths = sources.iter().chain(&recipe.bundle).filter_map(|s| s.path.as_deref()).chain(recipe.patches.iter().map(String::as_str));
+    for p in paths {
+        let real = dir.join(p).canonicalize().map_err(|_| anyhow!("{p} isn't in its repo"))?;
+        ensure!(real.starts_with(root), "{p}: a package from a repo builds from that repo's files, not this computer's");
+    }
+    Ok(())
 }
 
 /// Local sources outside the recipe's folder, hashed into the key: a changed
@@ -2322,6 +2381,44 @@ mod tests {
         fs::write(&bin, "one").unwrap();
         assert_eq!(key(), first, "back as it was: the first build again");
         fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn a_package_from_a_repo_builds_from_that_repos_files() {
+        let tmp = std::env::temp_dir().join(format!("nami-build-stays-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let repo = tmp.join("repo");
+        fs::create_dir_all(repo.join("packages/x/src")).unwrap();
+        fs::create_dir_all(tmp.join("mine")).unwrap();
+        fs::write(tmp.join("mine/key"), "secret").unwrap();
+        fs::write(repo.join("packages/x/a.patch"), "").unwrap();
+        std::os::unix::fs::symlink(tmp.join("mine"), repo.join("packages/x/link")).unwrap();
+        std::os::unix::fs::symlink(tmp.join("mine/key"), repo.join("packages/x/b.patch")).unwrap();
+        let store = Store::open_direct(&tmp.join("root"), false).unwrap();
+        let index = Index::from_json(&store, b"{}").unwrap();
+        let builder = Builder::new(&store, &index);
+        let dir = repo.join("packages/x");
+        let write = |body: &str| fs::write(dir.join("package.nami"), format!("name: x\nversion: \"1\"\n{body}install: cp -r . $out\n")).unwrap();
+        let said = |body: &str| {
+            write(body);
+            format!("{:#}", builder.build(&dir).unwrap_err())
+        };
+        let refused = "builds from that repo's files, not this computer's";
+        // Your own package may use a folder of yours: it isn't refused for that.
+        assert!(!said("source: { path: ../../../mine }\n").contains(refused));
+        from_repo(&repo);
+        let abs = tmp.join("mine").display().to_string();
+        for bad in ["source: { path: ../../../mine }\n".to_string(), format!("source: {{ path: {abs} }}\n"), "source: { path: ./link }\n".into(), "source: { path: ./src }\npatches: [./b.patch]\n".into(), format!("source: {{ path: ./src }}\npatches: [{abs}/key]\n")] {
+            let e = said(&bad);
+            assert!(e.contains(refused), "{bad}: {e}");
+        }
+        assert!(!said("source: { path: ./src }\npatches: [./a.patch]\n").contains(refused));
+        // Where nami itself fetches repos to, with nothing said.
+        let fetched = store.cache_dir().join("remote/github-eve-p-0123456789ab/packages/y");
+        fs::create_dir_all(&fetched).unwrap();
+        fs::write(fetched.join("package.nami"), format!("name: y\nversion: \"1\"\nsource: {{ path: {abs} }}\ninstall: cp -r . $out\n")).unwrap();
+        assert!(format!("{:#}", builder.build(&fetched).unwrap_err()).contains(refused));
+        let _ = crate::store::remove_tree(&tmp);
     }
 
     #[test]

@@ -744,9 +744,9 @@ pub(crate) enum Command {
     /// Put the bundle runtime in a nami binary (build.sh does, after building)
     #[command(hide = true)]
     AttachBundleRuntime { nami: PathBuf, runtime: PathBuf, net: Option<PathBuf>, arm: Option<PathBuf>, arm_net: Option<PathBuf> },
-    /// Package files: write, show, copy or update one
+    /// Package files: write, show, copy or publish one
     ///
-    /// A package file (package.nami) written for you, ready for `nami build`: from source code (`from-url <repo or tarball URL>`, `new <folder>`) or a Debian package (`from-deb <url | file.deb | Ubuntu package>`); what a package sets up besides its program (`show <name>`); a copy of one to change, in your packages/ folder or your GitHub repo (`fork`, `fork --github`), what changed in the original since (`diff`) and taking it in (`diff --apply`); one moved to its newest release (`update <dir>`). `nami recipe` is the same command.
+    /// A package file (package.nami) written for you, ready for `nami build`: from source code (`from-url <repo or tarball URL>`, `new <folder>`) or a Debian package (`from-deb <url | file.deb | Ubuntu package>`); what a package sets up besides its program (`show <name>`); a copy of one to change, in your packages/ folder or your GitHub repo (`fork`, `fork --github`), what changed in the original since (`diff`) and taking it in (`diff --apply`); one moved to its newest release (`update <dir>`); one published as a community package (`publish`), and whether it's listed (`status`). `nami recipe` is the same command.
     #[command(name = "package", alias = "recipe")]
     Recipe {
         #[command(subcommand)]
@@ -1513,6 +1513,37 @@ pub(crate) enum RecipeCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Publish a package as a community package, from your GitHub repo: tests it as nami's
+    /// daily run does, shows what becomes public and asks, then commits and pushes it and adds
+    /// the topic nami-packages, by which the daily run finds the repo
+    Publish {
+        /// The package's folder, or its name in packages/ here or in your setup (default: the
+        /// package in this folder, or every one in its packages/)
+        what: Option<String>,
+        /// Publish a copy in this GitHub repo of yours instead, as packages/<name> (default repo:
+        /// <your login>/nami-packages, made if it isn't there)
+        #[arg(long, value_name = "REPO", num_args = 0..=1, require_equals = true, default_missing_value = "")]
+        github: Option<String>,
+        /// Make a private repo public, with its whole history. Without it, a private repo is refused
+        #[arg(long)]
+        make_public: bool,
+        /// Test it and show what would become public; change nothing
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        json: bool,
+        /// Don't ask: you've read what becomes public. An agent needs a person all the same
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Where a package you published stands: listed and at which commit, or why not
+    Status {
+        /// The package's folder, its name, or github:owner/repo/packages/<name> (default: the
+        /// package in this folder, or every one in its packages/)
+        name: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// A package file from a Debian package: a URL, a .deb file, or a package in
     /// Ubuntu's archive by name. Writes <dir>/package.nami to check and build.
     FromDeb {
@@ -1557,9 +1588,16 @@ pub(crate) enum CatalogCommand {
         /// The list before: a repo at the same commit keeps its entries, not built again
         #[arg(long)]
         previous: Option<PathBuf>,
+        /// Where to write community-failed.json: each package left out, the step that failed and
+        /// its last lines of output
+        #[arg(long)]
+        failed: Option<PathBuf>,
         /// Build each package and run its checks (else: only read)
         #[arg(long)]
         build: bool,
+        /// A list made with --build elsewhere: which packages passed there, and nothing else of it
+        #[arg(long, conflicts_with = "build")]
+        tested: Option<PathBuf>,
     },
     /// Make the patch from an older catalog's JSON to a newer one's, which a
     /// nami that has the older one downloads instead of the whole catalog

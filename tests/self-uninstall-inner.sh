@@ -14,7 +14,7 @@ check() { if eval "$2" >/tmp/out 2>&1; then ok "$1"; else bad "$1"; sed 's/^/   
 # `in_tty <typed> <command>`: the command on a terminal of its own, what's typed on it.
 in_tty() { printf '%s\n' "$1" | script -qec "$2" /dev/null; }
 
-apt-get update -qq >/dev/null && apt-get install -y -qq curl ca-certificates python3 openssl >/dev/null 2>&1
+apt-get update -qq >/dev/null && apt-get install -y -qq curl ca-certificates python3 openssl sudo >/dev/null 2>&1
 mkdir -p /etc/systemd/system
 printf '#!/bin/sh\necho "$@" >> /tmp/systemctl.log\n' > /usr/local/sbin/systemctl && chmod +x /usr/local/sbin/systemctl
 # Something in the store that isn't nami's (as Nix's would be): it stays.
@@ -47,13 +47,13 @@ curl -fsSL $B/install | sh -s -- --no-app > /tmp/install.log 2>&1
 rc=$?
 sed 's/^/       /' /tmp/install.log | tail -4
 check "the installer finished" "[ $rc = 0 ] && grep -q 'nami $v is installed' /tmp/install.log"
-check "and says how to uninstall nami: sudo nami self-uninstall" "grep -q 'Uninstall nami again with: sudo nami self-uninstall' /tmp/install.log && ! grep -q 'uninstall.sh' /tmp/install.log"
+check "and says how to uninstall nami, to root: nami self-uninstall" "grep -q 'Uninstall nami again with: nami self-uninstall' /tmp/install.log && ! grep -q 'uninstall.sh' /tmp/install.log"
 . /etc/profile.d/nami.sh
 nami install hello >/tmp/hello.log 2>&1 || cat /tmp/hello.log
 # Someone's files: their nami files and their home.
 useradd -m ada
 mkdir -p /home/ada/.config/nami /home/ada/Documents
-printf 'from nami import hello\n\nuser ada {\n\tpackages {\n\t\thello\n\t}\n}\n' > /home/ada/user.nami
+printf 'from nixpkgs import hello\n\nuser ada {\n\tpackages {\n\t\thello\n\t}\n}\n' > /home/ada/user.nami
 echo 'export EDITOR=nano' > /home/ada/.config/nami/env.sh
 echo "Notes" > /home/ada/Documents/notes.txt
 chown -R ada: /home/ada
@@ -76,7 +76,8 @@ check "Tab completes it" "nami __complete bash -- self-un | grep -q '^self-unins
 
 echo "== nami uninstall is nami remove"
 for c in uninstall remove; do
-  check "nami $c alone: which apps, and how nami itself goes (exit 2)" "nami $c > /tmp/u.log 2>&1; rc=\$?; cat /tmp/u.log; [ \$rc = 2 ] && grep -q 'which apps' /tmp/u.log && grep -q 'To uninstall nami itself: sudo nami self-uninstall' /tmp/u.log"
+  check "nami $c alone: which apps, and how nami itself goes (exit 2)" "nami $c > /tmp/u.log 2>&1; rc=\$?; cat /tmp/u.log; [ \$rc = 2 ] && grep -q 'which apps' /tmp/u.log && grep -q 'To uninstall nami itself: nami self-uninstall' /tmp/u.log"
+  check "nami $c alone: which apps, and how nami itself goes, to someone with sudo (exit 2)" "runuser -u ada -- /nami/bin/nami $c > /tmp/u.log 2>&1; rc=\$?; cat /tmp/u.log; [ \$rc = 2 ] && grep -q 'which apps' /tmp/u.log && grep -q 'To uninstall nami itself: sudo nami self-uninstall' /tmp/u.log"
 done
 check "nami uninstall hello removes hello" "nami uninstall hello && ! nami list --json | grep -q '\"hello-'"
 check "and nami is still here" "[ -x /nami/bin/nami ] && [ -L /usr/local/bin/nami ]"

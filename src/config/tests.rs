@@ -270,13 +270,13 @@ fn a_bare_name_in_a_package_is_the_catalogs() {
 fn namis_own_packages_list_each_other_by_name() {
     let dir = examples_folder();
     let mut v: Value = serde_yaml::from_str("packages:\n  - niri\n  - ripgrep\n").unwrap();
-    let by_name = super::read::resolve_package_names(&mut v, &dir.join(a_computer()), false);
+    let by_name = super::read::resolve_package_names(&mut v, &dir.join(a_computer()), false, false);
     assert_eq!(by_name, ["../niri"], "{v:?}");
     assert_eq!(v["packages"][0], Value::from("../niri"));
     assert_eq!(v["packages"][1], Value::from("ripgrep"));
     // From a repo, never: a community package's bare name is the catalog's.
     let mut v: Value = serde_yaml::from_str("packages:\n  - niri\n").unwrap();
-    assert!(super::read::resolve_package_names(&mut v, &dir.join(a_computer()), true).is_empty());
+    assert!(super::read::resolve_package_names(&mut v, &dir.join(a_computer()), true, false).is_empty());
     assert_eq!(v["packages"][0], Value::from("niri"));
 }
 
@@ -910,6 +910,9 @@ fn layers_from_a_repo() {
     std::fs::copy(crate::oldnames::find(&Path::new(&ex("tailscale")).join("package.nami")), work.join("packages/tailscale/package.nami")).unwrap();
     std::fs::write(work.join("escape.nami"), "packages: [../../me/secret.nami]\n").unwrap();
     std::fs::write(work.join("net.nami"), "packages: [./packages/tailscale]\n").unwrap();
+    std::fs::create_dir_all(work.join("packages/all")).unwrap();
+    std::fs::write(work.join("packages/all/package.nami"), "packages: [../../gaming.nami]\n").unwrap();
+    std::fs::write(work.join("all.nami"), "packages: [./packages/all]\n").unwrap();
     git(&work, &["add", "-A"]);
     git(&work, &["commit", "-qm", "one"]);
     git(&work, &["push", "-q", "origin", "HEAD:main"]);
@@ -923,6 +926,9 @@ fn layers_from_a_repo() {
     let c = load(&file).unwrap();
     assert_eq!(c.packages, ["printing", "steam", "ripgrep", "jq", "git"]);
     assert!(c.os.is_some_and(|o| o.packages.iter().any(|p| p == "cups")), "printing is the repo's own package");
+    // A package's question says what the packages it lists do; a nami file could bring anything.
+    let e = format!("{:#}", load(&format!("packages: [{url}#all.nami]\n")).unwrap_err());
+    assert!(e.contains("a package from a repo lists packages, not nami files"), "{e}");
     let lock = crate::lock::load(&me.join("nami.lock")).unwrap();
     assert_eq!(lock.layers.len(), 1, "{:?}", lock.layers);
     assert_eq!(lock.layers[&url].rev, first);
@@ -2082,4 +2088,107 @@ fn an_empty_file_is_edited_in_the_language() {
     }
     let yaml = "packages:\n  - jq\n";
     assert_eq!(crate::convert::edited(file, yaml, &add_package(yaml, "fd").unwrap()).unwrap(), "packages:\n  - jq\n  - fd\n", "YAML stays YAML");
+}
+
+/// An import names the source: a folder in packages/ with the name too never changes what is meant
+/// (someone's git, jq and docker beside the file), in the computer's file, a person's and a package.
+/// The folder is what an import from it names; in YAML a name alone is still the folder.
+#[test]
+fn an_import_isnt_the_folder_beside_it() {
+    let d = std::env::temp_dir().join(format!("nami-import-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let names = ["git", "jq", "docker", "backup"];
+    for p in names.iter().chain(&["stack", "web"]) {
+        std::fs::create_dir_all(d.join("packages").join(p)).unwrap();
+    }
+    let put = |p: &str, t: &str| std::fs::write(d.join("packages").join(p).join("package.nami"), t).unwrap();
+    for p in names {
+        put(p, &format!("package {p} {{\n\tfiles {{\n\t\t/etc/folder-{p} \"x\"\n\t\t~/.folder-{p} \"x\"\n\t}}\n}}\n"));
+    }
+    put("web", "from nixpkgs import busybox\n\npackage web {\n\textends busybox\n\tfiles {\n\t\t/etc/web \"x\"\n\t}\n}\n");
+    let imports = "from nixpkgs import {\n\tgit\n\tjq\n\tdocker\n}\nfrom nami import backup\n";
+    let list = "\tpackages {\n\t\tgit\n\t\tjq\n\t\tdocker\n\t\tbackup\n\t}\n";
+    put("stack", &format!("from .. import web\n{imports}\npackage stack {{\n{}}}\n", list.replace("\t\tgit\n", "\t\tweb\n\t\tgit\n")));
+    // Each as a nami of its own reads it (what's read is kept by thread), with what it says of the
+    // programs that come without their setup.
+    let read = |t: &str, name: &str, on: bool| {
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                super::merge::TEST_ON_NAMI_OS.with(|c| c.set(on));
+                (format!("{:?}", load_text(t, name, &d).unwrap()), [package_setup("git"), package_setup("jq")].concat())
+            })
+            .join()
+            .unwrap()
+        })
+    };
+    for on in [true, false] {
+        for (what, t, name) in [
+            ("system", format!("{imports}\nsystem x {{\n{list}}}\n"), SYSTEM_FILE),
+            ("user", format!("{imports}\nuser ada {{\n{list}}}\n"), USER_FILE),
+            ("a package", "from ./packages import stack\n\nsystem x {\n\tpackages {\n\t\tstack\n\t}\n}\n".to_string(), SYSTEM_FILE),
+        ] {
+            let (c, setup) = read(&t, name, on);
+            assert!(!c.contains("folder-"), "{what}, on namiOS {on}: {c}");
+            assert!(["git", "jq", "docker"].iter().all(|n| c.contains(&format!("\"{n}\""))), "{what}: {c}");
+            // (What `nami apply` says of a program that comes without its setup is said of nami's.)
+            assert_eq!(setup, [""; 0], "{what}");
+        }
+        let (c, _) = read("from ./packages import git\n\nsystem x {\n\tpackages {\n\t\tgit\n\t}\n}\n", SYSTEM_FILE, on);
+        assert!(c.contains("folder-git"), "by its folder: {c}");
+        let (c, _) = read("packages:\n  - git\n  - jq\n  - docker\n  - backup\n", "system.nami.yaml", on);
+        assert!(names.iter().all(|n| c.contains(&format!("folder-{n}"))), "in YAML the folder: {c}");
+    }
+    // A program's settings go where nixpkgs' says, or that folder's own package file.
+    put("jq", "from nixpkgs import jq\n\npackage jq {\n\textends jq\n\tsettings-files {\n\t\tconf {\n\t\t\tpath \"~/.folder-jq\"\n\t\t\tformat \"json\"\n\t\t}\n\t}\n}\n");
+    let set = |from: &str| std::thread::scope(|s| s.spawn(|| load_text(&format!("from {from} import jq\n\nuser ada {{\n\tpackages {{\n\t\tjq {{\n\t\t\tconf {{\n\t\t\t\ta 1\n\t\t\t}}\n\t\t}}\n\t}}\n}}\n"), USER_FILE, &d).map(|c| format!("{c:?}"))).join().unwrap());
+    assert!(set("./packages").unwrap().contains("folder-jq"));
+    assert!(set("nixpkgs").is_err(), "nixpkgs' jq has no settings called conf");
+    let said = check(&format!("{imports}\nsystem x {{\n{list}}}\n"), SYSTEM_FILE, &d, None);
+    let git: Vec<&Diagnostic> = said.iter().filter(|x| x.message == "packages: git is the one its import names, not ./packages/git").collect();
+    assert!(git.len() == 1 && git[0].severity == Severity::Warning && git[0].hint.as_deref() == Some("For the package in that folder: from ./packages import git"), "{said:?}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// nami's own package, copied into packages/ by nami and changed there, is still nami's: what an
+/// import from nami, and nami's setup of a program, take.
+#[test]
+fn namis_own_copied_and_changed_is_namis() {
+    let d = std::env::temp_dir().join(format!("nami-import-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    crate::new::copy_packages(&d.join("pc"), &["docker".to_string(), "backup".into()]).unwrap();
+    for p in ["docker", "backup"] {
+        let f = d.join("packages").join(p).join("package.nami");
+        let t = std::fs::read_to_string(&f).unwrap();
+        std::fs::write(&f, t.replacen(&format!("package {p} {{\n"), &format!("package {p} {{\n\tenvironment {{\n\t\tMINE_{p} \"1\"\n\t}}\n"), 1)).unwrap();
+    }
+    let t = "from nami import {\n\tbackup\n\tbase\n}\nfrom nixpkgs import docker\n\nsystem x {\n\tpackages {\n\t\tbackup\n\t\tbase\n\t\tdocker\n\t}\n}\n";
+    std::fs::create_dir_all(d.join("pc")).unwrap();
+    let c = format!("{:?}", load_text(t, SYSTEM_FILE, &d.join("pc")).unwrap());
+    assert!(c.contains("MINE_docker") && c.contains("MINE_backup"), "{c}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// `from nami import hello` in a project is nami's build, `from nixpkgs import hello` nixpkgs'; in
+/// a service's packages too.
+#[test]
+fn a_project_has_namis_where_it_says_nami() {
+    let d = std::env::temp_dir().join(format!("nami-project-own-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("packages/hello")).unwrap();
+    std::fs::write(d.join("packages/hello/package.nami"), "from nixpkgs import hello\n\npackage hello {\n\textends hello\n\tenvironment {\n\t\tMINE \"1\"\n\t}\n}\n").unwrap();
+    let load = |from: &str| serde_json::to_value(load_project(&format!("from {from} import hello\n\nproject x {{\n\tpackages {{\n\t\thello\n\t}}\n\tservices {{\n\t\tweb {{\n\t\t\trun \"hello\"\n\t\t\tpackages {{\n\t\t\t\thello\n\t\t\t}}\n\t\t}}\n\t}}\n}}\n"), "project.nami", &d).unwrap().0).unwrap();
+    let packages = |v: &serde_json::Value| v["packages"][0].as_str().unwrap().to_string();
+    let service = |v: &serde_json::Value| {
+        let s: serde_yaml::Mapping = serde_yaml::from_str(&v["services"].to_string()).unwrap();
+        crate::up::resolve(&s, &d).unwrap()[0].packages[0].clone()
+    };
+    let (ours, theirs) = (load("nami"), load("nixpkgs"));
+    assert!(packages(&ours).ends_with("/nami/packages/hello") && service(&ours).ends_with("/nami/packages/hello"), "{ours}");
+    assert_eq!((packages(&theirs), service(&theirs)), ("hello".to_string(), "hello".to_string()), "{theirs}");
+    assert!(!theirs.to_string().contains("MINE"), "{theirs}");
+    // YAML: the folder, as it was.
+    let old = serde_json::to_string(&load_project("packages:\n  - hello\n", "project.nami.yaml", &d).unwrap().0).unwrap();
+    assert!(old.contains("MINE"), "{old}");
+    std::fs::remove_dir_all(&d).unwrap();
 }

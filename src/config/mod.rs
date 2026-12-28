@@ -602,13 +602,13 @@ pub fn parse_config(text: &str, name: &str) -> anyhow::Result<Config> {
 pub fn parse_config_in(text: &str, name: &str, base: Option<&Path>) -> anyhow::Result<Config> {
     let mut v = parse(text, name, crate::secrets::Kind::Nami)?;
     if let Some(base) = base {
-        resolve_names(&mut v, base);
+        resolve_names_of(text, &mut v, base, true);
     }
     if v.is_null() {
         return Ok(Config::default());
     }
     let mut v = crate::wifi::expand(v, name)?;
-    crate::package_settings::expand(&mut v, name, base.unwrap_or(Path::new(".")))?;
+    crate::package_settings::expand(&mut v, name, base.unwrap_or(Path::new(".")), base.is_some_and(|b| says_where_from(text, name, b)))?;
     serde_yaml::from_value(inside(v.clone(), &v, name)?).map_err(|e| crate::errors::coded(crate::errors::Code::InvalidFile, format!("{name}: {e}")))
 }
 
@@ -616,13 +616,15 @@ pub fn parse_config_in(text: &str, name: &str, base: Option<&Path>) -> anyhow::R
 /// without `include:` and the layers used, pinned in the project's nami.lock.
 pub fn load_project(text: &str, name: &str, base: &Path) -> anyhow::Result<(Value, Vec<crate::layers::Used>)> {
     let base = if base.as_os_str().is_empty() { Path::new(".") } else { base };
-    let mut layers = crate::layers::Session::project(base);
-    if crate::layers::mode() == crate::layers::Mode::Update {
-        layers.elsewhere = elsewhere(text, name, base, true).layers;
-    }
-    let value = load_in(text, name, &top_source(name, base), base, 0, &mut layers, None, Kind::Project, None);
-    let used = layers.finish();
-    Ok((value?.0, used))
+    merge::again_if_kept(|| {
+        let mut layers = crate::layers::Session::project(base);
+        if crate::layers::mode() == crate::layers::Mode::Update {
+            layers.elsewhere = elsewhere(text, name, base, true).layers;
+        }
+        let value = load_in(text, name, &top_source(name, base), base, 0, &mut layers, None, Kind::Project, None);
+        let used = layers.finish();
+        Ok((value?.0, used))
+    })
 }
 
 pub fn export(m: &Manifest, system: bool) -> String {

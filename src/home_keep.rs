@@ -142,7 +142,7 @@ pub fn plan(home_dir: &Path, link_base: &Path, file: &Path, text: &str, rels: &[
     // Settings under the package that nami wrote the file from (the earlier way) go.
     for m in &p.keeps {
         let Some(pkg) = dotfiles::listed_owner(&p.after, &base, &m.rel) else { continue };
-        let Some(decl) = crate::package_settings::lookup(&pkg, &base).ok().flatten() else { continue };
+        let Some(decl) = crate::package_settings::lookup(&pkg, &base, crate::config::says_where_from(&p.after, "", &base)).ok().flatten() else { continue };
         // Listed by itself or in a group (`- nixpkgs:` listing `- zed-editor:`).
         for f in decl.files.iter().filter(|f| dotfiles::is_path(&f.path, &m.rel)) {
             let now: Value = crate::yaml_text::from_str(&p.after).unwrap_or_default();
@@ -222,7 +222,7 @@ pub fn auto_keep(home_dir: &Path, file: &Path, listed: &[String], to_dir: &Path)
     kept_now.extend(managed);
     let mut moved = Vec::new();
     for entry in listed {
-        let Some(decl) = crate::package_settings::lookup(entry, &base).ok().flatten() else { continue };
+        let Some(decl) = crate::package_settings::lookup(entry, &base, crate::config::says_where_from(&text, "", &base)).ok().flatten() else { continue };
         for f in &decl.files {
             let Some(rel) = f.path.strip_prefix("~/").filter(|p| !p.contains('*')) else { continue };
             let at = home_dir.join(rel);

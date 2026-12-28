@@ -6,6 +6,8 @@ ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fails=$((fails + 1)); }
 check() { if eval "$2" >/tmp/out 2>&1; then ok "$1"; else bad "$1"; sed 's/^/       /' /tmp/out | tail -8; fi; }
 
+# The disk is this computer's, which may well be nearly full: low only where a check says so.
+export NAMI_SPACE_LOW=0
 /src/install.sh /new/nami >/dev/null
 nami update --from "$INDEX" --unsigned >/dev/null 2>&1
 nami daemon 2>/tmp/daemon.log &
@@ -15,7 +17,7 @@ later() { echo $(($(date +%s) + $1 * 86400)); }
 current() { readlink "$1/default" | sed 's/default-//'; }
 # A package's store path in a change (of the computer's, or a person's profile folder).
 path_of() { jq -r --arg a "$3" '.packages[] | select(.attr == $a) | .paths[0]' "$1/default-$2.json"; }
-as() { su - "$1" -c "$2"; }
+as() { su - "$1" -c "export NAMI_SPACE_LOW=0; $2"; }
 
 echo "== removing says what the change before still holds"
 nami install hello >/dev/null 2>&1

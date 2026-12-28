@@ -66,8 +66,10 @@ the search with the catalog's: a JSON list, the most starred first, of
   {"name", "version", "description", "address", "repo", "path", "commit",
    "committed", "stars", "license", "builds", "tested", ["icon"], ["kinds"],
    ["catalog_version"], ["systems"], ["services"], ["sets_up"], ["downloads"],
-   ["effects"], ["effect_tags"], ["forked_from"], ["under"], ["forks"], ["text"]}
-(the bracketed ones only when there are some). "effects" is what the package
+   ["effects"], ["effect_tags"], ["forked_from"], ["under"], ["forks"], ["text"],
+   ["tested_on"]}
+(the bracketed ones only when there are some). "tested_on" is the day the index tested
+the commit. "effects" is what the package
 does besides installing its program (its services, files, shell lines,
 groups, builds, downloads), as the index works it out, and "effect_tags"
 its short tags (service, system files, shell init, builds). A package's
@@ -131,6 +133,7 @@ packaging/apps-data.py writes it with the app pages).
 usage: python3 -I packaging/packages-data.py <published site dir or https://...> <out dir> [<apps.json path or URL>]
   (the site's address: the catalogs it serves now, and its apps.json, unless given)
 """
+import unicodedata
 import gzip
 import hashlib
 import html
@@ -194,7 +197,9 @@ except (OSError, ValueError) as e:
 
 
 def clean(s):
-    return " ".join(str(s or "").split())
+    """One line, without control characters or those that hide text or turn its direction."""
+    s = " ".join(str(s or "").split())
+    return "".join(c for c in s if unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
 
 
 # Where each package is (the sum of its platforms' bits), and its entry:
@@ -234,6 +239,8 @@ def community():
         icon = pages.get(r.get("icon") or "", {}).get("icon")
         if icon:
             e["icon"] = icon
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", str(r.get("tested_on") or "")):
+            e["tested_on"] = r["tested_on"]
         if r.get("catalog_version"):
             e["catalog_version"] = clean(r["catalog_version"])
         if r.get("effects"):

@@ -319,7 +319,9 @@
           "Arg { id: \"repos\", help: Some(StyledStr(\"The repos found (repos.json)\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(1), long: Some(\"repos\"), disp_ord: Some(0), val_names: [\"REPOS\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
           "Arg { id: \"out\", help: Some(StyledStr(\"Where to write community.json\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(1), long: Some(\"out\"), disp_ord: Some(1), val_names: [\"OUT\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
           "Arg { id: \"previous\", help: Some(StyledStr(\"The list before: a repo at the same commit keeps its entries, not built again\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), long: Some(\"previous\"), disp_ord: Some(2), val_names: [\"PREVIOUS\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
-          "Arg { id: \"build\", help: Some(StyledStr(\"Build each package and run its checks (else: only read)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"build\"), disp_ord: Some(3), val_names: [\"BUILD\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+          "Arg { id: \"failed\", help: Some(StyledStr(\"Where to write community-failed.json: each package left out, the step that failed and its last lines of output\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), long: Some(\"failed\"), disp_ord: Some(3), val_names: [\"FAILED\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+          "Arg { id: \"build\", help: Some(StyledStr(\"Build each package and run its checks (else: only read)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"build\"), disp_ord: Some(4), val_names: [\"BUILD\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+          "Arg { id: \"tested\", help: Some(StyledStr(\"A list made with --build elsewhere: which packages passed there, and nothing else of it\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), conflicts: [\"build\"], settings: ArgFlags(0), long: Some(\"tested\"), disp_ord: Some(5), val_names: [\"TESTED\"], num_vals: Some(1), help_heading: Some(None) } conflicts: [\"build\"]",
           "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
           "Arg { id: \"help\", help: Some(StyledStr(\"Print help\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
         ],
@@ -1638,7 +1640,7 @@
     "subcommands": {}
   },
   "package": {
-    "about": "Package files: write, show, copy or update one",
+    "about": "Package files: write, show, copy or publish one",
     "after_help": null,
     "aliases": [
       "recipe"
@@ -1648,7 +1650,7 @@
       "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
     ],
     "hidden": false,
-    "long_about": "Package files: write, show, copy or update one\n\nA package file (package.nami) written for you, ready for `nami build`: from source code (`from-url <repo or tarball URL>`, `new <folder>`) or a Debian package (`from-deb <url | file.deb | Ubuntu package>`); what a package sets up besides its program (`show <name>`); a copy of one to change, in your packages/ folder or your GitHub repo (`fork`, `fork --github`), what changed in the original since (`diff`) and taking it in (`diff --apply`); one moved to its newest release (`update <dir>`). `nami recipe` is the same command.",
+    "long_about": "Package files: write, show, copy or publish one\n\nA package file (package.nami) written for you, ready for `nami build`: from source code (`from-url <repo or tarball URL>`, `new <folder>`) or a Debian package (`from-deb <url | file.deb | Ubuntu package>`); what a package sets up besides its program (`show <name>`); a copy of one to change, in your packages/ folder or your GitHub repo (`fork`, `fork --github`), what changed in the original since (`diff`) and taking it in (`diff --apply`); one moved to its newest release (`update <dir>`); one published as a community package (`publish`), and whether it's listed (`status`). `nami recipe` is the same command.",
     "subcommands": {
       "diff": {
         "about": "What changed where your copy of a package came from, since you copied it",
@@ -1737,6 +1739,24 @@
         "long_about": null,
         "subcommands": {}
       },
+      "publish": {
+        "about": "Publish a package as a community package, from your GitHub repo: tests it as nami's daily run does, shows what becomes public and asks, then commits and pushes it and adds the topic nami-packages, by which the daily run finds the repo",
+        "after_help": null,
+        "aliases": [],
+        "args": [
+          "Arg { id: \"what\", help: Some(StyledStr(\"The package's folder, or its name in packages/ here or in your setup (default: the package in this folder, or every one in its packages/)\")), action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(0), val_names: [\"WHAT\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+          "Arg { id: \"github\", help: Some(StyledStr(\"Publish a copy in this GitHub repo of yours instead, as packages/<name> (default repo: <your login>/nami-packages, made if it isn't there)\")), action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(128), long: Some(\"github\"), disp_ord: Some(0), val_names: [\"REPO\"], num_vals: Some(0..=1), help_heading: Some(None), default_missing_vals: [\"\"] } conflicts: []",
+          "Arg { id: \"make_public\", help: Some(StyledStr(\"Make a private repo public, with its whole history. Without it, a private repo is refused\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"make-public\"), disp_ord: Some(1), val_names: [\"MAKE_PUBLIC\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+          "Arg { id: \"dry_run\", help: Some(StyledStr(\"Test it and show what would become public; change nothing\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"dry-run\"), disp_ord: Some(2), val_names: [\"DRY_RUN\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+          "Arg { id: \"json\", action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(3), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+          "Arg { id: \"yes\", help: Some(StyledStr(\"Don't ask: you've read what becomes public. An agent needs a person all the same\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), short: Some('y'), long: Some(\"yes\"), disp_ord: Some(4), val_names: [\"YES\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+          "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+          "Arg { id: \"help\", help: Some(StyledStr(\"Print help\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+        ],
+        "hidden": false,
+        "long_about": null,
+        "subcommands": {}
+      },
       "show": {
         "about": "What a package does besides installing its program: the units it starts, the files it writes, its shell lines and groups, what it builds and downloads (a catalog name, or github:owner/repo/packages/<name> at its newest commit)",
         "after_help": null,
@@ -1745,6 +1765,20 @@
           "Arg { id: \"address\", action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(1), val_names: [\"ADDRESS\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
           "Arg { id: \"system\", help: Some(StyledStr(\"As it would be for everyone, in system.nami\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"system\"), disp_ord: Some(0), val_names: [\"SYSTEM\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
           "Arg { id: \"json\", action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(1), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+          "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+          "Arg { id: \"help\", help: Some(StyledStr(\"Print help\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+        ],
+        "hidden": false,
+        "long_about": null,
+        "subcommands": {}
+      },
+      "status": {
+        "about": "Where a package you published stands: listed and at which commit, or why not",
+        "after_help": null,
+        "aliases": [],
+        "args": [
+          "Arg { id: \"name\", help: Some(StyledStr(\"The package's folder, its name, or github:owner/repo/packages/<name> (default: the package in this folder, or every one in its packages/)\")), action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(0), val_names: [\"NAME\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+          "Arg { id: \"json\", action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(0), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
           "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
           "Arg { id: \"help\", help: Some(StyledStr(\"Print help\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
         ],

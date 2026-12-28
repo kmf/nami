@@ -2282,6 +2282,11 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
 
                 match key_state {
                     wl_keyboard::KeyState::Pressed if !keysym.is_modifier_key() => {
+                        // namiOS: see key_pressed.
+                        crate::linux::PRESSED.store(
+                            keycode.raw().saturating_sub(8),
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
                         let mut keystroke =
                             keystroke_from_xkb(keymap_state, state.modifiers, keycode);
                         if let Some(mut compose) = state.compose_state.take() {

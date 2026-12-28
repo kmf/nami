@@ -17,7 +17,7 @@ nami update --from /i.xz --unsigned >/dev/null
 
 if [ "$1" = none ]; then
   echo "== no systemd: services wait, the rest is set up"
-  printf 'from nami import hello\n\nsystem {\n\tpackages {\n\t\thello\n\t}\n\tservices {\n\t\tweb {\n\t\t\trun "/bin/sleep infinity"\n\t\t}\n\t}\n}\n' > /tmp/s.nami
+  printf 'from nixpkgs import hello\n\nsystem {\n\tpackages {\n\t\thello\n\t}\n\tservices {\n\t\tweb {\n\t\t\trun "/bin/sleep infinity"\n\t\t}\n\t}\n}\n' > /tmp/s.nami
   check "the rest still applies" "nami apply /tmp/s.nami && test -x /nix/var/nami/profiles/default/bin/hello"
   check "and says the services need systemd" "grep 'services need systemd' /tmp/out && grep 'leaving out the services (web)' /tmp/out"
   mkdir -p /etc/nami

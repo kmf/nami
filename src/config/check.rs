@@ -324,12 +324,12 @@ fn read_config(text: &str, name: &str, base: &Path) -> Result<Config, Diagnostic
     let mut value = value;
     versioned_packages(&mut value, "file").map_err(|e| diag(find_line(text, None, "packages"), Severity::Error, e.to_string().trim_start_matches("file: "), None))?;
     if is_package_nami(name) {
-        super::read::resolve_package_names(&mut value, base, false);
+        super::read::resolve_package_names(&mut value, base, false, super::read::says_where_from(text, name, base));
     } else {
-        resolve_names(&mut value, base);
+        resolve_names_of(text, &mut value, base, false);
     }
     // A program's settings under its package: the kinds of values its package file says.
-    crate::package_settings::expand(&mut value, name, base).map_err(|e| {
+    crate::package_settings::expand(&mut value, name, base, super::read::says_where_from(text, name, base)).map_err(|e| {
         let msg = e.to_string();
         let msg = msg.strip_prefix(&format!("{name}: ")).unwrap_or(&msg).to_string();
         // `packages: zed-editor: settings: ...`: the line of the setting under its package.
@@ -410,8 +410,20 @@ pub fn check(text: &str, name: &str, base: &Path, index: Option<&Index>) -> Vec<
     super::elsewhere::everywhere(text, base, index, &|t, index| check_here(t, name, base, index))
 }
 
+/// The imports a folder in packages/ has the name of too, which it isn't ([`folders_not_meant`]).
+pub fn folder_notes(text: &str, base: &Path) -> Vec<Diagnostic> {
+    folders_not_meant(text, base)
+        .into_iter()
+        .filter(|(n, dir)| !crate::folder_rule::kept(&base.join(dir).join(n)))
+        .map(|(n, dir)| diag(find_line(text, Some("packages"), &n), Severity::Warning, format!("packages: {n} is the one its import names, not {dir}/{n}"), Some(format!("For the package in that folder: from {dir} import {n}"))))
+        .collect()
+}
+
 fn check_here(text: &str, name: &str, base: &Path, index: Option<&Index>) -> Vec<Diagnostic> {
     let mut out = quietly(|| check_file(text, name, base, index));
+    if !is_package_nami(name) {
+        out.extend(folder_notes(text, base));
+    }
     if !out.iter().any(|d| d.message.contains(" is now ")) {
         out.extend(modern_notes(text));
     }
@@ -1135,9 +1147,9 @@ fn project_problems(text: &str, base: &Path, index: Option<&Index>) -> Vec<Diagn
     if let Err(e) = versioned_packages(&mut value, "packages") {
         return vec![diag(find_line(text, None, "packages"), Severity::Error, e.to_string(), None)];
     }
-    resolve_names(&mut value, base);
+    resolve_names_of(text, &mut value, base, false);
     // Read each included file and layer, and the services of every layer side by side.
-    let mut out = Vec::new();
+    let mut out = folder_notes(text, base);
     let mut services_of_all = None;
     let mut sets = false;
     if let Some(list) = value.get_mut("packages").and_then(Value::as_sequence_mut) {

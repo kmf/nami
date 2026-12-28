@@ -354,9 +354,11 @@ Reasons are stable across versions:
 |---|---|---|---|
 | `unknown_package` | `not_found` | A package name the catalog doesn't have. | The command again with the closest name. `choices` has the others. |
 | `ambiguous_name` | `invalid_args` | A name that is more than one package. | One choice for each package. |
-| `needs_approval` | `needs_input` | A community package, an AUR package, a tap's cask or a package built from a registry's code. It asks before it's installed. | The install of the commit or version shown, with `--yes`. Read what it does on stderr first. |
+| `needs_approval` | `needs_input` | A community package, an AUR package, a tap's cask or a package built from a registry's code. It asks before it's installed. | The install of the commit or version shown, with `--yes`. Read what it does on stderr first. `nami package publish` has the same reason: the fix publishes what was shown. |
 | `needs_try` | `denied` | `--tried`, or `try-first true` for an agent, and that plan wasn't tried. | The try of that plan. For an agent's install or removal, the plan to make after `nami config` makes the change. |
 | `try_failed` | `denied` | `--tried`, or `try-first true` for an agent, and that plan's try failed. `failed` names the checks. | None. Change the setup, then plan and try again. |
+| `program_not_listed` | `failed` | `nami package publish`: from GitHub the package installs the program of its name, and from its folder it doesn't. `lines` are the ones to add. | None. Add the lines, or rename the folder. |
+| `test_failed` | `failed` | `nami package publish`: the package fails the test of nami's daily run. `step` is `read`, `build` or `checks`, `output` its last lines. | None. Fix the package, then publish again. |
 | `plan_changed` | `conflict` | The plan isn't the one with that hash any more. | `--plan-hash` with the new hash. Read the new plan first. |
 | `not_admin` | `needs_admin` | It changes system.nami, which only an administrator changes. | The `nami propose` that asks an administrator for it. |
 | `agent_not_allowed` | `needs_person` | The rules for agents don't allow this change without a person. | For system.nami, the `nami propose` that asks an administrator. Else `ask`: what to ask the person. Never run it alone. |

@@ -24,7 +24,7 @@ check "rollback prints what changed" "nami rollback | grep -- '+ hello'"
 echo "== root: caches belong to generations"
 mkdir -p /tmp/emptycache
 cat > /tmp/sys.nami <<EOF
-from nami import hello
+from nixpkgs import hello
 from nixpkgs import jq
 
 system {
@@ -54,7 +54,7 @@ n=$(nami generations | wc -l)
 check "--older-than 1h keeps everything recent" "nami gc --older-than 1h | grep -v 'removed generations'"
 check "--keep 2 leaves 2 generations" "nami gc --keep 2 >/dev/null && [ \$(nami generations | wc -l) -eq 2 ]"
 echo "     ($n generations before, $(nami generations | wc -l) after)"
-printf 'from nami import hello\n\nsystem {\n\tpackages {\n\t\thello\n\t}\n\thistory 1\n}\n' > /tmp/keep.nami
+printf 'from nixpkgs import hello\n\nsystem {\n\tpackages {\n\t\thello\n\t}\n\thistory 1\n}\n' > /tmp/keep.nami
 check "history in your nami file prunes on apply" "nami apply /tmp/keep.nami && [ \$(nami generations | wc -l) -eq 1 ]"
 
 echo "== alice: own profile, no sudo"
@@ -82,7 +82,7 @@ echo "== carol, an admin: sudo decides (plain apply and undo are hers, --system 
 useradd -m -G sudo carol
 as_carol() { su - carol -c "$1"; }
 # (The computer keeping its changes again: above, it kept one.)
-printf 'from nami import hello\n\nsystem {\n\tpackages {\n\t\thello\n\t}\n}\n' > /etc/nami/system.nami && nami apply >/dev/null 2>&1
+printf 'from nixpkgs import hello\n\nsystem {\n\tpackages {\n\t\thello\n\t}\n}\n' > /etc/nami/system.nami && nami apply >/dev/null 2>&1
 M=/home/carol/.local/state/nami/profile/bin
 as_carol 'nami install cowsay' >/dev/null 2>&1
 check "for everyone: says sudo nami undo" "as_carol 'nami install --system figlet' 2>&1 | grep -q 'Undo with sudo nami undo'"
@@ -92,10 +92,10 @@ check "nami undo --user is hers too" "as_carol 'nami undo --user 1' && [ -e $M/c
 check "nami history is hers; --system the computer's" "as_carol 'nami history' | grep -q cowsay && as_carol 'nami history --system' | grep -q figlet && ! as_carol 'nami history' | grep -q figlet"
 check "nami undo --system: the computer's (figlet)" "as_carol 'nami undo --system' && ! as_carol 'command -v figlet' && [ -e $M/cowsay ]"
 printf 'from nixpkgs import ripgrep\n\nuser carol {\n\tpackages {\n\t\tripgrep\n\t}\n}\n' > /home/carol/.config/nami/user.nami && chown carol /home/carol/.config/nami/user.nami
-printf 'from nami import hello\nfrom nixpkgs import jq\n\nsystem {\n\tpackages {\n\t\thello\n\t\tjq\n\t}\n}\n' > /etc/nami/system.nami
+printf 'from nixpkgs import hello\nfrom nixpkgs import jq\n\nsystem {\n\tpackages {\n\t\thello\n\t\tjq\n\t}\n}\n' > /etc/nami/system.nami
 check "nami apply: her file, and it says so" "as_carol 'nami apply' 2>&1 | grep -q 'Applied your user.nami' && [ -e $M/rg ] && ! test -e /nix/var/nami/profiles/default/bin/jq"
 check "nami apply --system: the system's, and it says so" "as_carol 'nami apply --system' 2>&1 | grep -q \"Applied system.nami\" && test -e /nix/var/nami/profiles/default/bin/jq"
-check "root's nami apply: the system's" "printf 'from nami import hello\n\nsystem {\n\tpackages {\n\t\thello\n\t}\n}\n' > /etc/nami/system.nami && nami apply 2>&1 | grep -q \"system.nami\" && ! test -e /nix/var/nami/profiles/default/bin/jq && [ -e $M/rg ]"
+check "root's nami apply: the system's" "printf 'from nixpkgs import hello\n\nsystem {\n\tpackages {\n\t\thello\n\t}\n}\n' > /etc/nami/system.nami && nami apply 2>&1 | grep -q \"system.nami\" && ! test -e /nix/var/nami/profiles/default/bin/jq && [ -e $M/rg ]"
 
 echo "== alice: boundaries"
 check_fails "can't write the store directly" "as_alice 'touch /nix/store/evil'"

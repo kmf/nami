@@ -261,6 +261,13 @@ pub(crate) fn doctor(store: &Store, profiles: &Profiles, json: bool) -> Result<(
             say(&format!("✓ For apps with windows · {}", names.join(", ")));
         }
     }
+    let blocked = crate::cmd::packages::blocked_here(store.root());
+    if json {
+        println!("{}", serde_json::json!({ "check": "no installed community package is blocked", "ok": blocked.is_empty(), "saw": (!blocked.is_empty()).then(|| blocked.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join("\n")), "remove": blocked.iter().filter_map(|(_, c)| c.as_deref()).collect::<Vec<_>>() }));
+    }
+    for (said, _) in blocked.iter().filter(|_| !json) {
+        say(&format!("✗ {said}"));
+    }
     if json && crate::index::MAC {
         let lost = crate::mac_shells::missing(store.root());
         println!("{}", serde_json::json!({ "check": "shells find nami's programs", "ok": lost.is_empty(), "saw": (!lost.is_empty()).then(|| crate::mac_shells::doctor_line(store.root())) }));
