@@ -1927,7 +1927,9 @@ mod tests {
         let includes = included(&mut remote, &of, "github:ada/x/packages/stack", &root.join("packages/stack"), &root, &text).unwrap();
         assert_eq!(*asked.borrow(), ["github:bob/more/packages/db"]);
         let names: Vec<&str> = includes.iter().map(|i| i.address.as_str()).collect();
-        assert_eq!(names, ["github:ada/x/packages/web", "github:ada/x/packages/api", "git", "github:bob/more/packages/db"], "each once, and git, which nami sets up");
+        // (Elsewhere than on namiOS git is nixpkgs' program alone, which does nothing to say.)
+        let git: &[&str] = if crate::nami_os::here() { &["git"] } else { &[] };
+        assert_eq!(names, [&["github:ada/x/packages/web", "github:ada/x/packages/api"], git, &["github:bob/more/packages/db"]].concat(), "each once, and git where nami sets it up");
         let s = Shown { address: "github:ada/x/packages/stack".into(), repo: "ada/x".into(), name: "stack".into(), includes, ..Default::default() };
         let said = said(&s, crate::style::Paint(false));
         for want in [
