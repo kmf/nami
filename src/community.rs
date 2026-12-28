@@ -68,7 +68,7 @@ pub struct Recipe {
     pub tested_on: String,
     /// A catalog package whose icon fits it (the same name); none: a monogram.
     pub icon: Option<String>,
-    /// How it's grouped: self-hosting, shell, developer, newer (than the catalog's).
+    /// How it's grouped: self-hosting, shell, developer, newer (than the catalog's), or plugin.
     pub kinds: Vec<String>,
     /// The catalog's version of the same name, when it has one.
     pub catalog_version: Option<String>,
@@ -82,6 +82,9 @@ pub struct Recipe {
     pub effects: Vec<crate::effects::Effect>,
     /// Their compact tags: service, system files, shell init, builds.
     pub effect_tags: Vec<String>,
+    /// The plugin for namiOS's desktop it installs (crate::plugins).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<crate::plugins::Listed>,
 }
 
 impl Recipe {
@@ -718,6 +721,14 @@ pub fn own_files(dir: &Path) -> (BTreeMap<String, String>, Vec<String>) {
             files.insert(name.to_string(), plain_file(&text));
         }
     }
+    let of = std::fs::read_to_string(crate::oldnames::find_in(dir, crate::build::RECIPE_FILE)).unwrap_or_default();
+    for (name, text) in crate::plugins::files(dir, &of) {
+        if text.len() > FILE_CAP {
+            left.push(format!("{name} ({} KB, over {} KB)", text.len().div_ceil(1024), FILE_CAP / 1024));
+        } else {
+            files.insert(name, plain_file(&text));
+        }
+    }
     (files, left)
 }
 
@@ -910,6 +921,7 @@ fn show_once(store: &Store, address: &str, system: bool, pins: &mut BTreeMap<Str
     let scope = if system { crate::effects::Scope::System } else { crate::effects::Scope::User };
     let mut effects = crate::effects::of_text(&text, scope, crate::index::MAC);
     crate::effects::resolve_programs(&mut effects, crate::index::Index::load(store).ok().as_ref());
+    effects.extend(crate::plugins::effects(&dir, &text));
     effects.push(crate::effects::Effect::Source { address: address.to_string(), commit: shown.commit.clone(), reviewed: false });
     let systemd = !matches!(crate::services::backend(store.root()), crate::services::Backend::Unsupported(_));
     shown.effects = crate::effects::here(effects, crate::nami_os::here(), systemd);
@@ -974,6 +986,7 @@ pub fn included(
                 }
                 let theirs = std::fs::read_to_string(crate::oldnames::find_in(&real, crate::build::RECIPE_FILE)).map_err(|_| anyhow!("{at}: lists {entry}, which has no package file"))?;
                 let mut effects = effects_of(&theirs);
+                effects.extend(crate::plugins::effects(&real, &theirs));
                 // A setup key no effect says is said anyway, as for the package itself.
                 let (_, setup) = crate::build::split_package(&theirs).map_err(|e| anyhow!("{name}: {e}"))?;
                 for k in setup.keys().filter_map(Value::as_str).filter(|k| !["services", "files", "groups", "name"].contains(k)) {
@@ -1181,6 +1194,9 @@ pub fn test_folder(dir: &Path, index: Option<&crate::index::Index>, build: Optio
     if let Some(p) = problems.first() {
         return Tested { passed, output: failed::clean(&problems.join("\n")), failed: Some(format!("doesn't read: {p}")), no_lookup: false };
     }
+    if let Some(p) = crate::plugins::problem(dir, &text) {
+        return Tested { passed, output: failed::clean(&p), failed: Some(short(&format!("doesn't read: {p}"))), no_lookup: false };
+    }
     let shown = match read_folder(dir) {
         Ok(s) => s,
         Err(e) => return Tested { passed, output: failed::clean(&format!("{e:#}")), failed: Some(format!("doesn't read: {e:#}")), no_lookup: false },
@@ -1380,6 +1396,7 @@ fn listed_effects(text: &str, address: &str, folder: &Path, root: &Path, index: 
     let setting = |text: String| crate::effects::Effect::Setting { key: "packages".into(), text };
     let mut remote = |_: &str| Ok(Theirs { effects: vec![setting("from another repo: nami says what it does before installing it".into())], ..Default::default() });
     let mut out = of(text);
+    out.extend(crate::plugins::effects(folder, text));
     for i in included(&mut remote, &of, address, folder, root, text)? {
         out.extend(i.effects.iter().map(|e| setting(format!("{}: {}", i.address, crate::effects::line(e)))));
     }
@@ -1516,7 +1533,7 @@ pub fn entry(f: &Found, path: &str, root: &Path, tested: &mut Tested, index: Opt
     });
     // Its program's own icon, only when that's the program it installs: one it builds
     // itself under the same name isn't the one people know by it.
-    let icon = (!shown.builds).then(|| crate::build::program_of(&text).map(|p| crate::index::split_version(&p).0.to_string()).unwrap_or_else(|| folder_name(&address).unwrap_or_default())).filter(|n| index.is_some_and(|i| i.icon(n).is_some()));
+    let icon = (!shown.builds && !crate::plugins::alone(&text)).then(|| crate::build::program_of(&text).map(|p| crate::index::split_version(&p).0.to_string()).unwrap_or_else(|| folder_name(&address).unwrap_or_default())).filter(|n| index.is_some_and(|i| i.icon(n).is_some()));
     let description = Some(top_comment(&text)).filter(|d| !d.is_empty()).or_else(|| f.description.clone()).unwrap_or_default();
     let mut sets_up: Vec<String> = Vec::new();
     for (k, v) in [("services", &shown.services), ("files", &shown.files), ("groups", &shown.groups)] {
@@ -1526,7 +1543,8 @@ pub fn entry(f: &Found, path: &str, root: &Path, tested: &mut Tested, index: Opt
     }
     sets_up.extend(shown.other.iter().cloned());
     let name = path.rsplit('/').next().unwrap_or_default().to_string();
-    let catalog_version = index.and_then(|i| i.get(&name).ok()).map(|p| crate::query::version_of(&p.name)).filter(|v| !v.is_empty());
+    let alone = crate::plugins::alone(&text);
+    let catalog_version = index.filter(|_| !alone).and_then(|i| i.get(&name).ok()).map(|p| crate::query::version_of(&p.name)).filter(|v| !v.is_empty());
     let mut r = Recipe {
         name: name.clone(),
         description,
@@ -1557,6 +1575,7 @@ pub fn entry(f: &Found, path: &str, root: &Path, tested: &mut Tested, index: Opt
         files_left_out: shown.files_left_out.clone(),
         effects,
         effect_tags: Vec::new(),
+        plugin: crate::plugins::listed(&folder, &text),
     };
     // A package that only sets up the catalog's program is at its version.
     if r.version.is_empty() {
@@ -1570,6 +1589,9 @@ pub fn entry(f: &Found, path: &str, root: &Path, tested: &mut Tested, index: Opt
 
 /// A recipe's groups, for the site's and the app's Community pages.
 pub fn kinds_of(r: &Recipe) -> Vec<String> {
+    if r.plugin.is_some() {
+        return vec!["plugin".to_string()];
+    }
     let mut out = Vec::new();
     if !r.services.is_empty() {
         out.push("self-hosting".to_string());

@@ -130,7 +130,8 @@ mod tests {
     fn reads_only_the_folders_it_can_be_sure_of() {
         let one = |l: &str| folders(l).pop();
         assert_eq!(one("d /srv/app 2770 0 12 -"), Some(Folder { path: "/srv/app".into(), mode: Some(0o2770), uid: Some(0), gid: Some(12) }));
-        assert_eq!(one("D- /srv/app/ 0755 root root 10d"), Some(Folder { path: "/srv/app".into(), mode: Some(0o755), uid: Some(0), gid: Some(0) }));
+        // (A Mac has no group root.)
+        assert_eq!(one("D- /srv/app/ 0755 root root 10d"), Some(Folder { path: "/srv/app".into(), mode: Some(0o755), uid: Some(0), gid: if cfg!(target_os = "macos") { None } else { Some(0) } }));
         // Not set, or for a new folder only: any will do.
         for l in ["d /srv/app", "d /srv/app - - -", "d /srv/app :0755 :0 :0", "d /srv/app ~0755"] {
             assert_eq!(one(l), Some(Folder { path: "/srv/app".into(), mode: None, uid: None, gid: None }), "{l}");

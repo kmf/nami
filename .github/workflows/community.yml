@@ -11,6 +11,7 @@ name: Community packages
 #            people's code: nami runs as root of a user namespace (never as root, no sudo), its
 #            store mounted at /nix in a mount namespace of its own; builds and checks run in its sandbox, as nobody.
 #            Nothing here can publish.
+#   pictures no secrets: draws the new plugins for namiOS (packaging/plugin-pictures.py).
 #   publish  in the `catalog` environment, from main only: makes the list again from the
 #            discovery's files and the live list, taking only which packages passed from the
 #            test job (and what the failed ones printed, cleaned, in a file beside it), before
@@ -120,8 +121,47 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  publish:
+  # The plugins for namiOS, drawn by the released nami-gui (`nami plugin preview`, which runs
+  # none of their programs). No secrets. When it fails, the list goes out without new pictures.
+  pictures:
     needs: [discover, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: repos
+          path: ${{ runner.temp }}/community
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: community
+          path: ${{ runner.temp }}/community
+      - name: nami, its app and a software renderer
+        run: |
+          curl -fsSL https://namios.dev/install | sh -s -- --no-app
+          export PATH="/nix/var/nami/bin:$HOME/.local/state/nami/profile/bin:$PATH"
+          nami install --user --yes nami-gui mesa
+      - name: Draw the plugins
+        env:
+          WORK: ${{ runner.temp }}/community
+          REPOS_SHA256: ${{ needs.discover.outputs.sha256 }}
+        run: |
+          p=$HOME/.local/state/nami/profile
+          export PATH="$p/bin:$PATH" VK_DRIVER_FILES="$p/share/vulkan/icd.d/lvp_icd.x86_64.json"
+          STEP=pictures sh packaging/community-update.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/community/plugins
+          if-no-files-found: ignore
+          retention-days: 3
+
+  publish:
+    needs: [discover, test, pictures]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.only_blocked || needs.test.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -150,6 +190,13 @@ jobs:
         with:
           name: repos
           path: ${{ runner.temp }}/community
+      # (None when nothing was drawn. Only pictures are taken from it: plugin-pictures.py --take.)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !inputs.only_blocked }}
+        continue-on-error: true
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/community/plugins
       # No secret here yet: it reads people's packages (and builds nothing).
       - name: Make the list
         env:

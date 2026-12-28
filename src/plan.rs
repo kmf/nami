@@ -213,12 +213,12 @@ pub fn package_effects(entry: &str, base: &Path, system: bool) -> Vec<Effect> {
     let read = |dir: &Path| std::fs::read_to_string(crate::oldnames::find_in(dir, crate::build::RECIPE_FILE)).ok();
     if crate::build::Builder::is_recipe(entry) {
         let at = base.join(entry);
-        let text = if at.is_dir() { read(&at) } else { std::fs::read_to_string(&at).ok() };
-        return text.map(|t| crate::effects::of_text(&t, scope, crate::index::MAC)).unwrap_or_default();
+        let (dir, text) = if at.is_dir() { (at.clone(), read(&at)) } else { (at.parent().unwrap_or(base).to_path_buf(), std::fs::read_to_string(&at).ok()) };
+        return text.map(|t| with_plugins(&dir, &t, scope)).unwrap_or_default();
     }
     if crate::community::is_recipe_address(entry) {
         let Some((dir, rev)) = crate::community::fetched(entry) else { return Vec::new() };
-        let mut out = read(&dir).map(|t| crate::effects::of_text(&t, scope, crate::index::MAC)).unwrap_or_default();
+        let mut out = read(&dir).map(|t| with_plugins(&dir, &t, scope)).unwrap_or_default();
         out.push(Effect::Source { address: entry.to_string(), commit: rev, reviewed: false });
         return out;
     }
@@ -226,6 +226,12 @@ pub fn package_effects(entry: &str, base: &Path, system: bool) -> Vec<Effect> {
         return crate::effects::of_catalog(entry);
     }
     Vec::new()
+}
+
+fn with_plugins(dir: &Path, text: &str, scope: crate::effects::Scope) -> Vec<Effect> {
+    let mut out = crate::effects::of_text(text, scope, crate::index::MAC);
+    out.extend(crate::plugins::effects(dir, text));
+    out
 }
 
 /// The keys of a file's own values that set nothing up: nami's own bookkeeping.
@@ -318,7 +324,7 @@ pub fn what_changed(old: &Plan, now: &Plan) -> Vec<String> {
         out.push("the files in /etc it writes changed".into());
     }
     if old.settings != now.settings {
-        out.push("the macOS preferences to change differ".into());
+        out.push("the macOS settings to change differ".into());
     }
     if old.effects != now.effects && out.is_empty() {
         out.push("what its packages set up changed".into());

@@ -2,7 +2,7 @@
 
 ## File location and format
 
-`~/.config/nami/user.nami` defines one account's packages, program settings and shell. The format is the same on every distribution and on namiOS.
+`~/.config/nami/user.nami` defines one account's packages, environment and shell. Program settings are files in [home/](#dotfiles) next to it. The format is the same on every distribution and on namiOS.
 
 `~/.config/nami/user.nami`
 
@@ -17,14 +17,7 @@ user ada {
   packages {
     google-chrome
     ripgrep
-    git {
-      ~/.gitconfig {  // git's settings, under git
-        user {
-          name "Ada"
-          email "ada@example.org"
-        }
-      }
-    }
+    git
   }
   environment {
     EDITOR "nvim"
@@ -146,7 +139,7 @@ When a program known to nami writes its settings file, nami moves the file into 
 
 ## Inline files
 
-A file can be written inline. A file under a package is removed with the package. Nested settings are serialized to the file's format.
+Program settings go in `home/`. A short file can also be written inline. A file under a package is removed with the package. Nested settings are serialized to the file's format.
 
 `~/.config/nami/user.nami`
 
@@ -341,7 +334,7 @@ Terminals open zsh. `chsh` and root are not needed. The account's login shell re
 
 ## Desktop settings
 
-On Linux, `settings` contains GSettings values, by schema. GNOME and GTK apps store their settings there.
+`settings` contains GSettings values, by schema. GNOME and GTK apps store their settings there.
 
 `~/.config/nami/user.nami`
 
@@ -369,9 +362,11 @@ Every apply sets these values again. To manage a value outside nami, remove it f
 
 KDE, niri and sway store settings in files: use [home/](program-settings.md).
 
-## Set macOS preferences
+## macOS preferences
 
-On macOS, `settings` in `user.nami` sets preferences for the current user. Group keys by the app's bundle identifier. Use `NSGlobalDomain` for preferences shared across apps.
+On a Mac, `settings` contains macOS preferences, by domain: `com.apple.dock` for the Dock, `NSGlobalDomain` for the ones every app reads.
+
+`~/.config/nami/user.nami`
 
 ```hcl
 user ada {
@@ -390,13 +385,17 @@ user ada {
 }
 ```
 
-Use quotes for text. Write `0` for an integer and `0.0` for a decimal. Only text, booleans, integers and decimals are supported.
+- **Types**: text, `true` and `false`, integers (`0`) and decimals (`0.0`). Lists and dictionaries are not supported.
+- **Changes made elsewhere**: `nami apply` sets the values again. `nami apply --plan` lists the keys that differ.
+- **Removed keys**: the next apply restores the value from before nami set it. If another program changed the value since, nami leaves it. The earlier values are in `~/.local/state/nami/defaults.json`.
+- **Managed keys**: a key enforced by an administrator is skipped.
+- **When it takes effect**: some apps read their preferences only as they start. `killall Dock` restarts the Dock.
 
-When sharing a file, put each platform's `settings` inside `on macos` or `on linux`. On macOS, nami skips `org.gnome.*` schemas even outside an `on` block. It also skips settings supplied by packages.
+To find a key, run `defaults read com.apple.dock` before and after changing the setting in the app.
 
-`nami apply --plan` shows which keys already match (`manage`) and which need a write (`set`). Each apply corrects changes made outside nami. Preferences enforced by an administrator are skipped. Some apps need reopening.
+The domain of an app is its bundle identifier. An app with a settings file has it in [home/](program-settings.md) instead.
 
-On first use, nami saves the previous values privately in `~/.local/state/nami/defaults.json`. Remove a key and apply to restore its original value or clear the override if it was absent. If you changed the key outside nami since the last apply, removing the key preserves your change. Undo uses the same rules.
+In `system.nami`, and in a package, `settings` is left out on a Mac. GSettings schemas such as `org.gnome.*` are left out as well.
 
 ## User services
 

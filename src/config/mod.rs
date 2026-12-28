@@ -54,7 +54,7 @@ pub struct Config {
     pub cleanup: Option<crate::cleanup::Policy>,
     #[serde(default)]
     pub home: Option<home::Home>,
-    /// GSettings schema or macOS preference domain -> key -> value.
+    /// GSettings/dconf: schema -> key -> value.
     #[serde(default)]
     pub settings: Option<crate::settings::Settings>,
     #[serde(default)]
@@ -262,6 +262,8 @@ thread_local! {
     static PICKED: std::cell::RefCell<std::collections::BTreeMap<&'static str, Vec<String>>> = Default::default();
     /// Package folders this file and what it lists have, of all in FOLDERS.
     static THIS_FILES: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
+    /// Package folders that are a plugin for namiOS's desktop and nothing else ([`crate::plugins::alone`]).
+    static PLUGINS: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
     static BROUGHT: std::cell::RefCell<Vec<String>> = Default::default();
     /// What the packages it lists leave out (a distribution's own `without:`), wherever it's listed
     /// but in the top file itself.
@@ -303,8 +305,12 @@ pub fn package_setup(name: &str) -> Vec<String> {
     out
 }
 
-/// Whether `name` is a set: a package folder with no program or output of that name in the catalog.
+/// Whether `name` is a set: a package folder with no program or output of that name in the
+/// catalog, or a plugin, which has none whatever the catalog has by its name.
 pub fn is_set(name: &str, index: &Index) -> bool {
+    if PLUGINS.with(|p| p.borrow().contains(name)) {
+        return true;
+    }
     let program = index.get(name).is_ok() || name.rsplit_once('.').is_some_and(|(n, out)| index.get(n).is_ok_and(|p| p.outputs.contains_key(out)));
     is_package_file(name) && !program
 }

@@ -1,0 +1,8 @@
+// One rate, in the bar and in Settings.
+package rates {
+	files {
+		~/.local/share/nami/plugins/rates {
+			source ./plugin
+		}
+	}
+}

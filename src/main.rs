@@ -114,6 +114,7 @@ mod other_linux;
 mod plan;
 mod pipe;
 mod plan_try;
+mod plugins;
 mod profile;
 mod proposals;
 mod skill;

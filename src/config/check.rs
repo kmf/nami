@@ -577,8 +577,7 @@ fn check_file_in(text: &str, name: &str, base: &Path, index: Option<&Index>) -> 
         }
     }
 
-    let own = crate::yaml_text::from_str(text).unwrap_or_default();
-    let scope = Scope::of(name, &own);
+    let scope = Scope::of(name, &crate::yaml_text::from_str(text).unwrap_or_default());
     check_place(text, config.os.as_ref(), base, index, &mut out);
     if scope == Scope::User {
         check_namios(text, &mut out);
@@ -596,14 +595,11 @@ fn check_file_in(text: &str, name: &str, base: &Path, index: Option<&Index>) -> 
         }
     }
 
-    let mac_user = scope == Scope::User && crate::lang::Facts::now().system == "macos";
     for (schema, keys) in config.settings.iter().flatten() {
         for (key, value) in keys {
             let line = find_line(text, Some(schema), key).max(find_line(text, Some("settings"), schema));
-            if mac_user {
-                if crate::mac_defaults::explicit(&own, schema, key)
-                    && let Err(e) = crate::mac_defaults::check(schema, key, value)
-                {
+            if crate::lang::Facts::now().system == "macos" && !crate::mac_defaults::is_gsettings(schema) {
+                if let Err(e) = crate::mac_defaults::check(schema, key, value) {
                     out.push(diag(line, Severity::Error, e.to_string(), None));
                 }
                 continue;

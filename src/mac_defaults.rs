@@ -1,4 +1,4 @@
-//! macOS user preferences. The generation carries the desired values. Only
+//! macOS user preferences: `settings` in a person's file, on a Mac. The generation carries the desired values. Only
 //! local private state remembers what to restore when we let go of a key.
 
 use crate::settings::Settings;
@@ -30,14 +30,14 @@ pub fn diff(before: &Settings, after: &Settings) -> Vec<String> {
     lines
 }
 
-pub fn gnome(domain: &str) -> bool {
-    domain.starts_with("org.gnome.")
+/// A GSettings schema (GNOME's and GTK's apps'), not a Mac's preferences.
+pub fn is_gsettings(schema: &str) -> bool {
+    schema.contains(':') || ["org.gnome.", "org.gtk.", "org.freedesktop.", "org.cinnamon.", "org.mate.", "com.canonical.", "ca.desrt.", "io.elementary."].iter().any(|p| schema.starts_with(p))
 }
 
-/// Check the file before package expansion. A package can add keys even to a
-/// domain the user also configured. GNOME schemas stay Linux-only.
-pub fn explicit(file: &Value, domain: &str, key: &str) -> bool {
-    !gnome(domain) && file["settings"][domain].get(key).is_some()
+/// Surely a Mac's, whatever computer reads it.
+pub fn is_apples(domain: &str) -> bool {
+    domain == "NSGlobalDomain" || domain.starts_with("com.apple.")
 }
 
 pub fn check(domain: &str, key: &str, value: &Value) -> Result<()> {
@@ -195,36 +195,19 @@ mod mac {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{self, SYSTEM_FILE, USER_FILE};
+    #[cfg(target_os = "macos")]
+    use crate::config::{self, USER_FILE};
+    #[cfg(target_os = "macos")]
     use std::path::Path;
 
     #[test]
-    fn mac_defaults_in_user_files() {
-        let text = config::OPTIONS.iter().find(|o| o.key == "settings").unwrap().example;
-        crate::lang::Facts::of("macos-arm").unwrap().within(|| {
-            let settings = config::load_text(text, USER_FILE, Path::new(".")).unwrap().settings.unwrap();
-            let dock = &settings["com.apple.dock"];
-            assert_eq!(dock["autohide"], true);
-            assert!(dock["autohide-delay"].is_f64());
-            assert_eq!(dock["orientation"], "left");
-            assert_eq!(settings["NSGlobalDomain"]["KeyRepeat"], 2);
-            assert!(!settings.contains_key("org.gnome.desktop.interface"));
-            let system = text.replace("user ada", "system laptop");
-            let system = config::load_text(&system, SYSTEM_FILE, Path::new(".")).unwrap();
-            assert!(system.settings.is_none());
-            assert!(system.os.is_some());
-            let bad = text.replace("autohide true", "autohide {\n\t\t\t\t\twidth 1\n\t\t\t\t}");
-            assert!(
-                config::check(&bad, USER_FILE, Path::new("."), None)
-                    .iter()
-                    .any(|d| d.message.contains("settings.com.apple.dock.autohide"))
-            );
-        });
-        crate::lang::Facts::of("linux-x86").unwrap().within(|| {
-            let settings = config::load_text(text, USER_FILE, Path::new(".")).unwrap().settings.unwrap();
-            assert_eq!(settings["org.gnome.desktop.interface"]["clock-format"], "24h");
-            assert!(!settings.contains_key("com.apple.dock"));
-        });
+    fn which_settings_are_a_macs() {
+        assert!(is_gsettings("org.gnome.desktop.interface") && is_gsettings("com.example.app:/a/"));
+        assert!(!is_gsettings("com.apple.dock") && !is_gsettings("NSGlobalDomain") && !is_gsettings("com.googlecode.iterm2"));
+        assert!(is_apples("NSGlobalDomain") && is_apples("com.apple.dock") && !is_apples("org.gnome.shell"));
+        assert!(check("com.apple.dock", "autohide-delay", &serde_yaml::from_str("0.0").unwrap()).is_ok());
+        let list = check("com.apple.dock", "persistent-apps", &serde_yaml::from_str("[a]").unwrap()).unwrap_err().to_string();
+        assert!(list.starts_with("settings.com.apple.dock.persistent-apps: "), "{list}");
         assert!(check("/tmp/file", "a", &true.into()).is_err());
         assert!(check("domain", "a", &Value::Null).is_err());
     }
@@ -255,9 +238,7 @@ mod tests {
         let after = serde_yaml::from_str("app: {b: false, c: kept, d: 2}").unwrap();
         assert_eq!(diff(&before, &after), ["− app a", "~ app b", "+ app d"]);
         assert_ne!(plan.hash, empty.hash);
-        assert!(crate::plan::human(&plan).contains(&"Settings".to_string()));
-        let changes = crate::profile::Diff { settings: diff(&before, &after), ..Default::default() };
-        assert_eq!(changes.lines(&[]), ["Settings", "  − app a", "  ~ app b", "  + app d"]);
+        assert!(crate::plan::human(&plan).iter().any(|s| s.contains("autohide")));
     }
 
     #[cfg(target_os = "macos")]

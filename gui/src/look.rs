@@ -214,7 +214,7 @@ pub mod color {
     pub fn tile() -> u32 { themed(6, 0xffffff, 0x1e2330) }
     pub fn ground() -> u32 { themed(7, 0xfafafa, 0x13161d) }
     pub fn panel() -> u32 { themed(8, 0xffffff, 0x191d26) }
-    pub fn fill() -> u32 { themed(9, 0x33394a, 0xcdd3de) }
+    pub fn fill() -> u32 { themed(9, 0x18181b, 0xf2f3f6) }
     pub fn on_text() -> u32 { themed(10, 0xffffff, 0x13161d) }
     pub fn bad() -> u32 { pick(0xb3443c, 0xe08a8a) }
     pub fn bad_soft() -> u32 { pick(0xf8eeec, 0x3a2427) }

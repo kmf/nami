@@ -510,6 +510,7 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
         SET_UP_HERE.with(|s| s.borrow_mut().clear());
         GROUPS.with(|s| s.borrow_mut().clear());
         FOLDER_OF.with(|s| s.borrow_mut().clear());
+        PLUGINS.with(|s| s.borrow_mut().clear());
     }
     if let Some(list) = own.get_mut("packages").and_then(Value::as_sequence_mut) {
         for p in list.iter_mut() {
@@ -584,6 +585,9 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
                     NAMED.with(|n| n.borrow_mut().insert(real, crate::index::split_version(&pkg).0.to_string()));
                 }
                 let plain = crate::index::split_version(&pkg).0.to_string();
+                if crate::plugins::alone(&text) {
+                    PLUGINS.with(|p| p.borrow_mut().insert(plain.clone()));
+                }
                 if remote.is_some() {
                     listed.written.push((plain.clone(), path.clone()));
                 }
@@ -676,7 +680,12 @@ pub(super) fn load_in(text: &str, name: &str, source: &str, base: &Path, depth: 
         if depth == 0 {
             crate::blocked::reading(None);
         }
-        let (value, its_own) = loaded?;
+        let (mut value, its_own) = loaded?;
+        // (A Mac's preferences are only the person's own yet: the question before an install
+        // doesn't show a package's.)
+        if crate::lang::Facts::now().system == "macos" && let Some(m) = value.as_mapping_mut() {
+            m.remove("settings");
+        }
         // A person's own folder, or one from a repo: all of its personal part applies, anywhere.
         if scope == Scope::User && !named
             && let Some(n) = NAMED.with(|n| n.borrow().get(&real).cloned()) {

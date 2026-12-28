@@ -523,7 +523,14 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             }
         }
     }
-    let config = if index::MAC { mac_only(config, file, &text, tier)? } else { config };
+    if !index::MAC && let Some(s) = &mut config.settings {
+        let theirs: Vec<String> = s.keys().filter(|d| crate::mac_defaults::is_apples(d)).cloned().collect();
+        if !theirs.is_empty() {
+            eprintln!("{}: leaving out settings of {}: a Mac's, not on Linux", file.display(), tell::and_list(&theirs));
+            s.retain(|d, _| !crate::mac_defaults::is_apples(d));
+        }
+    }
+    let config = if index::MAC { mac_only(config, file, profiles.is_system()) } else { config };
     let (config, cask_wanted) = casks_of(config, index.as_ref(), file, &left_out, profiles.is_system());
     let (config, appstore_listed, formula_wanted) = mac_sources_of(config, file, &left_out, profiles.is_system());
     // An App Store app by name is the id nami.lock has for it, else the one Apple's search finds.
@@ -944,7 +951,7 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             eprintln!("{}: leaving out {p}: {why}", file.display());
             warnings.push(serde_json::json!({ "reason": "warning", "file": shown_file, "severity": "warning", "message": format!("leaving out {p}: {why}") }));
         }
-        let settings = profiles.settings(home.as_ref(), false)?;
+        let defaults = profiles.defaults(home.as_ref(), false)?;
         if planning {
             for said in &held {
                 warnings.push(serde_json::json!({ "reason": "warning", "file": shown_file, "severity": "warning", "message": said }));
@@ -975,10 +982,10 @@ fn apply_config_as(store: &Store, profiles: &Profiles, file: &std::path::Path, l
             };
             lock.keep_others(&old_lock, &others);
             let context = PlanContext { file, text: &text, base: &base, sources: &sources, warnings };
-            let plan = plan_of(store, profiles, &context, &wanted, units.as_ref(), etc_files.as_ref(), settings)?;
+            let plan = plan_of(store, profiles, &context, &wanted, units.as_ref(), etc_files.as_ref(), defaults)?;
             return Ok(Some((plan, crate::plan_try::Built { wanted, home, units, etc: etc_files, lock, base: base.clone() })));
         }
-        dry_run_report(store, profiles, file, &wanted, units.as_ref(), etc_files.as_ref(), settings)?;
+        dry_run_report(store, profiles, file, &wanted, units.as_ref(), etc_files.as_ref(), defaults)?;
         return Ok(None);
     }
     // The file is as it was, or an agent was held to its rules above: but nami.lock may say other
@@ -1174,7 +1181,7 @@ fn service_and_file_lines(store: &Store, profiles: &Profiles, units: Option<&ser
 
 /// The plan: what's added, removed and changed, with where each comes from, what it sets up,
 /// what's downloaded and built, and the hash of it all. It's kept, to say later what changed.
-fn plan_of(store: &Store, profiles: &Profiles, cx: &PlanContext, wanted: &[Entry], units: Option<&services::ServicesState>, etc_files: Option<&etc::EtcState>, settings: Vec<String>) -> Result<crate::plan::Plan> {
+fn plan_of(store: &Store, profiles: &Profiles, cx: &PlanContext, wanted: &[Entry], units: Option<&services::ServicesState>, etc_files: Option<&etc::EtcState>, defaults: Vec<String>) -> Result<crate::plan::Plan> {
     use crate::plan::{Change, Downloads, Inputs, Package, Plan, Planned};
     let system = profiles.is_system();
     let have = profiles.current_packages()?;
@@ -1185,7 +1192,7 @@ fn plan_of(store: &Store, profiles: &Profiles, cx: &PlanContext, wanted: &[Entry
     let package = |e: &Entry| Package { entry: e.attr.clone(), name: e.name.clone(), version: tell::name_version(&e.name).1, source: crate::plan::source_of(&e.attr), file: lister(&e.attr), paths: e.paths.clone() };
     // (A deployed file by its place once it's the computer's: the plan is the same wherever it was unpacked.)
     let place = |f: &str| crate::deploy::seen_as(std::path::Path::new(f)).display().to_string();
-    let mut plan = Plan { settings, file: place(&cx.file.display().to_string()), scope: if system { "system" } else { "user" }.into(), ..Default::default() };
+    let mut plan = Plan { settings: defaults, file: place(&cx.file.display().to_string()), scope: if system { "system" } else { "user" }.into(), ..Default::default() };
     for e in &have {
         match wanted.iter().find(|w| w.attr == e.attr) {
             None => plan.packages.remove.push(Package { file: None, ..package(e) }),
@@ -1264,7 +1271,7 @@ fn print_plan(plan: &crate::plan::Plan) -> Result<()> {
     Ok(())
 }
 
-fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wanted: &[Entry], units: Option<&services::ServicesState>, etc_files: Option<&etc::EtcState>, settings: Vec<String>) -> Result<()> {
+fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wanted: &[Entry], units: Option<&services::ServicesState>, etc_files: Option<&etc::EtcState>, defaults: Vec<String>) -> Result<()> {
     let have = profiles.current_packages()?;
     let mut lines = Vec::new();
     for e in &have {
@@ -1278,7 +1285,7 @@ fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wa
     let apps = lines.len();
     let (service_lines, files) = service_and_file_lines(store, profiles, units, etc_files);
     lines.extend(service_lines);
-    let n = lines.len() + files.len() + settings.len();
+    let n = lines.len() + files.len() + defaults.len();
     if errors::json() {
         let (mut add, mut remove, mut change, mut services) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for l in &lines {
@@ -1294,8 +1301,8 @@ fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wa
             }
         }
         let mut report = serde_json::json!({ "dry_run": true, "changes": n != 0, "packages": { "add": add, "remove": remove, "change": change }, "services": services, "files": files });
-        if !settings.is_empty() {
-            report["settings"] = serde_json::json!(settings);
+        if !defaults.is_empty() {
+            report["settings"] = serde_json::json!(defaults);
         }
         println!("{report}");
         return Ok(());
@@ -1317,7 +1324,7 @@ fn dry_run_report(store: &Store, profiles: &Profiles, file: &std::path::Path, wa
         _ => l.clone(),
     }).collect();
     let (services, notes): (Vec<String>, Vec<String>) = lines[apps..].iter().cloned().partition(|l| !l.starts_with('('));
-    for l in tell::grouped(&[("Apps", app_lines), ("Services", services), ("Files", files), ("Settings", settings)]) {
+    for l in tell::grouped(&[("Apps", app_lines), ("Services", services), ("Files", files), ("Settings", defaults)]) {
         println!("{}", paint.line(&l));
     }
     for n in notes {
@@ -1409,21 +1416,18 @@ pub(crate) fn report(profiles: &Profiles, before: Option<u64>, after: Option<u64
 
 /// A nami file as a Mac takes it. Linux's own parts are left out and said, so one
 /// user.nami does for both.
-fn mac_only(mut config: Config, file: &std::path::Path, text: &str, tier: config::Tier) -> Result<Config> {
+fn mac_only(mut config: Config, file: &std::path::Path, system: bool) -> Config {
     let mut out: Vec<String> = Vec::new();
     // services: are launchd's jobs on a Mac, and files: go in its /etc (crate::launchd).
-    if let Some(mut settings) = config.settings.take() {
-        if tier == config::Tier::System || settings.keys().any(|d| crate::mac_defaults::gnome(d)) {
-            out.push("settings (desktop settings)".into());
-        }
-        if tier == config::Tier::User {
-            let own = crate::yaml_text::from_str(text).map_err(|e| crate::errors::yaml_mistake(&file.display().to_string(), e))?;
-            settings.retain(|domain, keys| {
-                keys.retain(|key, _| crate::mac_defaults::explicit(&own, domain, key));
-                !keys.is_empty()
-            });
-            config.settings = (!settings.is_empty()).then_some(settings);
-        }
+    // A person's settings are macOS preferences, but for the GSettings ones.
+    let (gsettings, preferences): (crate::settings::Settings, crate::settings::Settings) = config.settings.take().unwrap_or_default().into_iter().partition(|(d, _)| system || crate::mac_defaults::is_gsettings(d));
+    if system && gsettings.keys().any(|d| !crate::mac_defaults::is_gsettings(d)) {
+        eprintln!("{}: leaving out settings: on a Mac they're each person's own, in their user.nami", file.display());
+    } else if !gsettings.is_empty() {
+        out.push("settings (desktop settings)".into());
+    }
+    if !preferences.is_empty() {
+        config.home.get_or_insert_default().defaults = preferences;
     }
     if config.os.take().is_some() {
         out.push("namios".into());
@@ -1434,7 +1438,7 @@ fn mac_only(mut config: Config, file: &std::path::Path, text: &str, tier: config
     if !out.is_empty() {
         eprintln!("{}: leaving out {}: Linux's, not on a Mac", file.display(), tell::and_list(&out));
     }
-    Ok(config)
+    config
 }
 
 /// Take the file's casks out of its packages, to be installed as casks; on Linux those that are a
@@ -1844,34 +1848,6 @@ pub(crate) fn status(store: &Store, profiles: &Profiles, json: bool) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn mac_defaults_only_from_user_settings() {
-        let base = std::env::temp_dir().join(format!("nami-mac-settings-{}", std::process::id()));
-        std::fs::create_dir(&base).unwrap();
-        std::fs::create_dir(base.join("extra")).unwrap();
-        std::fs::write(base.join("extra/package.nami"), "settings:\n  com.apple.dock: { tilesize: 42 }\n").unwrap();
-        let text = "packages:
-  - ./extra
-  - jq:
-      com.example.app: { hidden: true }
-settings:
-  org.gnome.desktop.interface: { clock-format: 24h }
-  com.apple.dock: { autohide: true }
-";
-        crate::lang::Facts::of("macos-arm").unwrap().within(|| {
-            let lists = text.replace("hidden: true", "names: [one, two]").replace("clock-format: 24h", "names: [one, two]");
-            let problems = config::check(&lists, "user.nami", &base, None);
-            assert!(!problems.iter().any(|d| d.severity == config::Severity::Error), "{problems:?}");
-        });
-        let config = config::load_text(text, "user.nami", &base).unwrap();
-        let merged = config.settings.as_ref().unwrap();
-        assert_eq!(merged["com.apple.dock"]["tilesize"], 42);
-        assert_eq!(merged["com.example.app"]["hidden"], true);
-        let mac = mac_only(config, &base.join("user.nami"), text, config::Tier::User).unwrap();
-        assert_eq!(mac.settings.unwrap(), serde_yaml::from_str("com.apple.dock: { autohide: true }").unwrap());
-        std::fs::remove_dir_all(base).unwrap();
-    }
 
     /// One user.nami for a Mac and Linux.
     #[test]

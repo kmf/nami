@@ -1,0 +1,23 @@
+from std import fetch
+
+plugin "Rates" {
+	about "One rate."
+	places {
+		bar
+		settings
+	}
+	data {
+		reply fetch.json "https://api.example.com/v1/rate" {
+			rate number
+		}
+	}
+	view {
+		section {
+			row "Rate" reply.rate
+		}
+	}
+	bar {
+		icon "clock"
+		text "{reply.rate}"
+	}
+}
