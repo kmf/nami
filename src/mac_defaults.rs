@@ -30,18 +30,28 @@ pub fn diff(before: &Settings, after: &Settings) -> Vec<String> {
     lines
 }
 
+pub fn gnome(domain: &str) -> bool {
+    domain.starts_with("org.gnome.")
+}
+
+/// Check the file before package expansion. A package can add keys even to a
+/// domain the user also configured. GNOME schemas stay Linux-only.
+pub fn explicit(file: &Value, domain: &str, key: &str) -> bool {
+    !gnome(domain) && file["settings"][domain].get(key).is_some()
+}
+
 pub fn check(domain: &str, key: &str, value: &Value) -> Result<()> {
     ensure!(
         domain.starts_with(|c: char| c.is_ascii_alphanumeric())
             && domain.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
-        "defaults: expected an application identifier or NSGlobalDomain, got {domain:?}"
+        "settings: expected an application identifier or NSGlobalDomain, got {domain:?}"
     );
-    ensure!(!key.is_empty() && !key.contains(char::is_control), "defaults.{domain}: invalid key {key:?}");
+    ensure!(!key.is_empty() && !key.contains(char::is_control), "settings.{domain}: invalid key {key:?}");
     ensure!(
         matches!(value, Value::Bool(_) | Value::String(_))
             || value.is_i64()
             || (value.is_f64() && value.as_f64().is_some_and(f64::is_finite)),
-        "defaults.{domain}.{key}: expected text, true/false, a signed integer or a finite decimal"
+        "settings.{domain}.{key}: expected text, true/false, a signed integer or a finite decimal"
     );
     Ok(())
 }
@@ -131,7 +141,7 @@ mod mac {
             let name = CFString::from_str(&key);
             let label = format!("{domain} {key}");
             if CFPreferencesAppValueIsForced(&name, app) {
-                crate::say!("defaults: {label} is managed, skipping");
+                crate::say!("settings: {label} is managed, skipping");
                 continue;
             }
             let current = || CFPreferencesCopyValue(&name, app, user, host).as_deref().map(read).transpose();
@@ -139,7 +149,7 @@ mod mac {
             let desired = wanted.get(&domain).and_then(|m| m.get(&key));
             let live = match current() {
                 Ok(v) => v,
-                Err(e) if desired.is_some() => bail!("defaults: {label}: {e}"),
+                Err(e) if desired.is_some() => bail!("settings: {label}: {e}"),
                 // A non-scalar now belongs to the app. Leave it alone.
                 Err(_) => None,
             };
@@ -166,7 +176,7 @@ mod mac {
                 unsafe { CFPreferencesSetValue(&name, value.as_deref(), app, user, host) };
                 ensure!(
                     CFPreferencesSynchronize(app, user, host) && current()? == target,
-                    "defaults: could not save {label}"
+                    "settings: could not save {label}"
                 );
             }
             if desired.is_none() {
@@ -190,21 +200,31 @@ mod tests {
 
     #[test]
     fn mac_defaults_in_user_files() {
-        let text = config::OPTIONS.iter().find(|o| o.key == "defaults (user.nami)").unwrap().example;
-        let home = config::load_text(text, USER_FILE, Path::new(".")).unwrap().home.unwrap();
-        let dock = &home.defaults["com.apple.dock"];
-        assert_eq!(dock["autohide"], true);
-        assert!(dock["autohide-delay"].is_f64());
-        assert_eq!(dock["orientation"], "left");
-        assert_eq!(home.defaults["NSGlobalDomain"]["KeyRepeat"], 2);
-        let system = text.replace("user ada", "system laptop");
-        assert!(config::load_text(&system, SYSTEM_FILE, Path::new(".")).is_err());
-        let bad = text.replace("autohide true", "autohide {\n\t\t\t\twidth 1\n\t\t\t}");
-        assert!(
-            config::check(&bad, USER_FILE, Path::new("."), None)
-                .iter()
-                .any(|d| d.message.contains("defaults.com.apple.dock.autohide"))
-        );
+        let text = config::OPTIONS.iter().find(|o| o.key == "settings").unwrap().example;
+        crate::lang::Facts::of("macos-arm").unwrap().within(|| {
+            let settings = config::load_text(text, USER_FILE, Path::new(".")).unwrap().settings.unwrap();
+            let dock = &settings["com.apple.dock"];
+            assert_eq!(dock["autohide"], true);
+            assert!(dock["autohide-delay"].is_f64());
+            assert_eq!(dock["orientation"], "left");
+            assert_eq!(settings["NSGlobalDomain"]["KeyRepeat"], 2);
+            assert!(!settings.contains_key("org.gnome.desktop.interface"));
+            let system = text.replace("user ada", "system laptop");
+            let system = config::load_text(&system, SYSTEM_FILE, Path::new(".")).unwrap();
+            assert!(system.settings.is_none());
+            assert!(system.os.is_some());
+            let bad = text.replace("autohide true", "autohide {\n\t\t\t\t\twidth 1\n\t\t\t\t}");
+            assert!(
+                config::check(&bad, USER_FILE, Path::new("."), None)
+                    .iter()
+                    .any(|d| d.message.contains("settings.com.apple.dock.autohide"))
+            );
+        });
+        crate::lang::Facts::of("linux-x86").unwrap().within(|| {
+            let settings = config::load_text(text, USER_FILE, Path::new(".")).unwrap().settings.unwrap();
+            assert_eq!(settings["org.gnome.desktop.interface"]["clock-format"], "24h");
+            assert!(!settings.contains_key("com.apple.dock"));
+        });
         assert!(check("/tmp/file", "a", &true.into()).is_err());
         assert!(check("domain", "a", &Value::Null).is_err());
     }
@@ -228,14 +248,16 @@ mod tests {
     fn mac_defaults_affect_plans() {
         let empty = crate::plan::Plan::default().seal();
         let mut plan = empty.clone();
-        plan.defaults.push("set com.apple.dock autohide".into());
+        plan.settings.push("set com.apple.dock autohide".into());
         let plan = plan.seal();
         assert!(plan.changes);
         let before = serde_yaml::from_str("app: {a: 1, b: true, c: kept}").unwrap();
         let after = serde_yaml::from_str("app: {b: false, c: kept, d: 2}").unwrap();
         assert_eq!(diff(&before, &after), ["− app a", "~ app b", "+ app d"]);
         assert_ne!(plan.hash, empty.hash);
-        assert!(crate::plan::human(&plan).iter().any(|s| s.contains("autohide")));
+        assert!(crate::plan::human(&plan).contains(&"Settings".to_string()));
+        let changes = crate::profile::Diff { settings: diff(&before, &after), ..Default::default() };
+        assert_eq!(changes.lines(&[]), ["Settings", "  − app a", "  ~ app b", "  + app d"]);
     }
 
     #[cfg(target_os = "macos")]
@@ -263,9 +285,9 @@ mod tests {
         defaults("write", &["size", "-string", "42"]);
         defaults("write", &["other", "-int", "7"]);
         let text = format!(
-            "user ada {{\n\tdefaults {{\n\t\t{domain} {{\n\t\t\thidden true\n\t\t\tsize 42\n\t\t\tdelay 0.25\n\t\t\tlabel \"hello world\"\n\t\t}}\n\t}}\n}}\n"
+            "user ada {{\n\tsettings {{\n\t\t{domain} {{\n\t\t\thidden true\n\t\t\tsize 42\n\t\t\tdelay 0.25\n\t\t\tlabel \"hello world\"\n\t\t}}\n\t}}\n}}\n"
         );
-        let mut wanted = config::load_text(&text, USER_FILE, &home).unwrap().home.unwrap().defaults;
+        let mut wanted = config::load_text(&text, USER_FILE, &home).unwrap().settings.unwrap();
         let state = home.join(".local/state/nami/defaults.json");
         let preview = reconcile(&home, &wanted, false).unwrap();
         assert_eq!(preview.len(), 4);

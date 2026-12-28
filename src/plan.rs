@@ -132,7 +132,7 @@ pub struct Plan {
     /// The files in /etc it writes or removes.
     pub files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub defaults: Vec<String>,
+    pub settings: Vec<String>,
     pub effects: Vec<Planned>,
     /// What it leaves out or warns about, each as `nami check --json` says a problem.
     pub warnings: Vec<serde_json::Value>,
@@ -153,14 +153,14 @@ impl Plan {
             "files": self.files,
             "effects": self.effects,
         });
-        if !self.defaults.is_empty() {
-            v["defaults"] = serde_json::json!(self.defaults);
+        if !self.settings.is_empty() {
+            v["settings"] = serde_json::json!(self.settings);
         }
         crate::catalog::sha256_hex(v.to_string().as_bytes())
     }
 
     pub fn seal(mut self) -> Plan {
-        self.changes = !(self.packages.add.is_empty() && self.packages.remove.is_empty() && self.packages.change.is_empty() && self.services.is_empty() && self.files.is_empty() && self.defaults.is_empty());
+        self.changes = !(self.packages.add.is_empty() && self.packages.remove.is_empty() && self.packages.change.is_empty() && self.services.is_empty() && self.files.is_empty() && self.settings.is_empty());
         self.hash = self.digest();
         self
     }
@@ -317,7 +317,7 @@ pub fn what_changed(old: &Plan, now: &Plan) -> Vec<String> {
     if old.files != now.files {
         out.push("the files in /etc it writes changed".into());
     }
-    if old.defaults != now.defaults {
+    if old.settings != now.settings {
         out.push("the macOS preferences to change differ".into());
     }
     if old.effects != now.effects && out.is_empty() {
@@ -376,7 +376,7 @@ pub fn human(plan: &Plan) -> Vec<String> {
         None => e.text.clone(),
     }).collect();
     let (services, notes): (Vec<String>, Vec<String>) = plan.services.iter().cloned().partition(|l| !l.starts_with('('));
-    out.extend(crate::tell::grouped(&[("Apps", apps), ("Services", services), ("Files", plan.files.clone()), ("macOS defaults", plan.defaults.clone()), (SETS_UP, effects)]));
+    out.extend(crate::tell::grouped(&[("Apps", apps), ("Services", services), ("Files", plan.files.clone()), ("Settings", plan.settings.clone()), (SETS_UP, effects)]));
     out.extend(notes);
     if let Some(d) = plan.downloads.as_ref().filter(|d| d.count > 0) {
         out.push(format!("Downloads {} ({} unpacked)", crate::tell::count(d.count, "store path", "store paths"), crate::tell::size(d.bytes)));

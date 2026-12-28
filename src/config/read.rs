@@ -115,7 +115,7 @@ pub fn modern_quietly(v: &mut Value, name: &str) -> anyhow::Result<()> {
 pub fn plain_message(msg: &str) -> String {
     const INSIDE: &[(&str, &str)] = &[
         ("os.environment", "env"), ("os.settings", "settings"), ("os.", ""),
-        ("home.defaults", "defaults"), ("home.shell", "shell"), ("home.env", "env"), ("home.files", "files"), ("home.aliases", "aliases"), ("home.login-shell", "login-shell"), ("home: ", ""),
+        ("home.shell", "shell"), ("home.env", "env"), ("home.files", "files"), ("home.aliases", "aliases"), ("home.login-shell", "login-shell"), ("home: ", ""),
         ("environment:", "env:"),
     ];
     let mut out = String::with_capacity(msg.len());

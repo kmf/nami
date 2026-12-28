@@ -151,7 +151,7 @@ impl Reader {
             set.push(format!("`defaults write {domain} {k} {value}`"));
         }
         if !set.is_empty() {
-            self.found.skip(what, format!("macOS preferences belong in the defaults block of user.nami. Equivalent commands: {}", set.join(", ")));
+            self.found.skip(what, format!("macOS preferences belong in the settings block of user.nami. Equivalent commands: {}", set.join(", ")));
         }
     }
 

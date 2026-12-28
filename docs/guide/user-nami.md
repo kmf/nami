@@ -341,7 +341,7 @@ Terminals open zsh. `chsh` and root are not needed. The account's login shell re
 
 ## Desktop settings
 
-`settings` contains GSettings values, by schema. GNOME and GTK apps store their settings there.
+On Linux, `settings` contains GSettings values, by schema. GNOME and GTK apps store their settings there.
 
 `~/.config/nami/user.nami`
 
@@ -371,24 +371,28 @@ KDE, niri and sway store settings in files: use [home/](program-settings.md).
 
 ## Set macOS preferences
 
-In `user.nami`, group keys by the app's bundle identifier. Use `NSGlobalDomain` for preferences shared across apps.
+On macOS, `settings` in `user.nami` sets preferences for the current user. Group keys by the app's bundle identifier. Use `NSGlobalDomain` for preferences shared across apps.
 
 ```hcl
 user ada {
-  defaults {
-    NSGlobalDomain {
-      KeyRepeat 2
-    }
-    com.apple.dock {
-      autohide true
-      autohide-delay 0.0
-      orientation "left"
+  on macos {
+    settings {
+      NSGlobalDomain {
+        KeyRepeat 2
+      }
+      com.apple.dock {
+        autohide true
+        autohide-delay 0.0
+        orientation "left"
+      }
     }
   }
 }
 ```
 
-Use quotes for text. Write `0` for an integer and `0.0` for a decimal. Only text, booleans, integers and decimals are supported. Linux ignores this block.
+Use quotes for text. Write `0` for an integer and `0.0` for a decimal. Only text, booleans, integers and decimals are supported.
+
+When sharing a file, put each platform's `settings` inside `on macos` or `on linux`. On macOS, nami skips `org.gnome.*` schemas even outside an `on` block. It also skips settings supplied by packages.
 
 `nami apply --plan` shows which keys already match (`manage`) and which need a write (`set`). Each apply corrects changes made outside nami. Preferences enforced by an administrator are skipped. Some apps need reopening.
 

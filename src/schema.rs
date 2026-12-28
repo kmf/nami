@@ -271,9 +271,6 @@ fn value_type(kind: &str, k: &str) -> Map<String, Value> {
             }, "additionalProperties": false },
         ] } }),
         (_, "files" | "namios" | "settings" | "replace" | "aliases" | "login" | "groups" | "provides" | "build-env" | "bundle") => json!({ "type": "object" }),
-        (_, "defaults") => json!({ "type": "object", "additionalProperties": {
-            "type": "object", "additionalProperties": { "type": ["boolean", "number", "string"] }
-        } }),
         (_, "env") => json!({ "type": "object", "additionalProperties": scalar_or_secret() }),
         (_, "unfree" | "develop" | "keep-settings") | ("package", "prerelease") => json!({ "type": "boolean" }),
         (_, "history") => json!({ "type": "integer", "minimum": 0 }),
