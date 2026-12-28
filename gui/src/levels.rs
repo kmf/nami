@@ -6,15 +6,21 @@
 pub const STEPS: u32 = 16;
 pub const FINE: u32 = 64;
 
-/// Snaps to the next grid line when off the grid; when on it (within tool rounding), moves one line.
-pub fn step(level: f32, up: bool, steps: u32) -> f32 {
+/// As `step`, to `most`: 1.5 with over-amplification. `steps` is for 0 to 1.
+pub fn step_to(level: f32, up: bool, steps: u32, most: f32) -> f32 {
     let steps = steps.max(1) as f32;
-    let n = level.clamp(0., 1.) * steps;
+    let end = (most * steps).round();
+    let n = level.clamp(0., most) * steps;
     let near = n.round();
     // wpctl reports volume to two places, backlights in whole percents: close enough counts as on the line.
     let at = if (n - near).abs() <= 0.006 * steps { near } else if up { n.floor() } else { n.ceil() };
     let to = if up { at + 1. } else { at - 1. };
-    to.clamp(0., steps) / steps
+    to.clamp(0., end) / steps
+}
+
+/// Snaps to the next grid line when off the grid; when on it (within tool rounding), moves one line.
+pub fn step(level: f32, up: bool, steps: u32) -> f32 {
+    step_to(level, up, steps, 1.)
 }
 
 pub fn percent(level: f32) -> u32 {
@@ -77,6 +83,14 @@ mod tests {
             level = step(level, false, STEPS);
         }
         assert_eq!(level, 0.);
+    }
+
+    #[test]
+    fn above_full_to_its_most() {
+        assert_eq!(step_to(1., true, STEPS, 1.5), 17. / 16.);
+        assert_eq!(step_to(1.5, true, STEPS, 1.5), 1.5);
+        assert_eq!(step_to(1.06, false, STEPS, 1.5), 1.);
+        assert_eq!(step_to(1., true, STEPS, 1.), 1.);
     }
 
     #[test]

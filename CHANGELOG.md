@@ -3,6 +3,10 @@
 What's new in each release of nami, newest first. Each version links to its
 full notes, the ones the nami app shows in Updates.
 
+## [0.50.0](docs/releases/0.50.0.md) · 2026-12-28
+
+Screen sharing in browsers without a GPU, an Always Clear menu bar and over-amplification in namiOS, and nami for ARM Linux.
+
 ## [0.49.0](docs/releases/0.49.0.md) · 2026-12-28
 
 Plugins for namiOS with widgets, bar items and pages in Settings, and macOS preferences in user.nami.
