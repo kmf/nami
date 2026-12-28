@@ -16,13 +16,11 @@ user ada {
   packages {
     firefox
     nodejs 22
-    spotify
-    git {
-      ~/.gitconfig {
-        user {
-          name "Ada Lovelace"
-        }
-      }
+    git
+  }
+  on linux {
+    packages {
+      spotify
     }
   }
   environment {

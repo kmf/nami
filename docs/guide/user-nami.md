@@ -2,7 +2,7 @@
 
 ## File location and format
 
-`~/.config/nami/user.nami` defines one account's packages, program settings and shell. The format is the same on every distribution and on namiOS.
+`~/.config/nami/user.nami` defines one account's packages, environment and shell. Program settings are files in [home/](#dotfiles) next to it. The format is the same on every distribution and on namiOS.
 
 `~/.config/nami/user.nami`
 
@@ -17,14 +17,7 @@ user ada {
   packages {
     google-chrome
     ripgrep
-    git {
-      ~/.gitconfig {  // git's settings, under git
-        user {
-          name "Ada"
-          email "ada@example.org"
-        }
-      }
-    }
+    git
   }
   environment {
     EDITOR "nvim"
@@ -146,7 +139,7 @@ When a program known to nami writes its settings file, nami moves the file into 
 
 ## Inline files
 
-A file can be written inline. A file under a package is removed with the package. Nested settings are serialized to the file's format.
+Program settings go in `home/`. A short file can also be written inline. A file under a package is removed with the package. Nested settings are serialized to the file's format.
 
 `~/.config/nami/user.nami`
 
@@ -371,7 +364,7 @@ KDE, niri and sway store settings in files: use [home/](program-settings.md).
 
 ## macOS preferences
 
-On a Mac, `settings` contains preferences, by the app's bundle identifier. `NSGlobalDomain` has the ones every app reads.
+On a Mac, `settings` contains macOS preferences, by domain: `com.apple.dock` for the Dock, `NSGlobalDomain` for the ones every app reads.
 
 `~/.config/nami/user.nami`
 
@@ -399,6 +392,8 @@ user ada {
 - **When it takes effect**: some apps read their preferences only as they start. `killall Dock` restarts the Dock.
 
 To find a key, run `defaults read com.apple.dock` before and after changing the setting in the app.
+
+The domain of an app is its bundle identifier. An app with a settings file has it in [home/](program-settings.md) instead.
 
 In `system.nami`, and in a package, `settings` is left out on a Mac. GSettings schemas such as `org.gnome.*` are left out as well.
 
