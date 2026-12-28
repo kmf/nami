@@ -119,11 +119,7 @@ fn cache_dir() -> PathBuf {
         let root = PathBuf::from(std::env::var_os("NAMI_ROOT").unwrap_or_else(|| "/".into()));
         return crate::layout::cache(&crate::migrate::var_dir(&root)).join("keep");
     }
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("nami/keep")
+    crate::sys::cache_home().unwrap_or_else(|| PathBuf::from("/tmp")).join("nami/keep")
 }
 
 fn http() -> crate::net::Agent {

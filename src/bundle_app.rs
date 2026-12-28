@@ -386,8 +386,7 @@ fn system_icon(name: &str) -> Option<PathBuf> {
 
 /// ~/.cache/nami/packages/bundle-<its hash>: its icon, for Settings to show.
 fn cache_for(hash: &str) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
-    let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".cache"));
+    let cache = crate::sys::cache_home().unwrap_or_else(|| PathBuf::from("/tmp"));
     cache.join("nami/packages").join(format!("bundle-{}", &hash[..16]))
 }
 

@@ -269,7 +269,7 @@ pub fn search_counting(index: &Index, q: &str, all: bool, category: Option<&str>
 
 /// Screenshots downloaded once into ~/.cache/nami/screenshots; any that fail are left out.
 pub fn fetch_screenshots(http: &crate::net::Agent, urls: &[String]) -> Vec<String> {
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
+    let base = crate::sys::cache_home();
     let Some(dir) = base.map(|b| b.join("nami/screenshots")) else { return Vec::new() };
     let _ = std::fs::create_dir_all(&dir);
     let threads: Vec<_> = urls.iter().map(|url| {

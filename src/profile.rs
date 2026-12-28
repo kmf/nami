@@ -691,8 +691,8 @@ impl<'a> Profiles<'a> {
         self.defaults(manifest.home.as_ref(), true)?;
         // Switching a system under NAMI_ROOT must never edit the caller's home.
         if (!self.system || self.store.root() == Path::new("/"))
-            && let Some(home_dir) = std::env::var_os("HOME") {
-            home::activate(Path::new(&home_dir), &self.dir.join(NAME).join(".home"), manifest.home.as_ref())?;
+            && let Some(home_dir) = crate::sys::home() {
+            home::activate(&home_dir, &self.dir.join(NAME).join(".home"), manifest.home.as_ref())?;
         }
         if !self.system {
             let pins = if back { manifest.config.as_ref().map(crate::keep::restoring) } else { None };

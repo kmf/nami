@@ -771,7 +771,7 @@ pub fn add_to_launcher(file: &Path) -> Result<PathBuf> {
         if mode & 0o100 == 0 {
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode | 0o100))?;
         }
-        appimage_parts(&file, &home().join(".cache/nami/launcher").join(&id))?
+        appimage_parts(&file, &crate::sys::cache_home().unwrap_or_else(|| home().join(".cache")).join("nami/launcher").join(&id))?
     } else {
         let entry = launcher_entry(&file);
         let text = entry.as_ref().and_then(|p| std::fs::read_to_string(p).ok());

@@ -248,7 +248,7 @@ pub fn url(store: &Store) -> Option<String> {
 }
 
 fn cache_file() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    let base = crate::sys::cache_home()?;
     Some(base.join("nami").join(FILE))
 }
 

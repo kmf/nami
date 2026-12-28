@@ -1189,6 +1189,9 @@ nami apply
 defaults delete dev.namios.e2e
 
 step "user.nami: apply, history, diff, undo"
+# (macOS's sudo keeps $HOME: what root's nami did so far left nothing of root's in your cache.)
+rooted=$(find "$HOME/.cache" "$HOME/.cache.root" -maxdepth 2 -user root 2>/dev/null || true)
+[ -z "$rooted" ] || fail "root's nami made folders in your cache: $rooted"
 cat > "$uf" <<'EOF'
 from nixpkgs import {
 	htop

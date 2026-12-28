@@ -498,7 +498,7 @@ fn put_at(fp: &Flatpak, origin: &str, r: &crate::lock::RefPin) -> Result<()> {
 }
 
 fn tempdir(what: &str) -> Result<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache"))).context("no home folder")?;
+    let base = crate::sys::cache_home().context("no home folder")?;
     let d = base.join(format!("nami/flathub/{what}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).with_context(|| format!("making {}", d.display()))?;
@@ -834,7 +834,7 @@ pub struct Hit {
 }
 
 fn cache_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    let base = crate::sys::cache_home()?;
     Some(base.join("nami/flathub"))
 }
 

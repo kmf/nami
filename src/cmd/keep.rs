@@ -22,7 +22,7 @@ struct Thing {
 /// The store's records of the sources it fetched, by their sha256: root's and yours.
 fn source_dirs(root: &Path) -> Vec<PathBuf> {
     let mut out = vec![crate::layout::cache(&crate::migrate::var_dir(root)).join("sources")];
-    let mine = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
+    let mine = crate::sys::cache_home();
     if let Some(m) = mine {
         out.push(m.join("nami/sources"));
     }

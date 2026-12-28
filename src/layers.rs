@@ -168,12 +168,7 @@ pub fn own_dir() -> PathBuf {
     if unsafe { libc::geteuid() } == 0 {
         return system_dir();
     }
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("nami/layers")
+    crate::sys::cache_home().unwrap_or_else(|| PathBuf::from("/tmp")).join("nami/layers")
 }
 
 pub fn system_dir() -> PathBuf {

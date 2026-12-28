@@ -67,7 +67,7 @@ fn put(h: &mut Sha256, part: &[u8]) {
 
 /// The person's cache of one project's tasks.
 fn cache(dir: &Path) -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".cache")))?;
+    let base = crate::sys::cache_home()?;
     Some(base.join("nami/tasks").join(crate::project::key(dir)))
 }
 
