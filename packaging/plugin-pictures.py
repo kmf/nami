@@ -13,7 +13,7 @@ usage: plugin-pictures.py --list <community.json> --repos <repos.json> --base <u
        plugin-pictures.py --take <folder> --out <folder>
 --take: copies the pictures another job made, and nothing in the folder that isn't one.
 """
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
+import argparse, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, urllib.request
 
 # Raise it to draw them all again (the desktop looks different).
 LOOK = 1
@@ -40,6 +40,22 @@ def inside(top, *parts):
     at = os.path.realpath(os.path.join(top, *parts))
     top = os.path.realpath(top)
     return at if os.path.isdir(at) and at.startswith(top + os.sep) else None
+
+
+def fetch(repo, commit, dest):
+    """A listed repo's package folders, for a plugin whose picture wasn't made when its files were
+    here (the discovery downloads only what changed): its unpacker and its limits."""
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo or "") or not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("discover", os.path.join(os.path.dirname(os.path.abspath(__file__)), "community-discover.py"))
+        discover = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(discover)
+        discover.unpack(discover.request(f"https://codeload.github.com/{repo}/tar.gz/{commit}"), dest)
+    except Exception as e:  # noqa: BLE001 - one repo's trouble leaves the rest
+        print(f"{repo}: not downloaded ({re.sub(r'[^ -~]', '?', str(e))[:200]})")
+        return None
+    return dest
 
 
 def png(path):
@@ -81,7 +97,7 @@ def main():
     with open(a.repos) as f:
         dirs = {(r["repo"], r["commit"]): r["dir"] for r in json.load(f) if r.get("dir")}
     os.makedirs(a.out, exist_ok=True)
-    drawn = 0
+    drawn, fetched = 0, tempfile.TemporaryDirectory()
     for r in packages:
         plugin = r.get("plugin")
         if r.get("status") != "listed" or not isinstance(plugin, dict):
@@ -89,10 +105,13 @@ def main():
         k = key(r["address"], r["commit"])
         if there(a.base, f"{k}-light.png") and there(a.base, f"{k}-dark.png"):
             continue
-        top = dirs.get((r["repo"], r["commit"]))
+        at = (r["repo"], r["commit"])
+        if at not in dirs:
+            dirs[at] = fetch(*at, os.path.join(fetched.name, str(len(dirs)))) if a.base.startswith("https://") else None
+        top = dirs[at]
         folder = top and inside(top, r["path"], str(plugin.get("folder") or ""))
         if not folder:
-            print(f"{r['address']}: no picture, its files aren't in this run (ALL=1 fetches them)")
+            print(f"{r['address']}: no picture, its files aren't here")
             continue
         with tempfile.TemporaryDirectory() as work:
             try:
