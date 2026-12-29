@@ -51,7 +51,7 @@ pub(crate) fn catalog(store: &Store, f: &Facts) -> Result<Index> {
     let release = release.trim();
     anyhow::ensure!(!release.is_empty() && release.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)), "{parent}/{file} doesn't name a release");
     // (A person's own cache: nami's is root's. Only the newest is kept there.)
-    let dir = match crate::new::cache_home() {
+    let dir = match crate::sys::cache_home() {
         Some(d) if !crate::profile::is_root() => d.join("nami/catalogs"),
         _ => store.cache_dir(),
     };

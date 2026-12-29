@@ -208,7 +208,7 @@ impl Lock {
 /// in the cache folder of whoever applies, and that path is another one for everyone else. Locks
 /// from before have the path.
 fn named(key: &str) -> Option<String> {
-    let mine = crate::new::cache_home().map(|c| format!("{}/nami/packages/", c.display()));
+    let mine = crate::sys::cache_home().map(|c| format!("{}/nami/packages/", c.display()));
     let name = match mine.and_then(|m| key.strip_prefix(m.as_str())) {
         Some(n) => n,
         None => key.strip_prefix('/')?.rsplit_once("/.cache/nami/packages/")?.1,
@@ -219,7 +219,7 @@ fn named(key: &str) -> Option<String> {
 /// Where `nami:vscode` is read from here.
 fn here(key: &str) -> Option<String> {
     let name = key.strip_prefix(crate::config::OWN_PREFIX).filter(|n| crate::new::is_package(n))?;
-    Some(crate::new::cache_home()?.join("nami/packages").join(name).display().to_string())
+    Some(crate::sys::cache_home()?.join("nami/packages").join(name).display().to_string())
 }
 
 fn rename<T>(all: &mut BTreeMap<String, T>, name: impl Fn(&str) -> Option<String>) {
@@ -750,7 +750,7 @@ mod tests {
     /// nami's own package is copied to each person's cache folder: one lock is good for all of them.
     #[test]
     fn namis_own_packages_are_locked_by_name() {
-        let mine = crate::new::cache_home().unwrap().join("nami/packages/hello").display().to_string();
+        let mine = crate::sys::cache_home().unwrap().join("nami/packages/hello").display().to_string();
         let l = Locked { name: "hello-2.12.1".into(), paths: vec!["/nix/store/x-hello-2.12.1".into()], rev: None, inputs: vec![] };
         let d = vec![Download { url: "https://x/hello.tar.gz".into(), sha256: "ab".into() }];
         let lock = Lock { version: 1, packages: [(mine.clone(), l.clone())].into(), downloads: [(mine.clone(), d.clone())].into(), ..Default::default() };

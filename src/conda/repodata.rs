@@ -210,7 +210,7 @@ fn folder(store: &Store) -> Result<PathBuf> {
         return Ok(d);
     }
     // (A look, `nami info`, has the computer's store open, whose folder isn't the person's.)
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache"))).context("no HOME")?;
+    let base = crate::sys::cache_home().context("no HOME")?;
     let mine = base.join("nami/conda");
     fs::create_dir_all(mine.join("shards")).with_context(|| format!("making {}", mine.display()))?;
     Ok(mine)

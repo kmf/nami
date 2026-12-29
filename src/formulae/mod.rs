@@ -1309,7 +1309,7 @@ fn list_file() -> Option<PathBuf> {
         let var = crate::migrate::var_dir(&PathBuf::from(std::env::var_os("NAMI_ROOT").unwrap_or_else(|| "/".into())));
         return Some(crate::layout::cache(&var).join("homebrew/formulae.json"));
     }
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    let base = crate::sys::cache_home()?;
     Some(base.join("nami/formulae/list.json"))
 }
 

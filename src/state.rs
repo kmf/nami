@@ -76,7 +76,7 @@ pub fn outside(store: &Store, index: Option<&Index>) -> Vec<outside::Outside> {
     let apt = match index.filter(|_| !crate::index::MAC && dpkg.is_file()) {
         Some(i) => {
             let stamp = outside::stamp(&[dpkg, root.join("var/lib/apt/extended_states"), crate::layout::catalog(&store.var_dir()).join("index.json")]);
-            let kept = crate::new::cache_home().map(|c| c.join("nami/outside-apt.json"));
+            let kept = crate::sys::cache_home().map(|c| c.join("nami/outside-apt.json"));
             outside::apt_kept(kept.as_deref(), &stamp, || outside::apt(root, &crate::import::moving::Apps::new(Some(i))))
         }
         None => Vec::new(),

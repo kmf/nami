@@ -161,12 +161,18 @@ pub struct Program {
     #[serde(default)]
     pub size: String,
     pub bar: Vec<BarItem>,
+    /// What it takes from the Share sheet (`SHARED`), and the line in data each goes into.
+    #[serde(default)]
+    pub share: BTreeMap<String, String>,
     /// What's done when the time in a line has come.
     pub at: Vec<(String, Vec<Step>)>,
     pub functions: BTreeMap<String, Function>,
     /// The hosts its addresses name.
     pub hosts: Vec<String>,
 }
+
+/// What can be shared with a plugin: text, a web address, or a picture (its file's path).
+pub const SHARED: [&str; 3] = ["text", "link", "image"];
 
 /// What one of std's functions takes at a place.
 #[derive(Clone, Copy, PartialEq, Debug)]

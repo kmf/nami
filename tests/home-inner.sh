@@ -143,5 +143,22 @@ cp /tmp/out /tmp/unmanage.out
 check "says it's yours now" "grep 'yours now' /tmp/unmanage.out"
 check "and leaves it in place" "as_alice 'jq -r .\\\"workbench.colorTheme\\\" $S' | grep -x Dark"
 
+echo "== root with a person's HOME, as macOS's sudo has it"
+rm -rf /home/alice/.cache
+write_m 18
+as_alice 'nami apply ~/m/user.nami' >/dev/null 2>&1
+root_in_hers() { HOME=/home/alice nami "$@"; }
+check "root updates, looks and applies" "root_in_hers update --from /i.xz --unsigned && root_in_hers info jq && root_in_hers install --system hello && root_in_hers search --source nixpkgs hello"
+check "her settings file and nami's list of them are as they were" "as_alice 'jq .\\\"editor.fontSize\\\" $S' | grep -x 18 && grep -q Code/User /home/alice/.local/state/nami/home-files.json"
+check "nothing of root's in her home" "[ -z \"\$(find /home/alice -user root)\" ] || { find /home/alice -user root; false; }"
+as_alice "printf 'user alice {\n\tfiles {\n\t\t~/.gitconfig {\n\t\t\tuser {\n\t\t\t\tname \"Ada\"\n\t\t\t}\n\t\t}\n\t}\n}\n' > ~/m/user.nami"
+# What nami up to 0.50.0 left on a Mac: her cache folder made by root.
+rm -rf /home/alice/.cache; mkdir -p /home/alice/.cache/nami/same; echo x > /home/alice/.cache/nami/same/x
+check "a cache folder root made: her apply works" "as_alice 'nami apply ~/m/user.nami' && grep -q Ada /home/alice/.gitconfig"
+check "  hers now, the old one put aside" "[ \"\$(stat -c %U /home/alice/.cache/nami)\" = alice ] && [ -e /home/alice/.cache.root/nami/same/x ]"
+as_alice 'mkdir -p ~/.cache/fontconfig'; rm -rf /home/alice/.cache/nami; mkdir /home/alice/.cache/nami; echo x > /home/alice/.cache/nami/x
+as_alice "sed -i s/Ada/Grace/ ~/m/user.nami"
+check "the same with other programs' caches in ~/.cache" "as_alice 'nami apply ~/m/user.nami' && [ -e /home/alice/.cache/nami.root/x ] && [ -d /home/alice/.cache/fontconfig ]"
+
 echo
 [ "$fails" -eq 0 ] && echo PASS || { echo "$fails FAILED"; tail -5 /tmp/daemon.log; exit 1; }

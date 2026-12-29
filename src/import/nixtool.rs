@@ -61,10 +61,7 @@ pub fn here() -> bool {
 }
 
 pub fn private_root() -> PathBuf {
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/tmp".into())).join(".cache"));
+    let cache = crate::sys::cache_home().unwrap_or_else(|| PathBuf::from("/tmp"));
     cache.join("nami/import-nix")
 }
 

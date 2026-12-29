@@ -488,7 +488,7 @@ fn arch_names() -> (&'static str, &'static str) {
 }
 
 fn downloads_of(id: &str) -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".cache")).join("nami/app-updates").join(id)
+    crate::sys::cache_home().unwrap_or_else(|| home().join(".cache")).join("nami/app-updates").join(id)
 }
 
 fn file_name_of(url: &str) -> String {

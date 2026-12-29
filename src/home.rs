@@ -139,7 +139,7 @@ pub fn build(store: &Store, home: &Home, base: &Path, settings: crate::settings:
     let result = (|| {
         let (mut files, mut mutable, mut secret_files, mut modes) = (Vec::new(), Vec::new(), Vec::new(), BTreeMap::new());
         let keys = crate::secrets::Keys::mine();
-        let home_dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let home_dir = crate::sys::home().unwrap_or_default();
         for (key, value) in &home.files {
             let rel = key.as_str().ok_or_else(|| anyhow!("`files`: each is a path, like ~/.config/app/settings.toml"))?;
             let rel = check_rel(rel)?;

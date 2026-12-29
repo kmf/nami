@@ -19,7 +19,7 @@ use super::{hinted, mistake, plain, text, tokens, Import, Mistake, Node, Reader,
 use program::*;
 
 /// The words of a block of the plugin, for a line that starts with one it hasn't.
-const TOP: [&str; 8] = ["about", "places", "every", "data", "view", "bar", "at", "widget"];
+const TOP: [&str; 9] = ["about", "places", "every", "data", "view", "bar", "at", "widget", "share"];
 const PLACES: [&str; 3] = ["bar", "widget", "settings"];
 const SIZES: [&str; 3] = ["small", "medium", "large"];
 /// What a widget hasn't: it takes no keys, doesn't scroll, and is dragged by the pointer.
@@ -189,10 +189,10 @@ fn checked(o: Opened, package: Option<&dyn Fn(&str) -> Option<String>>) -> Resul
             },
             ("every", _) => c.say(hinted(r.line, "every is how often what it shows is read again", "every \"60s\"")),
             ("data", [Node::Rows(rows)]) => data = rows,
-            ("view" | "bar" | "widget", [Node::Rows(_)]) => {}
+            ("view" | "bar" | "widget" | "share", [Node::Rows(_)]) => {}
             ("at", [Node::Word(n), Node::Rows(_)]) => at.push((r, n.clone())),
             ("at", _) => c.say(hinted(r.line, "at takes a time's name and what to do then", "at ends { ... }, with ends a line in data")),
-            ("places" | "data" | "view" | "bar" | "widget", _) => c.say(mistake(r.line, format!("{name} is a block: {name} {{ ... }}"))),
+            ("places" | "data" | "view" | "bar" | "widget" | "share", _) => c.say(mistake(r.line, format!("{name} is a block: {name} {{ ... }}"))),
             ("access", _) => c.say(hinted(r.line, "a plugin has no access of its own", "namiOS reads the hosts from its addresses, and a package's function names its commands.")),
             _ => c.say(mistake(r.line, format!("a plugin has no {name}. It has: {}.", TOP.join(", ")))),
         }
@@ -225,6 +225,25 @@ fn checked(o: Opened, package: Option<&dyn Fn(&str) -> Option<String>>) -> Resul
         let steps = c.steps(rows, &scope);
         out.program.at.push((name.clone(), steps));
     }
+    for r in rows("share").unwrap_or_default() {
+        let what = text(&r.name).unwrap_or_default();
+        let [Node::Word(name)] = r.values.as_slice() else {
+            c.say(hinted(r.line, format!("{what} takes the name of a line in data"), "share { text phrase }, with phrase \"\" in data"));
+            continue;
+        };
+        if !SHARED.contains(&what) {
+            c.say(mistake(r.line, format!("share has no {what}. It has one or more of: {}, one to a line.", SHARED.join(", "))));
+            continue;
+        }
+        match scope.iter().find(|s| s.0 == *name) {
+            Some((_, Shape::Text | Shape::Any | Shape::Nothing, _)) if c.state.contains(name) => {}
+            Some(_) => c.say(hinted(r.line, format!("{what} {name}: {name} has to be plain text in data, as what's shared is put there"), format!("{name} \"\""))),
+            None => c.no_name(r.line, name, &scope),
+        }
+        if out.program.share.insert(what.into(), name.clone()).is_some() {
+            c.say(hinted(r.line, format!("{what} is given twice"), "Keep one."));
+        }
+    }
     let places = |p: &str| out.places.iter().any(|x| x == p);
     if out.places.is_empty() {
         c.say(mistake(o.line, "places is missing. It has one or more of: bar, widget, settings, one to a line."));
@@ -233,8 +252,11 @@ fn checked(o: Opened, package: Option<&dyn Fn(&str) -> Option<String>>) -> Resul
     if view.is_empty() && opens {
         c.say(mistake(o.line, "view is missing. It's what the panel or the page shows."));
     }
-    if !view.is_empty() && !opens {
+    if !view.is_empty() && !opens && rows("share").is_none() {
         c.say(mistake(o.line, "there's a view, but places has neither bar nor settings, where it would be shown"));
+    }
+    if view.is_empty() && !opens && rows("share").is_some() {
+        c.say(mistake(o.line, "view is missing. It's what's shown when something is shared with the plugin."));
     }
     if places("widget") && widget.is_empty() {
         c.say(hinted(o.line, "places has widget, so the plugin needs a widget block", "widget { size small and text \"{name}\", one to a line }"));

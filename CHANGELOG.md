@@ -3,6 +3,10 @@
 What's new in each release of nami, newest first. Each version links to its
 full notes, the ones the nami app shows in Updates.
 
+## [0.51.0](docs/releases/0.51.0.md) · 2026-12-29
+
+A Share sheet with apps, Extract Text for the screen, and text that can be selected in images in namiOS.
+
 ## [0.50.0](docs/releases/0.50.0.md) · 2026-12-28
 
 Screen sharing in browsers without a GPU, an Always Clear menu bar and over-amplification in namiOS, and nami for ARM Linux.

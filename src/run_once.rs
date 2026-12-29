@@ -40,11 +40,7 @@ pub fn own_table() -> PathBuf {
 }
 
 fn cache_dir() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/tmp".into())).join(".cache"))
-        .join("nami")
+    crate::sys::cache_home().unwrap_or_else(|| PathBuf::from("/tmp")).join("nami")
 }
 
 pub fn table(store_var: &Path) -> Option<(PathBuf, SystemTime)> {

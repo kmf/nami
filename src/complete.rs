@@ -379,11 +379,7 @@ fn catalog(here: &Here) -> Option<crate::index_file::Catalog> {
     let cache = if crate::profile::is_root() {
         crate::layout::cache(&var)
     } else {
-        std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-            .unwrap_or_else(|| PathBuf::from("/tmp"))
-            .join("nami")
+        crate::sys::cache_home().unwrap_or_else(|| PathBuf::from("/tmp")).join("nami")
     };
     crate::index_file::Catalog::open(&crate::layout::catalog(&var).join("index.json"), Some(&cache.join("catalogs"))).ok()
 }

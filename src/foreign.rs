@@ -648,7 +648,7 @@ fn cache_for(file: &Path) -> PathBuf {
     let key = format!("{}:{}:{:?}", file.display(), meta.as_ref().map(|m| m.len()).unwrap_or(0), meta.and_then(|m| m.modified().ok()));
     let h = sha2::Sha256::digest(key.as_bytes());
     let hex: String = h.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    home().join(".cache/nami/packages").join(hex)
+    crate::sys::cache_home().unwrap_or_else(|| home().join(".cache")).join("nami/packages").join(hex)
 }
 
 pub fn appimage_offset(file: &Path) -> Result<u64> {

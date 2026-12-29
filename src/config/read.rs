@@ -539,7 +539,7 @@ pub fn packages_dir(base: &Path) -> Option<std::path::PathBuf> {
 /// name in a packages/ folder, is its copy in the cache ([`crate::new::built_in_package`]).
 pub(crate) fn resolve_names(value: &mut Value, base: &Path) {
     resolve_own(value, base, false);
-    resolve_names_with(value, base, crate::new::cache_home().as_deref());
+    resolve_names_with(value, base, crate::sys::cache_home().as_deref());
 }
 
 /// Whether the file at `base` that `text` is of says where each name is from, by its imports: then
@@ -682,7 +682,7 @@ pub(crate) fn resolve_package_names(value: &mut Value, base: &Path, from_repo: b
         // (Nothing beside it is nami's: as this nami has it.)
         for p in value.get_mut("packages").and_then(Value::as_sequence_mut).into_iter().flatten() {
             let own = p.as_str().and_then(|n| n.strip_prefix(OWN_PREFIX)).map(|n| crate::oldnames::package(n).unwrap_or(n)).filter(|n| crate::new::is_package(n));
-            if let Some(d) = own.and_then(|n| crate::new::any_own_package(n, &crate::new::cache_home()?)) {
+            if let Some(d) = own.and_then(|n| crate::new::any_own_package(n, &crate::sys::cache_home()?)) {
                 by_name.push(d.display().to_string());
                 *p = Value::String(d.display().to_string());
             }
@@ -737,7 +737,7 @@ pub const OWN_PREFIX: &str = "nami:";
 /// Where nami's own package that `entry` says (`nami:hello`) is, as this nami has it.
 pub fn own_build(entry: &str) -> Option<String> {
     let name = entry.strip_prefix(OWN_PREFIX)?;
-    Some(crate::new::any_own_package(name, &crate::new::cache_home()?).filter(|_| crate::new::is_package(name))?.display().to_string())
+    Some(crate::new::any_own_package(name, &crate::sys::cache_home()?).filter(|_| crate::new::is_package(name))?.display().to_string())
 }
 
 /// Where nami's own `name` is, for a file at `base`: a path to its folder. `imports`: only nami's own
@@ -750,7 +750,7 @@ fn own_package(name: &str, base: &Path, imports: bool) -> Option<String> {
     let there = if imports { own_copy(name, base) } else { packages_dir(base).and_then(|d| crate::oldnames::package_folder(&d, name)) };
     match there {
         Some(d) => Some(super::merge::relative_to(&d, &absolute(base))),
-        None => crate::new::any_own_package(name, &crate::new::cache_home()?).map(|d| d.display().to_string()),
+        None => crate::new::any_own_package(name, &crate::sys::cache_home()?).map(|d| d.display().to_string()),
     }
 }
 

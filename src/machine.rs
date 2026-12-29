@@ -362,7 +362,7 @@ pub enum Shared {
 }
 
 fn scratch_dir(src: &Source) -> PathBuf {
-    let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/tmp".into())).join(".cache"));
+    let cache = crate::sys::cache_home().unwrap_or_else(|| PathBuf::from("/tmp"));
     let name: String = src.url.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
     cache.join("nami/repos").join(name)
 }

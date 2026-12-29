@@ -1094,7 +1094,7 @@ fn cache_dir() -> Option<PathBuf> {
     if crate::profile::is_root() {
         return Some(crate::layout::cache(&crate::migrate::var_dir(&root())).join("homebrew"));
     }
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    let base = crate::sys::cache_home()?;
     Some(base.join("nami/casks"))
 }
 

@@ -217,11 +217,7 @@ impl Store {
         if self.daemon.is_none() && !self.own_cache {
             return crate::layout::cache(&self.var_dir());
         }
-        let base = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
-        base.join("nami")
+        crate::sys::cache_home().unwrap_or_else(|| PathBuf::from("/tmp")).join("nami")
     }
 
     /// Users may only use caches root trusts: the daemon downloads for them,

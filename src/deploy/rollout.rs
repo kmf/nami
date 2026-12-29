@@ -932,7 +932,7 @@ fn print_plan(repo: &Repo, targets: &[Target], hash: Option<&str>, changes: bool
 
 /// Plans shown, by their hash, to say later which server's changed.
 fn plans_dir() -> Option<PathBuf> {
-    Some(crate::new::cache_home()?.join("nami/deploy-plans"))
+    Some(crate::sys::cache_home()?.join("nami/deploy-plans"))
 }
 
 fn keep_plan(hash: &str, plans: &BTreeMap<&str, (&str, &str)>) {
