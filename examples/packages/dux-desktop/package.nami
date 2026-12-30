@@ -1,0 +1,120 @@
+// A desktop on niri with Dux: the shell, Files, Calendar, Search and Edit,
+// and Ghostty. ~/.config/niri replaces its configuration. No login screen:
+// the computer's own lists the session.
+from nami import {
+	graphical-base
+	dux-edit
+}
+from nixpkgs import {
+	niri
+	dux-shell
+	dux-files
+	dux-calendar
+	dux-search
+	dux-gop
+	quickshell
+	matugen
+	cava
+	ghostty
+	gnome-keyring
+	gcr_4
+	xwayland-satellite
+	xdg-desktop-portal-gnome
+	polkit_gnome
+}
+
+package dux-desktop {
+	provides desktop {
+		session "niri"
+		lock-command "dms ipc call lock lock"
+	}
+	packages {
+		// Graphics, sound, fonts, and the portal for GTK's dialogs.
+		graphical-base
+		niri
+		// Dux Shell, and the programs it looks up: Quickshell, Matugen, Cava, Search.
+		dux-shell
+		quickshell
+		matugen
+		cava
+		dux-search
+		dux-gop
+		// Files, Calendar and Edit.
+		dux-files
+		dux-calendar
+		dux-edit
+		gnome-keyring
+		gcr_4
+		xwayland-satellite
+		xdg-desktop-portal-gnome
+		// Asks for an administrator's password.
+		polkit_gnome
+		ghostty
+	}
+	environment {
+		TERMINAL "ghostty"
+	}
+	authentication {
+		// The lock screen's password, and nothing else.
+		dankshell `
+			auth required /run/current-system/sw/lib/security/pam_unix.so
+			account required /run/current-system/sw/lib/security/pam_unix.so
+			`
+	}
+	services {
+		dms.service {
+			per-person true
+		}
+		dsearch.service {
+			per-person true
+		}
+		dcal.service {
+			per-person true
+		}
+		dfiles.service {
+			per-person true
+		}
+		dux-niri-config.service {
+			per-person true
+		}
+		dux-polkit.service {
+			per-person true
+		}
+	}
+	files {
+		// Every account's niri configuration, unless ~/.config/niri/config.kdl exists.
+		/etc/niri {
+			source ./niri
+		}
+		// niri reads ~/.config/niri first. Copy the system config there once, so
+		// Dux can write dms/*.kdl. Runs before niri reads the file.
+		/etc/systemd/user/dux-niri-config.service `
+			[Unit]
+			Description=Copy the Dux niri configuration into the home folder
+			Before=niri.service
+			ConditionPathExists=!%h/.config/niri/config.kdl
+			[Service]
+			Type=oneshot
+			ExecStart=/run/current-system/sw/bin/mkdir -p %h/.config/niri
+			ExecStart=/run/current-system/sw/bin/cp -a /etc/niri/. %h/.config/niri/
+			RemainAfterExit=yes
+			[Install]
+			WantedBy=graphical-session-pre.target
+			`
+		// polkit_gnome's own agent is wanted by every desktop, and is skipped if
+		// it starts before WAYLAND_DISPLAY is set; this one is restarted.
+		/etc/systemd/user/dux-polkit.service `
+			[Unit]
+			Description=Asks for an administrator's password
+			PartOf=graphical-session.target
+			After=graphical-session.target
+			[Service]
+			ExecStart=/run/current-system/sw/libexec/polkit-gnome-authentication-agent-1
+			Slice=session.slice
+			Restart=on-failure
+			RestartSec=1
+			[Install]
+			WantedBy=graphical-session.target
+			`
+	}
+}

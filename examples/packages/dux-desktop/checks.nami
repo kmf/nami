@@ -1,0 +1,19 @@
+test "Dux: niri's session, on the login screen" {
+	command "sed -n 's/^Exec=//p' /run/current-system/sessions/wayland-sessions/niri.desktop"
+	expect "niri-session"
+}
+
+test "Dux: the shell, Files, Calendar, Search and Edit are on the computer" {
+	command "command -v dms && command -v dfiles && command -v dcal && command -v dsearch && command -v dedit && command -v ghostty && echo there"
+	expect "^there"
+}
+
+test "Dux: the lock screen unlocks with the password (its own PAM rules)" {
+	command "grep -c pam_unix.so /etc/pam.d/dankshell"
+	expect "^2$"
+}
+
+test "Dux: the system niri config is valid" {
+	command "niri validate -c /etc/niri/config.kdl && echo VALID"
+	expect "^VALID$"
+}
