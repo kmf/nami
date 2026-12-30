@@ -1,0 +1,9 @@
+test "grok starts" {
+	command "HOME=$(mktemp -d) grok --no-auto-update --version"
+	expect "2\\.0\\.31"
+}
+
+test "grok uses the parts it came with" {
+	command "HOME=$(mktemp -d) grok agent-host unpack"
+	expect "^/nix/store/.*/libexec/grok/runtime/"
+}

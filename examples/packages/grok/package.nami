@@ -1,0 +1,74 @@
+// Grok Build: xAI's coding agent for the terminal (grok, agent, cursor-agent).
+// Unfree: this takes xAI's own Linux program at build time, pinned by its hash;
+// the program itself is never in this repo.
+//
+//   from nami import grok
+//
+// It carries its parts (Node, Deno, ...) and unpacks them into the home as it
+// first starts, linked to the libraries of other distributions. Here they're
+// unpacked as it's built and pointed at nixpkgs' libraries, and its self-update
+// is off. The way it's done is numtide/llm-agents.nix's packages/grok (MIT).
+//
+// A new version: the newest is what
+//   https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/latest
+// says; it goes in version, both addresses and both sha256.
+from nixpkgs import {
+	autoPatchelfHook
+	makeWrapper
+	libgcc.lib
+	zlib
+}
+
+package grok {
+	version 2.0.31
+	source {
+		x86_64-linux {
+			url "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/agent-host-2.0.31-linux-x86_64"
+			sha256 "096dcc26c625c745dc045761b5ca3025c2c95b954f049af1de4b4af6ec6287fc"
+		}
+		aarch64-linux {
+			url "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/agent-host-2.0.31-linux-aarch64"
+			sha256 "a862c2ddf80a818b03730a5077725f46fbe5cc1d1869e0194ceececde086ffc1"
+		}
+	}
+	requires {
+		autoPatchelfHook
+		makeWrapper
+		libgcc.lib  // libstdc++.so.6, libgcc_s.so.1
+		zlib
+	}
+	build-environment {
+		dontStrip "1"
+		dontPatchELF "1"
+		// The program itself is static and carries its parts: only they are patched.
+		dontAutoPatchelf "1"
+		// It unpacks them again unless each has the size and time in .unpacked.
+		postFixup `
+			autoPatchelf $out/libexec/grok/runtime
+			for m in $out/libexec/grok/runtime/*/.unpacked; do
+			  while read -r _ _ f; do
+			    touch -d @1 "${m%/*}/$f"
+			    echo "$(stat -c %s "${m%/*}/$f") 1000000000 $f"
+			  done < "$m" > "$TMPDIR/unpacked"
+			  cp "$TMPDIR/unpacked" "$m"
+			done
+			`
+	}
+	unpack `
+		cp $src grok
+		`
+	build `
+		true
+		`
+	install `
+		install -Dm755 grok $out/libexec/grok/grok
+		runtime=$out/libexec/grok/runtime
+		HOME=$TMPDIR GROK_AGENT_HOST_RUNTIME_DIR=$runtime $out/libexec/grok/grok agent-host unpack
+		rm -f $runtime/.lock-* $runtime/.host-*
+		for name in grok agent cursor-agent; do
+		  makeWrapper $out/libexec/grok/grok $out/bin/$name --argv0 $name \
+		    --set GROK_DISABLE_AUTOUPDATER 1 \
+		    --set GROK_AGENT_HOST_RUNTIME_DIR $runtime
+		done
+		`
+}
