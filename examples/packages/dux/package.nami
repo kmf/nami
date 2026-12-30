@@ -1,0 +1,72 @@
+// Dux Shell on namiOS: the bar, launcher, lock screen and notifications, with
+// Search. niri, the login screen and namiOS Settings stay with namios-desktop.
+// Pick it in system.nami: `shell dux`. Removing that line and this import
+// brings namiOS's own shell back.
+from nixpkgs import {
+	dux-shell
+	dux-search
+	dux-gop
+	quickshell
+	matugen
+	cava
+	ghostty
+}
+
+package dux {
+	provides shell {
+	}
+	provides lock-screen {
+		lock-command "dms ipc call lock lock"
+	}
+	provides notifications {
+	}
+	packages {
+		// Dux Shell, and the programs it looks up: Quickshell, Matugen, Cava, Search.
+		dux-shell
+		quickshell
+		matugen
+		cava
+		dux-search
+		dux-gop
+		// The terminal, when namiOS's own shell is left out.
+		ghostty
+	}
+	environment {
+		TERMINAL "ghostty"
+	}
+	authentication {
+		// The lock screen's password.
+		dankshell "password"
+	}
+	services {
+		dms.service {
+			per-person true
+		}
+		dsearch.service {
+			per-person true
+		}
+		dux-niri-config.service {
+			per-person true
+		}
+	}
+	files {
+		/etc/niri {
+			source ./niri
+		}
+		// niri reads ~/.config/niri first. Copy the system config there once, so
+		// Dux can write dms/*.kdl.
+		/etc/systemd/user/dux-niri-config.service `
+			[Unit]
+			Description=Copy the Dux niri configuration into the home folder
+			Before=niri.service
+			ConditionPathExists=!%h/.config/niri/config.kdl
+			[Service]
+			Type=oneshot
+			ExecStart=/run/current-system/sw/bin/mkdir -p %h/.config/niri
+			ExecStart=/run/current-system/sw/bin/cp -a /etc/niri/. %h/.config/niri/
+			RemainAfterExit=yes
+			[Install]
+			WantedBy=graphical-session-pre.target
+			`
+	}
+}

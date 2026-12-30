@@ -33,10 +33,23 @@ const INTERFACES: &[Interface] = &[
         never: &[],
         may: &[("homepage", "its address, https://...")],
     },
+    // Desktop roles, each filled by one package. Names and parameters can still change.
+    Interface {
+        name: "compositor",
+        needs: &[("session", "its session's name on the login screen, the <name> of its wayland-sessions/<name>.desktop")],
+        never: &[".desktop"],
+        may: &[],
+    },
+    Interface { name: "shell", needs: &[], never: &[], may: &[] },
+    Interface { name: "lock-screen", needs: &[], never: &[], may: &[("lock-command", "the command that locks the screen")] },
+    Interface { name: "notifications", needs: &[], never: &[], may: &[] },
 ];
 
 /// The parts a computer's file picks by name.
-pub(super) const PARTS: [&str; 3] = ["desktop", "login-screen", "kernel"];
+pub(super) const PARTS: [&str; 7] = ["desktop", "login-screen", "kernel", "compositor", "shell", "lock-screen", "notifications"];
+
+/// The desktop roles a computer fills besides the desktop itself.
+pub(super) const ROLES: [&str; 4] = ["compositor", "shell", "lock-screen", "notifications"];
 
 /// A package's `provides:`, checked: every interface one nami has, everything it needs there.
 pub(super) fn check(v: &Value, name: &str) -> anyhow::Result<()> {
@@ -60,7 +73,10 @@ pub(super) fn check(v: &Value, name: &str) -> anyhow::Result<()> {
         }
         let keys: Vec<&str> = i.needs.iter().chain(i.may).map(|n| n.0).collect();
         if let Some(extra) = given.keys().map(crate::secrets::key_text).find(|g| !keys.contains(&g.as_str())) {
-            let hint = closest(&extra, &keys).map_or(format!("it has {}", keys.join(" and ")), |c| format!("did you mean {c}?"));
+            let hint = closest(&extra, &keys).map_or_else(
+                || if keys.is_empty() { "it needs nothing else".to_string() } else { format!("it has {}", keys.join(" and ")) },
+                |c| format!("did you mean {c}?"),
+            );
             anyhow::bail!("{name}: provides: {k}: {extra}: {hint}");
         }
         if i.name == "distribution" {
@@ -69,8 +85,9 @@ pub(super) fn check(v: &Value, name: &str) -> anyhow::Result<()> {
             anyhow::ensure!(said("name").chars().count() <= 24 && !said("name").contains(|c: char| c.is_control() || "\"'\\\\$`".contains(c)), "{name}: provides: {k}: name: {:?}: at most 24 letters, without quotes", said("name"));
             anyhow::ensure!(given.get("homepage").is_none() || said("homepage").starts_with("https://") && !said("homepage").contains(|c: char| c.is_whitespace() || c.is_control() || "\"'\\\\$`".contains(c)), "{name}: provides: {k}: homepage: https://...");
         }
-        let id = i.needs[0].0;
-        if let Some(s) = given.get(id).and_then(Value::as_str) {
+        if let Some((id, _)) = i.needs.first()
+            && let Some(s) = given.get(*id).and_then(Value::as_str)
+        {
             let end = i.never.iter().find(|e| s.ends_with(**e));
             anyhow::ensure!(end.is_none() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)), "{name}: provides: {k}: {id}: {s:?}: a name, without {} or a path", i.never.join(" or "));
         }
@@ -83,7 +100,17 @@ pub(super) fn check(v: &Value, name: &str) -> anyhow::Result<()> {
 pub(super) fn providers(part: &str) -> Vec<(String, String)> {
     let Some(i) = INTERFACES.iter().find(|i| i.name == part) else { return Vec::new() };
     let here = THIS_FILES.with(|t| t.borrow().clone());
-    FOLDERS.with(|f| f.borrow().iter().filter(|(n, _)| here.contains(*n)).filter_map(|(n, m)| Some((n.clone(), said_by(n, m)?.get(part)?.get(i.needs[0].0)?.as_str()?.to_string()))).collect())
+    FOLDERS.with(|f| {
+        f.borrow().iter().filter(|(n, _)| here.contains(*n)).filter_map(|(n, m)| {
+            let given = said_by(n, m)?;
+            given.get(part)?;
+            let id = match i.needs.first() {
+                Some((need, _)) => given.get(part)?.get(*need)?.as_str()?.to_string(),
+                None => n.clone(),
+            };
+            Some((n.clone(), id))
+        }).collect()
+    })
 }
 
 /// What the package folder `name` says it provides. One of nami's own from before packages said so
@@ -147,7 +174,43 @@ pub(super) fn others(part: &str, picked: &[String]) -> Vec<String> {
     if !there.iter().any(|d| is(&d)) || part == "login-screen" && !picked.iter().any(named) {
         return Vec::new();
     }
-    there.iter().filter(|d| !is(d)).map(|(n, _)| n.clone()).collect()
+    let mut out: Vec<String> = there.iter().filter(|d| !is(d)).map(|(n, _)| n.clone()).collect();
+    // Picking a role also leaves out other packages that fill another role the picked one fills.
+    if ROLES.contains(&part) {
+        let picked_pkgs: Vec<String> = there.iter().filter(|d| is(d)).map(|(n, _)| n.clone()).collect();
+        for extra in ROLES.iter().copied().filter(|r| *r != part) {
+            let extra_there = providers(extra);
+            if !picked_pkgs.iter().any(|p| extra_there.iter().any(|(n, _)| n == p)) {
+                continue;
+            }
+            for (n, _) in extra_there {
+                if !picked_pkgs.contains(&n) && !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// When a computer lists a package that fills a desktop role, each of shell, lock-screen
+/// and notifications is filled once; a compositor too, once one is listed.
+pub(super) fn roles_filled() -> anyhow::Result<()> {
+    let trio = ["shell", "lock-screen", "notifications"];
+    if trio.iter().any(|r| !providers(r).is_empty()) {
+        for r in trio {
+            let there = providers(r);
+            let names: Vec<&str> = there.iter().map(|(n, _)| n.as_str()).collect();
+            anyhow::ensure!(!there.is_empty(), "{r}: none listed (a package is one by its `provides {r}`)");
+            anyhow::ensure!(there.len() == 1, "{r}: two are listed ({}): say which: `{r} {}`", names.join(", "), names[0]);
+        }
+    }
+    let there = providers("compositor");
+    if there.len() > 1 {
+        let names: Vec<&str> = there.iter().map(|(n, _)| n.as_str()).collect();
+        anyhow::bail!("compositor: two are listed ({}): say which: `compositor {}`", names.join(", "), names[0]);
+    }
+    Ok(())
 }
 
 /// What's picked and is none, said with what there is. (A desktop's is said by
@@ -373,6 +436,47 @@ mod tests {
         for (text, line, want) in [("hostname: x\npackages:\n  - all\nkernel: ferst\n", 4, "no kernel ferst"), ("hostname: x\nlogin-screen: git\npackages:\n  - all\n", 2, "no login screen git")] {
             let got = crate::config::check(text, "system.nami", &d, None).into_iter().map(|d| (d.line, d.message)).collect::<Vec<_>>();
             assert!(got.iter().any(|(l, m)| *l == line && m.contains(want)), "{text}{got:?}");
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A package fills desktop roles; the computer picks the shell, and the others go.
+    #[test]
+    fn a_shell_is_one_line() {
+        let d = at("roles");
+        let put = |f: &str, t: &str| {
+            std::fs::create_dir_all(d.join("packages").join(f)).unwrap();
+            std::fs::write(d.join("packages").join(f).join("package.nami"), t).unwrap();
+        };
+        put("ours", "provides:\n  shell: {}\n  lock-screen:\n    lock-command: lock\n  notifications: {}\npackages:\n  - waybar\n");
+        put("dux", "provides:\n  shell: {}\n  lock-screen:\n    lock-command: dms-lock\n  notifications: {}\npackages:\n  - dms\n");
+        put("all", "packages:\n  - ../ours\n  - git\n");
+        let c = os(&d, "hostname: x\npackages:\n  - all\n");
+        assert_eq!((c.shell.as_deref(), c.lock_screen.as_deref(), c.notifications.as_deref()), (Some("ours"), Some("ours"), Some("ours")));
+        assert!(has(&c, "waybar") && has(&c, "git"));
+        let c = os(&d, "hostname: x\npackages:\n  - all\nshell: dux\n");
+        assert_eq!((c.shell.as_deref(), c.lock_screen.as_deref(), c.notifications.as_deref()), (Some("dux"), Some("dux"), Some("dux")));
+        assert!(has(&c, "dms") && has(&c, "git") && !has(&c, "waybar") && !has(&c, "ours"), "{:?}", c.packages);
+        let c = os(&d, "from ./packages import {\n\tall\n\tdux\n}\nsystem x {\n\tpackages {\n\t\tall\n\t}\n\tshell dux\n}\n");
+        assert_eq!(c.shell.as_deref(), Some("dux"));
+        assert!(has(&c, "dms") && !has(&c, "waybar"), "{:?}", c.packages);
+        // Listed alone: it fills the three roles.
+        let c = os(&d, "hostname: x\npackages:\n  - dux\n");
+        assert_eq!(c.shell.as_deref(), Some("dux"));
+        // Two shells, none picked.
+        let e = load_text("hostname: x\npackages:\n  - ours\n  - dux\n", "system.nami", &d).unwrap_err().to_string();
+        assert!(e.contains("`shell "), "{e}");
+        // A person's shell lines stay theirs.
+        let e = load_text("hostname: x\nshell:\n  zsh: echo hi\n", "system.nami", &d).unwrap_err().to_string();
+        assert!(e.contains("is a person's"), "{e}");
+        for (p, want) in [
+            ("provides:\n  shell:\n    session: x\n", "it needs nothing else"),
+            ("provides:\n  shll: {}\n", "did you mean shell?"),
+            ("provides:\n  lock-screen:\n    lock-comand: y\n", "did you mean lock-command?"),
+        ] {
+            std::fs::write(d.join("packages/dux/package.nami"), p).unwrap();
+            let e = format!("{:#}", load_text("hostname: x\npackages:\n  - dux\n", "system.nami", &d).unwrap_err());
+            assert!(e.contains(want), "{p}{e}");
         }
         std::fs::remove_dir_all(&d).ok();
     }

@@ -753,8 +753,8 @@ system laptop {
     },
     Option_ {
         key: "provides (package.nami)",
-        kind: "desktop, login-screen, kernel or distribution, each { what it needs }",
-        summary: "In a package.nami: a part of the computer this package can be, picked by its name in system.nami (`desktop`, `login-screen`, `kernel`). A `distribution` is whose computer it is, on the boot menu and in os-release: its `id`, `name` and `homepage`; it comes with its package, and one built on another's is its own. A `login-screen` says its systemd `service`, and a `kernel` its `package-set` in the catalog (linux_zen). A `desktop` says its `session` (the <name> of its wayland-sessions/<name>.desktop) and the `lock-command` that locks its screen. A computer picks one with `desktop <package>` in its system.nami: the package needn't be listed as well, and the other packages that provide a desktop are left out with all they bring.",
+        kind: "desktop, login-screen, kernel, distribution, compositor, shell, lock-screen or notifications, each { what it needs }",
+        summary: "In a package.nami: a part of the computer this package can be, picked by its name in system.nami (`desktop`, `login-screen`, `kernel`, and the desktop roles `compositor`, `shell`, `lock-screen`, `notifications`). A `distribution` is whose computer it is, on the boot menu and in os-release: its `id`, `name` and `homepage`; it comes with its package, and one built on another's is its own. A `login-screen` says its systemd `service`, and a `kernel` its `package-set` in the catalog (linux_zen). A `desktop` says its `session` (the <name> of its wayland-sessions/<name>.desktop) and the `lock-command` that locks its screen. A `compositor` says its `session`. A `lock-screen` may say its `lock-command`. A `shell` and `notifications` need nothing else. Role names and parameters can still change. A computer picks one with `desktop <package>` or `shell <package>` in its system.nami: the package needn't be listed as well, and the other packages that provide that part are left out with all they bring.",
         example: r#"from nixpkgs import {
 	hyprland
 	hyprlock
@@ -801,6 +801,53 @@ system laptop {
 		base
 	}
 	kernel kernel-zen
+}"#,
+    },
+    Option_ {
+        key: "shell (system.nami)",
+        kind: "the name of a package that provides one",
+        summary: "The desktop shell, when it isn't the one the computer's packages bring: a package that provides a shell (nami's dux). It needn't be listed as well, and the others that provide a shell, a lock screen or notifications are left out with all they bring. When any of those three is listed, each is filled once. Role names can still change. A person's shell lines stay in their user.nami.",
+        example: r#"from nami import {
+	namios-desktop
+	dux
+}
+
+system laptop {
+	packages {
+		namios-desktop
+	}
+	desktop namios-desktop
+	shell dux
+}"#,
+    },
+    Option_ {
+        key: "compositor",
+        kind: "the name of a package that provides one",
+        summary: "The compositor, when it isn't the one the computer's packages bring. It says its session, as a desktop does. Role names can still change.",
+        example: r#"from nami import niri
+
+system laptop {
+	compositor niri
+}"#,
+    },
+    Option_ {
+        key: "lock-screen",
+        kind: "the name of a package that provides one",
+        summary: "The lock screen, when it isn't the one the computer's packages bring. Role names can still change.",
+        example: r#"from nami import dux
+
+system laptop {
+	lock-screen dux
+}"#,
+    },
+    Option_ {
+        key: "notifications",
+        kind: "the name of a package that provides one",
+        summary: "Notifications, when they aren't the ones the computer's packages bring. Role names can still change.",
+        example: r#"from nami import dux
+
+system laptop {
+	notifications dux
 }"#,
     },
     Option_ {

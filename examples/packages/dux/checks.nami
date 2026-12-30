@@ -1,0 +1,14 @@
+test "Dux: dms is on the computer" {
+	command "command -v dms && echo there"
+	expect "^there"
+}
+
+test "Dux: lock screen PAM is the password" {
+	command "grep -E '^auth' /etc/pam.d/dankshell"
+	expect "pam_unix.so"
+}
+
+test "Dux: the system niri config is valid" {
+	command "niri validate -c /etc/niri/config.kdl && echo VALID"
+	expect "^VALID$"
+}

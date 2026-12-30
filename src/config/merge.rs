@@ -33,7 +33,7 @@ fn load_all(text: &str, name: &str, base: &Path) -> anyhow::Result<(Value, Value
     let mark = crate::flat::mark();
     SET_ASIDE.with(|o| o.borrow_mut().clear());
     let mut value = load_in(text, name, &top_source(name, base), base, 0, &mut layers, None, Kind::Nami, None);
-    // The desktop, login screen and kernel it picks: brought when nothing lists them, then the
+    // The desktop, login screen, kernel and desktop roles it picks: brought when nothing lists them, then the
     // others left out for them.
     let picked: Vec<(&str, Vec<String>)> = PICKED.with(|p| p.borrow().iter().map(|(k, v)| (*k, v.clone())).collect());
     // (Two kernels side by side are a clash until the one picked is known: read without one's others first.)
@@ -92,6 +92,11 @@ fn load_all(text: &str, name: &str, base: &Path) -> anyhow::Result<(Value, Value
             if let Some(e) = super::provides::none_such(part, names) {
                 value = Err(crate::errors::coded(crate::errors::Code::InvalidFile, format!("{name}: {e}")));
             }
+        }
+        if value.as_ref().is_ok_and(|(_, mine)| Scope::of(name, mine) == Scope::System)
+            && let Err(e) = super::provides::roles_filled()
+        {
+            value = Err(crate::errors::coded(crate::errors::Code::InvalidFile, format!("{name}: {e}")));
         }
     }
     BROUGHT.with(|b| b.borrow_mut().clear());
@@ -883,7 +888,7 @@ pub(super) fn depth_of(name: &str) -> Option<usize> {
 }
 
 /// Single values: only a computer's file, and the one file it builds on, say these.
-pub const SINGLE_KEYS: &[&str] = &["hostname", "timezone", "language", "keyboard", "login-screen", "unfree", "history", "cleanup", "updates", "keep"];
+pub const SINGLE_KEYS: &[&str] = &["hostname", "timezone", "language", "keyboard", "login-screen", "compositor", "lock-screen", "notifications", "unfree", "history", "cleanup", "updates", "keep"];
 
 /// Where two side-by-side files give one value differently. Lists add up, so never disagree.
 fn disagree(a: &Value, b: &Value, path: &mut Vec<String>, found: &mut dyn FnMut(&[String], &Value, &Value)) {

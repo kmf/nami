@@ -750,7 +750,7 @@ fn option_examples_are_valid() {
     let dir = std::env::temp_dir().join(format!("nami-options-{}/laptop", std::process::id()));
     std::fs::create_dir_all(dir.join("nami")).unwrap();
     // The example packages they list, copied next to it as `nami new` does.
-    let copied: Vec<String> = ["namios", "base", "niri", "tailscale", "kernel-zen"].into_iter().filter(|p| crate::new::is_package(p)).map(String::from).collect();
+    let copied: Vec<String> = ["namios", "base", "niri", "dux", "tailscale", "kernel-zen"].into_iter().filter(|p| crate::new::is_package(p)).map(String::from).collect();
     crate::new::copy_packages(&dir, &copied).unwrap();
     std::fs::create_dir_all(dir.join("recipes/my-tool")).unwrap();
     std::fs::create_dir_all(dir.join("dotfiles/nvim")).unwrap();

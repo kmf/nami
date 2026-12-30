@@ -12,6 +12,7 @@ fn kept_instead(key: &str) -> &'static str {
         "keyboard" => "its own keyboard layout",
         "desktop" => "its own desktop",
         "login-screen" => "its own login screen",
+        "compositor" | "shell" | "lock-screen" | "notifications" => "its own desktop",
         "env" | "environment" => "its own environment variables",
         "settings" => "its own settings",
         "login" | "login-services" => "its own login rules",

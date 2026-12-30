@@ -247,6 +247,13 @@ pub(super) fn check_keys(own: &Value, name: &str, scope: Scope) -> anyhow::Resul
             !m.contains_key("desktop"),
             "{name}: desktop: a package that lists a login screen (gdm, namios-greeter) is a desktop by itself; which desktops a computer has is `desktop` in its system.nami"
         );
+        anyhow::ensure!(
+            !m.get("shell").is_some_and(Value::is_string),
+            "{name}: shell: a package provides a shell with `provides shell`; which shell a computer has is `shell` in its system.nami"
+        );
+        for k in ["compositor", "lock-screen", "notifications"] {
+            anyhow::ensure!(!m.contains_key(k), "{name}: {k}: which {k} a computer has is `{k}` in its system.nami");
+        }
     } else if let Some(k) = PACKAGE_KEYS.iter().find(|k| m.contains_key(**k)) {
         anyhow::bail!("{name}: {k}: is a package's, for the parts of Linux many packages add to: put it in a package.nami of your own (packages/<name>/package.nami) and list that");
     }
@@ -390,9 +397,32 @@ pub(super) fn read_keys(mut own: Value, name: &str, base: &Path, scope: Scope) -
 
 pub(super) fn complete(value: Value, name: &str, mine: &Value) -> anyhow::Result<Value> {
     match Scope::of(name, mine) {
-        Scope::System => with_login_screen(value, mine),
+        Scope::System => with_roles(with_login_screen(value, mine)?),
         Scope::User => Ok(value),
     }
+}
+
+/// One package per desktop role: the file's pick, else the one listed. A compositor is
+/// known by its session, as a desktop is.
+fn with_roles(mut value: Value) -> anyhow::Result<Value> {
+    for role in super::provides::ROLES {
+        if let Some(picked) = value.get(role).and_then(Value::as_str).map(String::from) {
+            if role == "compositor" {
+                if let Some(m) = value.as_mapping_mut() {
+                    m.insert(role.into(), super::provides::known_by(role, &picked).into());
+                }
+            }
+            continue;
+        }
+        let there = super::provides::providers(role);
+        if there.len() == 1 {
+            let id = if role == "compositor" { there[0].1.clone() } else { there[0].0.clone() };
+            if let Some(m) = value.as_mapping_mut() {
+                m.insert(role.into(), Value::from(id));
+            }
+        }
+    }
+    Ok(value)
 }
 
 /// A `packages:` entry's name: a folder's own name (../gdm is gdm), or the catalog name without a version.
@@ -419,7 +449,9 @@ pub(super) fn inside(mut value: Value, mine: &Value, name: &str) -> anyhow::Resu
     }
     match Scope::of(name, mine) {
         Scope::System => {
-            if let Some(k) = USER_KEYS.iter().find(|k| m.contains_key(**k)) {
+            // `shell dux` on a computer's file picks the desktop shell; lines stay a person's.
+            let computer_shell = m.get("shell").is_some_and(Value::is_string);
+            if let Some(k) = USER_KEYS.iter().find(|k| m.contains_key(**k) && !(**k == "shell" && computer_shell)) {
                 anyhow::bail!("{name}: {k}: is a person's, in their {USER_FILE}");
             }
             let mut os = serde_yaml::Mapping::new();
@@ -427,6 +459,9 @@ pub(super) fn inside(mut value: Value, mine: &Value, name: &str) -> anyhow::Resu
                 if let Some(v) = m.remove(*k) {
                     os.insert((*k).into(), v);
                 }
+            }
+            if computer_shell && let Some(v) = m.remove("shell") {
+                os.insert("shell".into(), v);
             }
             if let Some(v) = m.remove("settings") {
                 os.insert("settings".into(), v);

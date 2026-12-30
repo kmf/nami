@@ -18,6 +18,18 @@ pub struct Os {
     /// file's own choice, else the first desktop's.
     #[serde(default, rename = "login-screen")]
     pub login_screen: Option<String>,
+    /// The compositor by its session, when a package provides one.
+    #[serde(default)]
+    pub compositor: Option<String>,
+    /// The desktop shell, by the package that provides it.
+    #[serde(default)]
+    pub shell: Option<String>,
+    /// The lock screen, by the package that provides it.
+    #[serde(default, rename = "lock-screen")]
+    pub lock_screen: Option<String>,
+    /// Notifications, by the package that provides them.
+    #[serde(default)]
+    pub notifications: Option<String>,
     /// Whose computer it is, as a package it lists says (`provides: distribution:`).
     pub distribution: Option<Distribution>,
     pub hostname: Option<String>,

@@ -6,7 +6,7 @@
 use super::*;
 
 /// The words that name the package a part of the computer is.
-const PICKS: [&str; 3] = ["desktop", "login-screen", "kernel"];
+const PICKS: [&str; 7] = ["desktop", "login-screen", "kernel", "compositor", "shell", "lock-screen", "notifications"];
 
 /// Lines `from..to` (from 0) become `with`.
 struct Change {
@@ -676,6 +676,11 @@ impl Editor<'_> {
             if let Some(v) = want.get(yaml_key(word)) {
                 add(word, v);
             }
+        }
+        if matches!(self.kind.as_str(), "system" | "setup")
+            && let Some(v) = want.get("shell").filter(|v| v.is_string())
+        {
+            add("shell", v);
         }
         if self.kind == "project" {
             // (Its own, said there, come from nowhere else.)

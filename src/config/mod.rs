@@ -257,7 +257,7 @@ thread_local! {
     /// Login screens the computer doesn't use, left out as `without:` does.
     static UNUSED: std::cell::RefCell<std::collections::BTreeSet<String>> = Default::default();
     /// Files that listed an unused one; desktops still do, like niri without GDM.
-    /// The parts the top file picks (its `desktop:`, `login-screen:` and `kernel:`), by name; those
+    /// The parts the top file picks (its `desktop:`, `login-screen:`, `kernel:` and desktop roles), by name; those
     /// nothing lists, listed for it; and the others that provide one, left out (provides.rs).
     static PICKED: std::cell::RefCell<std::collections::BTreeMap<&'static str, Vec<String>>> = Default::default();
     /// Package folders this file and what it lists have, of all in FOLDERS.
@@ -344,7 +344,8 @@ impl Scope {
             Some(USER_FILE) => Scope::User,
             Some(SYSTEM_FILE | "package.nami") => Scope::System,
             _ => {
-                let personal = ["aliases", "shell", "login-shell"].iter().any(|k| value.get(k).is_some())
+                let personal = ["aliases", "login-shell"].iter().any(|k| value.get(k).is_some())
+                    || value.get("shell").is_some_and(|s| !s.is_string())
                     || value.get("files").and_then(Value::as_mapping).is_some_and(|f| f.keys().any(|k| k.as_str().is_some_and(|p| p.starts_with("~/"))));
                 if personal { Scope::User } else { Scope::System }
             }
@@ -353,7 +354,7 @@ impl Scope {
 }
 
 pub const COMPUTER_KEYS: &[&str] = &[
-    "desktop", "login-screen", "distribution", "hostname", "timezone", "language", "keyboard", "users", "without", "environment", "wrappers",
+    "desktop", "login-screen", "compositor", "lock-screen", "notifications", "distribution", "hostname", "timezone", "language", "keyboard", "users", "without", "environment", "wrappers",
     "login", "login-services", "groups", "name-lookup", "units", "mask", "build", "build-tools", "early-boot", "initrd-programs", "initrd-modules",
     "kernel-modules", "firmware", "graphics", "graphics-32bit", "kernel-options", "checks", "secure-boot", "wifi", "kernel", "libraries", "updates",
 ];
@@ -392,7 +393,7 @@ pub fn only_on_nami_os(text: &str) -> Option<String> {
 pub(crate) fn only_on_nami_os_keys(text: &str) -> Vec<String> {
     let Ok(v) = crate::yaml_text::from_str(text) else { return Vec::new() };
     let Some(m) = v.as_mapping() else { return Vec::new() };
-    m.keys().filter_map(Value::as_str).filter(|k| (COMPUTER_KEYS.contains(k) && !["wifi", "updates"].contains(k)) || ["env", "settings"].contains(k)).map(String::from).collect()
+    m.keys().filter_map(Value::as_str).filter(|k| (COMPUTER_KEYS.contains(k) && !["wifi", "updates"].contains(k)) || ["env", "settings"].contains(k) || (*k == "shell" && m.get("shell").is_some_and(Value::is_string))).map(String::from).collect()
 }
 
 pub fn is_plain_entry(p: &str) -> bool {
@@ -549,7 +550,7 @@ thread_local! {
 /// (`nami usb laptop`, on any Linux).
 pub fn is_whole_computer(v: &Value) -> bool {
     let named = |p: &Value| p.as_str().or_else(|| p.as_mapping()?.keys().next()?.as_str()).is_some_and(|n| crate::new::has_base(n.trim_start_matches(OWN_PREFIX)));
-    crate::nami_os::here() || ["desktop", "login-screen", "kernel"].iter().any(|k| v.get(k).is_some()) || v.get("packages").and_then(Value::as_sequence).into_iter().flatten().any(named)
+    crate::nami_os::here() || ["desktop", "login-screen", "kernel", "compositor", "lock-screen", "notifications"].iter().any(|k| v.get(k).is_some()) || v.get("shell").is_some_and(Value::is_string) || v.get("packages").and_then(Value::as_sequence).into_iter().flatten().any(named)
 }
 
 pub fn parse(text: &str, name: &str, kind: crate::secrets::Kind) -> anyhow::Result<Value> {

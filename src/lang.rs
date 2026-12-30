@@ -88,7 +88,7 @@ const INNER_SETS: [&[&str]; 31] = [
 const FILE_SETS: [&str; 2] = ["tools", "packages"];
 /// An agents file's: what they may do, and from where they may install.
 const AGENT_SETS: [&str; 2] = ["allow", "sources"];
-const PACKAGES: [&str; 9] = ["packages", "exclude", "requires", "runtime-requires", "desktop", "login-screen", "kernel", "extends", "tools"];
+const PACKAGES: [&str; 12] = ["packages", "exclude", "requires", "runtime-requires", "desktop", "login-screen", "kernel", "compositor", "lock-screen", "notifications", "extends", "tools"];
 /// Where a package can come from besides a folder and a repository, by the name it's imported
 /// from: nami's own, nixpkgs, and the others, which YAML has in front (`flathub:org.gimp.GIMP`).
 const SOURCES: [&str; 20] = ["nami", "nixpkgs", "flathub", "aur", "cask", "formula", "appstore", "pypi", "npm", "crates", "go", "gem", "dotnet", "hackage", "luarocks", "swift", "conda", "github", "gitlab", "forgejo"];
@@ -891,8 +891,14 @@ fn file(src: &str) -> Result<File, Mistake> {
                 return Err(hinted(r.line, format!("a {kind} has no {}", text(&r.name).unwrap_or_default()), "Only a plugin has data, view, if, else and for. nami's other files say how things are, and nothing is worked out in them."));
             }
             rows.iter_mut().for_each(by_name);
+            merge_provides(rows)?;
         }
-        on.iter_mut().for_each(|b| b.rows.iter_mut().for_each(by_name));
+        on.iter_mut().for_each(|b| {
+            b.rows.iter_mut().for_each(by_name);
+        });
+        for b in &mut on {
+            merge_provides(&mut b.rows)?;
+        }
         if kind != "test" && !matches!(body, Node::Rows(_)) {
             return Err(mistake(line, format!("{kind} {title} needs a {{ on its line")));
         }
@@ -924,6 +930,41 @@ fn by_name(r: &mut Row) {
             r.values.push(Node::Rows(vec![Row { name, values: vec![block], line, end, name_to: 0, value_from: 0 }]));
         }
     }
+}
+
+/// Several `provides` lines become one mapping, so a package can fill more than one role.
+fn merge_provides(rows: &mut Vec<Row>) -> Result<(), Mistake> {
+    let mut first: Option<usize> = None;
+    let mut i = 0;
+    while i < rows.len() {
+        if text(&rows[i].name) != Some("provides") {
+            i += 1;
+            continue;
+        }
+        match first {
+            None => {
+                first = Some(i);
+                i += 1;
+            }
+            Some(at) => {
+                let extra = rows.remove(i);
+                let line = extra.line;
+                let [Node::Rows(more)] = extra.values.as_slice() else {
+                    return Err(mistake(line, "provides names what the package can be"));
+                };
+                let [Node::Rows(into)] = rows[at].values.as_mut_slice() else {
+                    return Err(mistake(rows[at].line, "provides names what the package can be"));
+                };
+                for r in more {
+                    if into.iter().any(|e| text(&e.name) == text(&r.name)) {
+                        return Err(hinted(r.line, format!("{} is given twice", text(&r.name).unwrap_or("provides")), "Keep one."));
+                    }
+                    into.push(r.clone());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The file as the value its YAML would be, on the computer it's read for ([`Facts::now`]). What's
@@ -1170,7 +1211,7 @@ pub fn named_in(text: &str, name: &str) -> String {
 
 /// Whether what's in `word` is imported: packages, and the files a project's services are.
 fn is_imported(kind: &str, word: &str) -> bool {
-    PACKAGES.contains(&word) || kind == "project" && word == "services"
+    PACKAGES.contains(&word) || kind == "project" && word == "services" || word == "shell" && matches!(kind, "system" | "setup")
 }
 
 /// The address of what YAML has as `name` there.
@@ -1425,6 +1466,15 @@ system laptop {
         assert_eq!(put(c, &v).unwrap(), c);
         assert_eq!(put(c, &yaml("hostname: x\ndesktop: sway\n")).unwrap(), "from nixpkgs import sway\n\nsystem x {\n\tdesktop sway\n}\n");
         assert_eq!(from_str("from nixpkgs import {\n\ta\n\tb\n}\nsystem x {\n\tdesktop {\n\t\ta\n\t\tb\n\t}\n}\n").unwrap()["desktop"], yaml("- a\n- b\n"));
+        let p = "from nixpkgs import dux-shell\n\npackage dux {\n\tprovides shell {\n\t}\n\tprovides lock-screen {\n\t\tlock-command \"dms ipc call lock lock\"\n\t}\n\tprovides notifications {\n\t}\n\tpackages {\n\t\tdux-shell\n\t}\n}\n";
+        let v = from_str(p).unwrap();
+        assert_eq!(v["provides"]["shell"], yaml("{}"));
+        assert_eq!(v["provides"]["lock-screen"]["lock-command"], "dms ipc call lock lock");
+        assert_eq!(v["provides"]["notifications"], yaml("{}"));
+        let c = "from ./packages import dux\n\nsystem x {\n\tshell dux\n}\n";
+        assert_eq!(from_str(c).unwrap(), yaml("hostname: x\nshell: ./packages/dux\n"));
+        // A person's shell lines stay a set of shells, not a package.
+        assert_eq!(from_str("user ada {\n\tshell {\n\t\tzsh \"echo hi\"\n\t}\n}\n").unwrap()["shell"]["zsh"], "echo hi");
     }
 
     #[test]

@@ -228,6 +228,7 @@ A file contains one block, or any number of [tests](#tests).
 |---|---|
 | `timezone`, `language`, `keyboard` | Locale settings. The block name is the hostname: `system laptop`. |
 | `desktop`, `login-screen`, `kernel` | The selected provider of each: a package with a matching `provides`. |
+| `compositor`, `shell`, `lock-screen`, `notifications` | Desktop roles, each filled by one package. `shell` here is the desktop shell; a person's shell lines stay in `user.nami`. Role names can still change. |
 | `users` | Accounts. Fields: `admin`, `name`, `groups`, `exclude`, `ssh-key` (a public key line) and `login-shell` (`zsh` or `fish`). |
 | `settings` | GSettings (dconf) values. |
 | `updates`, `cleanup`, `history`, `caches`, `unfree` | Update policy, garbage collection, kept versions, binary caches and unfree packages. |
@@ -262,7 +263,7 @@ A file contains one block, or any number of [tests](#tests).
 | `unpack`, `configure`, `build`, `check`, `install` | Commands that replace the standard build phase. |
 | `configure-flags`, `cmake-flags`, `meson-flags`, `make-flags`, `cargo-flags`, `go-flags` | Build flags, in order. |
 | `build-environment` | Environment variables for the build. |
-| `provides` | A role the package fills, with its parameters: `provides desktop { session ... lock-command ... }`, `provides login-screen { service ... }`, `provides kernel { package-set ... }`, `provides distribution { id ... name ... }`. |
+| `provides` | A role the package fills, with its parameters: `provides desktop { session ... lock-command ... }`, `provides login-screen { service ... }`, `provides kernel { package-set ... }`, `provides distribution { id ... name ... }`, `provides compositor { session ... }`, `provides shell { }`, `provides lock-screen { lock-command ... }`, `provides notifications { }`. A package can fill several roles, one `provides` line each. |
 | `authentication` | PAM rules. |
 | `setuid` | Programs installed setuid root. |
 | `groups` | Group membership for `everyone` or `admins`. |
